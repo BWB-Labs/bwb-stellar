@@ -7,6 +7,8 @@ import {OfferTokenSale} from "../OfferTokenSale.sol";
 import {OfferERC20} from "../OfferERC20.sol";
 import {OfferSaleAllowlist} from "../OfferSaleAllowlist.sol";
 import {BRLA} from "./mocks/BRLA.sol";
+import {MockStable6} from "./mocks/MockStable6.sol";
+import {BRLAWithFee} from "./mocks/BRLAWithFee.sol";
 
 contract OfferTokenSaleTest is Test {
     OfferERC20 private offerToken;
@@ -30,7 +32,7 @@ contract OfferTokenSaleTest is Test {
     uint256 private constant TOTAL_BRLA_SUPPY = 1_000_0000 ether;
 
     struct SaleConfig {
-        //hardCap is the maximum BRLA amount possible to receive in the contract
+        //hardCap is the maximum payment amount possible to receive in the contract
         uint256 hardCap;
         uint256 coolingOffPeriod;
         uint256 minSuccessPercent;
@@ -121,39 +123,39 @@ contract OfferTokenSaleTest is Test {
         assertEq(amount, 5);
     }
 
-    function testBuyWithBrlaReservesTokensAndRecordsPayment() public {
+    function testBuyReservesTokensAndRecordsPayment() public {
         _seedInventoryFromProvider();
         _configureAllocation(BUYER_ONE, 10 ether);
-        uint256 brlaPaid = _buyTokens(BUYER_ONE, 10);
+        uint256 paid = _buyTokens(BUYER_ONE, 10);
 
         assertEq(sale.tokensPurchased(BUYER_ONE), 10);
-        assertEq(sale.brlaSpent(BUYER_ONE), brlaPaid);
+        assertEq(sale.paymentSpent(BUYER_ONE), paid);
         assertEq(sale.soldTokens(), 10);
-        assertEq(sale.totalBrlaRaised(), brlaPaid);
+        assertEq(sale.totalRaised(), paid);
     }
 
-    function testAllowlistTracksBrlaSpent() public {
+    function testAllowlistTracksPaymentSpent() public {
         _seedInventoryFromProvider();
-        uint256 brlaAmount = 15 ether;
-        _configureAllocation(BUYER_ONE, brlaAmount);
-        uint256 brlaPaid = _buyTokens(BUYER_ONE, 5);
+        uint256 paymentAmount = 15 ether;
+        _configureAllocation(BUYER_ONE, paymentAmount);
+        uint256 paid = _buyTokens(BUYER_ONE, 5);
 
-        assertEq(allowlist.remainingAllocation(BUYER_ONE), brlaAmount - brlaPaid);
+        assertEq(allowlist.remainingAllocation(BUYER_ONE), paymentAmount - paid);
     }
 
-    function testBuyWithBrlaRevertsWhenInventoryNotSeeded() public {
+    function testBuyRevertsWhenInventoryNotSeeded() public {
         _configureAllocation(BUYER_ONE, 1 ether);
-        uint256 brlaAmount = TOKEN_PRICE;
-        brla.mint(BUYER_ONE, brlaAmount);
+        uint256 paymentAmount = TOKEN_PRICE;
+        brla.mint(BUYER_ONE, paymentAmount);
         vm.prank(BUYER_ONE);
-        brla.approve(address(sale), brlaAmount);
+        brla.approve(address(sale), paymentAmount);
 
         vm.expectRevert(bytes("Inventory not seeded"));
         vm.prank(BUYER_ONE);
-        sale.buyWithBrla(brlaAmount);
+        sale.buy(paymentAmount);
     }
 
-    function testBuyWithBrlaRevertsWhenSaleFinalized() public {
+    function testBuyRevertsWhenSaleFinalized() public {
         _seedInventoryFromProvider();
         _configureAllocation(BUYER_ONE, TOTAL_OFFER_TOKEN_SUPPLY * TOKEN_PRICE);
         _buyTokens(BUYER_ONE, TOTAL_OFFER_TOKEN_SUPPLY);
@@ -161,46 +163,46 @@ contract OfferTokenSaleTest is Test {
         sale.finalizeSale();
 
         _configureAllocation(BUYER_TWO, 1 ether);
-        uint256 brlaAmount = TOKEN_PRICE;
-        brla.mint(BUYER_TWO, brlaAmount);
+        uint256 paymentAmount = TOKEN_PRICE;
+        brla.mint(BUYER_TWO, paymentAmount);
         vm.prank(BUYER_TWO);
-        brla.approve(address(sale), brlaAmount);
+        brla.approve(address(sale), paymentAmount);
 
         vm.expectRevert(bytes("Sale not active"));
         vm.prank(BUYER_TWO);
-        sale.buyWithBrla(brlaAmount);
+        sale.buy(paymentAmount);
     }
 
-    function testBuyWithBrlaRevertsWhenRefundsActive() public {
+    function testBuyRevertsWhenRefundsActive() public {
         _seedInventoryFromProvider();
         vm.prank(SALE_OWNER);
         sale.enableRefunds();
 
         _configureAllocation(BUYER_ONE, 1 ether);
-        uint256 brlaAmount = TOKEN_PRICE;
-        brla.mint(BUYER_ONE, brlaAmount);
+        uint256 paymentAmount = TOKEN_PRICE;
+        brla.mint(BUYER_ONE, paymentAmount);
         vm.prank(BUYER_ONE);
-        brla.approve(address(sale), brlaAmount);
+        brla.approve(address(sale), paymentAmount);
 
         vm.expectRevert(bytes("Sale not active"));
         vm.prank(BUYER_ONE);
-        sale.buyWithBrla(brlaAmount);
+        sale.buy(paymentAmount);
     }
 
-    function testBuyWithBrlaRequiresExactPrice() public {
+    function testBuyRequiresExactPrice() public {
         _seedInventoryFromProvider();
         _configureAllocation(BUYER_ONE, 1 ether);
-        uint256 brlaAmount = TOKEN_PRICE - 1;
-        brla.mint(BUYER_ONE, brlaAmount);
+        uint256 paymentAmount = TOKEN_PRICE - 1;
+        brla.mint(BUYER_ONE, paymentAmount);
         vm.prank(BUYER_ONE);
-        brla.approve(address(sale), brlaAmount);
+        brla.approve(address(sale), paymentAmount);
 
-        vm.expectRevert(bytes("BRLA must match whole tokens"));
+        vm.expectRevert(bytes("Payment must match whole tokens"));
         vm.prank(BUYER_ONE);
-        sale.buyWithBrla(brlaAmount);
+        sale.buy(paymentAmount);
     }
 
-    function testBuyWithBrlaRevertsWhenHardCapExceeded() public {
+    function testBuyRevertsWhenHardCapExceeded() public {
         SaleConfig memory config = defaultSaleConfig;
         config.hardCap = 90 ether;
         _resetSaleWithConfig(config);
@@ -211,14 +213,14 @@ contract OfferTokenSaleTest is Test {
 
         _buyTokens(BUYER_ONE, 60);
 
-        uint256 brlaAmount = 40 * TOKEN_PRICE;
-        brla.mint(BUYER_TWO, brlaAmount);
+        uint256 paymentAmount = 40 * TOKEN_PRICE;
+        brla.mint(BUYER_TWO, paymentAmount);
         vm.prank(BUYER_TWO);
-        brla.approve(address(sale), brlaAmount);
+        brla.approve(address(sale), paymentAmount);
 
         vm.expectRevert(bytes("Hard cap exceeded"));
         vm.prank(BUYER_TWO);
-        sale.buyWithBrla(brlaAmount);
+        sale.buy(paymentAmount);
     }
 
     function testFinalizeSaleRevertsWhenSuccessCriteriaNotMet() public {
@@ -248,7 +250,7 @@ contract OfferTokenSaleTest is Test {
 
         assertEq(offerToken.balanceOf(BUYER_ONE), TOTAL_OFFER_TOKEN_SUPPLY);
         assertEq(sale.tokensPurchased(BUYER_ONE), 0);
-        assertEq(sale.brlaSpent(BUYER_ONE), 0);
+        assertEq(sale.paymentSpent(BUYER_ONE), 0);
     }
 
     function testFinalizeSaleSucceedsAtMinPercent() public {
@@ -306,7 +308,7 @@ contract OfferTokenSaleTest is Test {
     function testEnableRefundsAndClaimRefund() public {
         _seedInventoryFromProvider();
         _configureAllocation(BUYER_ONE, 20 ether);
-        uint256 brlaPaid = _buyTokens(BUYER_ONE, 20);
+        uint256 paid = _buyTokens(BUYER_ONE, 20);
 
         vm.prank(SALE_OWNER);
         sale.enableRefunds();
@@ -318,32 +320,32 @@ contract OfferTokenSaleTest is Test {
         sale.processRefunds(recipients);
 
         uint256 refunded = brla.balanceOf(BUYER_ONE);
-        assertEq(refunded, brlaPaid);
-        assertEq(brla.balanceOf(BUYER_ONE), brlaPaid);
+        assertEq(refunded, paid);
+        assertEq(brla.balanceOf(BUYER_ONE), paid);
         assertEq(sale.tokensPurchased(BUYER_ONE), 0);
         assertEq(sale.soldTokens(), 0);
-        assertEq(sale.totalBrlaRaised(), 0);
+        assertEq(sale.totalRaised(), 0);
     }
 
     function testCoolingOffRefundWithinWindow() public {
         _seedInventoryFromProvider();
         _configureAllocation(BUYER_ONE, 10 ether);
-        uint256 brlaPaid = _buyTokens(BUYER_ONE, 10);
+        uint256 paid = _buyTokens(BUYER_ONE, 10);
 
         vm.prank(BUYER_ONE);
         uint256 refunded = sale.requestCoolingOffRefund();
 
-        assertEq(refunded, brlaPaid);
+        assertEq(refunded, paid);
         assertEq(sale.tokensPurchased(BUYER_ONE), 0);
         assertEq(sale.soldTokens(), 0);
-        assertEq(brla.balanceOf(BUYER_ONE), brlaPaid);
-        assertEq(sale.totalBrlaRaised(), 0);
+        assertEq(brla.balanceOf(BUYER_ONE), paid);
+        assertEq(sale.totalRaised(), 0);
     }
 
     function testCoolingOffRefundAfterFinalizationWithinWindow() public {
         _seedInventoryFromProvider();
         _configureAllocation(BUYER_ONE, TOTAL_OFFER_TOKEN_SUPPLY * TOKEN_PRICE);
-        uint256 brlaPaid = _buyTokens(BUYER_ONE, TOTAL_OFFER_TOKEN_SUPPLY);
+        uint256 paid = _buyTokens(BUYER_ONE, TOTAL_OFFER_TOKEN_SUPPLY);
 
         vm.prank(SALE_OWNER);
         sale.finalizeSale();
@@ -352,11 +354,11 @@ contract OfferTokenSaleTest is Test {
         vm.prank(BUYER_ONE);
         uint256 refunded = sale.requestCoolingOffRefund();
 
-        assertEq(refunded, brlaPaid);
+        assertEq(refunded, paid);
         assertEq(sale.tokensPurchased(BUYER_ONE), 0);
         assertEq(sale.soldTokens(), 0);
-        assertEq(brla.balanceOf(BUYER_ONE), brlaPaid);
-        assertEq(sale.totalBrlaRaised(), 0);
+        assertEq(brla.balanceOf(BUYER_ONE), paid);
+        assertEq(sale.totalRaised(), 0);
     }
 
     function testCoolingOffRefundAfterFinalizationExpiredWindowReverts() public {
@@ -406,10 +408,10 @@ contract OfferTokenSaleTest is Test {
         assertEq(brla.balanceOf(BUYER_ONE), paidBuyerOne);
         assertEq(brla.balanceOf(BUYER_TWO), paidBuyerTwo);
         assertEq(sale.soldTokens(), 0);
-        assertEq(sale.totalBrlaRaised(), 0);
+        assertEq(sale.totalRaised(), 0);
     }
 
-    function testWithdrawBrlaTransfersFundsAfterFinalization() public {
+    function testWithdrawPaymentTransfersFundsAfterFinalization() public {
         _seedInventoryFromProvider();
         _configureAllocation(BUYER_ONE, TOTAL_OFFER_TOKEN_SUPPLY * TOKEN_PRICE);
         _buyTokens(BUYER_ONE, TOTAL_OFFER_TOKEN_SUPPLY);
@@ -419,7 +421,7 @@ contract OfferTokenSaleTest is Test {
 
         uint256 withdrawAmount = 25 ether;
         vm.prank(SALE_OWNER);
-        sale.withdrawBrla(TREASURY, withdrawAmount);
+        sale.withdrawPayment(TREASURY, withdrawAmount);
 
         assertEq(brla.balanceOf(TREASURY), withdrawAmount);
     }
@@ -436,6 +438,230 @@ contract OfferTokenSaleTest is Test {
         sale.withdrawOfferTokens(TREASURY, 40);
 
         assertEq(offerToken.balanceOf(TREASURY), 40);
+    }
+
+    // ---------------------------------------------------------------------
+    // updatePaymentTerms
+    // ---------------------------------------------------------------------
+
+    event PaymentTermsUpdated(address indexed paymentToken, uint256 pricePerToken, uint256 hardCap);
+
+    function testVersionIs110() public view {
+        assertEq(sale.version(), "1.1.0");
+    }
+
+    function testUpdatePaymentTermsRevertsForNonOwner() public {
+        vm.expectRevert(abi.encodeWithSignature("OwnableUnauthorizedAccount(address)", RANDOM_ADDRESS));
+        vm.prank(RANDOM_ADDRESS);
+        sale.updatePaymentTerms(address(brla), TOKEN_PRICE, 100 ether);
+    }
+
+    function testUpdatePaymentTermsWorksInPreparing() public {
+        MockStable6 stable = new MockStable6();
+        _assertSaleState(OfferTokenSale.SaleState.Preparing);
+
+        vm.prank(SALE_OWNER);
+        sale.updatePaymentTerms(address(stable), 1e6, 120e6);
+
+        assertEq(address(sale.paymentToken()), address(stable));
+        assertEq(sale.pricePerToken(), 1e6);
+        assertEq(sale.hardCap(), 120e6);
+    }
+
+    function testUpdatePaymentTermsWorksInActiveWithNothingSold() public {
+        _seedInventoryFromProvider();
+        _assertSaleState(OfferTokenSale.SaleState.Active);
+
+        vm.prank(SALE_OWNER);
+        sale.updatePaymentTerms(address(brla), 2 ether, 100 ether);
+
+        assertEq(sale.pricePerToken(), 2 ether);
+        assertEq(sale.hardCap(), 100 ether);
+        assertEq(sale.previewTokens(10 ether), 5);
+    }
+
+    function testUpdatePaymentTermsRevertsAfterPurchase() public {
+        _seedInventoryFromProvider();
+        _configureAllocation(BUYER_ONE, 10 ether);
+        _buyTokens(BUYER_ONE, 10);
+
+        vm.expectRevert(bytes("Fundraising started"));
+        vm.prank(SALE_OWNER);
+        sale.updatePaymentTerms(address(brla), 2 ether, 100 ether);
+    }
+
+    function testUpdatePaymentTermsWorksAgainAfterCoolingOffRefund() public {
+        _seedInventoryFromProvider();
+        _configureAllocation(BUYER_ONE, 10 ether);
+        _buyTokens(BUYER_ONE, 10);
+
+        vm.prank(BUYER_ONE);
+        sale.requestCoolingOffRefund();
+        assertEq(sale.soldTokens(), 0);
+        assertEq(sale.totalRaised(), 0);
+
+        vm.prank(SALE_OWNER);
+        sale.updatePaymentTerms(address(brla), 2 ether, 100 ether);
+        assertEq(sale.pricePerToken(), 2 ether);
+    }
+
+    function testUpdatePaymentTermsRevertsInSuccessfulWithZeroCounters() public {
+        _seedInventoryFromProvider();
+        _configureAllocation(BUYER_ONE, TOTAL_OFFER_TOKEN_SUPPLY * TOKEN_PRICE);
+        _buyTokens(BUYER_ONE, TOTAL_OFFER_TOKEN_SUPPLY);
+        vm.prank(SALE_OWNER);
+        sale.finalizeSale();
+
+        // buyer exercises the cooling-off right after finalization, counters return to zero
+        vm.prank(BUYER_ONE);
+        sale.requestCoolingOffRefund();
+        assertEq(sale.soldTokens(), 0);
+        assertEq(sale.totalRaised(), 0);
+        _assertSaleState(OfferTokenSale.SaleState.Successful);
+
+        vm.expectRevert(bytes("Sale not open"));
+        vm.prank(SALE_OWNER);
+        sale.updatePaymentTerms(address(brla), 2 ether, 100 ether);
+    }
+
+    function testUpdatePaymentTermsRevertsInSuccessful() public {
+        _seedInventoryFromProvider();
+        _configureAllocation(BUYER_ONE, TOTAL_OFFER_TOKEN_SUPPLY * TOKEN_PRICE);
+        _buyTokens(BUYER_ONE, TOTAL_OFFER_TOKEN_SUPPLY);
+        vm.prank(SALE_OWNER);
+        sale.finalizeSale();
+
+        vm.expectRevert(bytes("Sale not open"));
+        vm.prank(SALE_OWNER);
+        sale.updatePaymentTerms(address(brla), 2 ether, 100 ether);
+    }
+
+    function testUpdatePaymentTermsRevertsInFailed() public {
+        _seedInventoryFromProvider();
+        vm.prank(SALE_OWNER);
+        sale.markSaleFailed();
+        _assertSaleState(OfferTokenSale.SaleState.Failed);
+
+        vm.expectRevert(bytes("Sale not open"));
+        vm.prank(SALE_OWNER);
+        sale.updatePaymentTerms(address(brla), 2 ether, 100 ether);
+    }
+
+    function testUpdatePaymentTermsRevertsOnZeroToken() public {
+        vm.expectRevert(bytes("Payment token required"));
+        vm.prank(SALE_OWNER);
+        sale.updatePaymentTerms(address(0), TOKEN_PRICE, 100 ether);
+    }
+
+    function testUpdatePaymentTermsRevertsOnZeroPrice() public {
+        vm.expectRevert(bytes("Price must be positive"));
+        vm.prank(SALE_OWNER);
+        sale.updatePaymentTerms(address(brla), 0, 100 ether);
+    }
+
+    function testUpdatePaymentTermsRevertsWhenHardCapBelowPrice() public {
+        vm.expectRevert(bytes("Hard cap below one token"));
+        vm.prank(SALE_OWNER);
+        sale.updatePaymentTerms(address(brla), 2 ether, 2 ether - 1);
+    }
+
+    function testUpdatePaymentTermsRevertsWhenNothingChanges() public {
+        uint256 currentCap = sale.hardCap();
+        vm.expectRevert(bytes("Nothing to update"));
+        vm.prank(SALE_OWNER);
+        sale.updatePaymentTerms(address(brla), TOKEN_PRICE, currentCap);
+    }
+
+    function testUpdatePaymentTermsChangingOnlyHardCap() public {
+        vm.prank(SALE_OWNER);
+        sale.updatePaymentTerms(address(brla), TOKEN_PRICE, 60 ether);
+
+        assertEq(address(sale.paymentToken()), address(brla));
+        assertEq(sale.pricePerToken(), TOKEN_PRICE);
+        assertEq(sale.hardCap(), 60 ether);
+    }
+
+    function testUpdatePaymentTermsEmitsEvent() public {
+        MockStable6 stable = new MockStable6();
+        vm.expectEmit(true, false, false, true, address(sale));
+        emit PaymentTermsUpdated(address(stable), 1e6, 120e6);
+        vm.prank(SALE_OWNER);
+        sale.updatePaymentTerms(address(stable), 1e6, 120e6);
+    }
+
+    function testSwitchToSixDecimalTokenFullFlow() public {
+        MockStable6 stable = new MockStable6();
+        _seedInventoryFromProvider();
+
+        // fund the sale with some old token to prove it is left untouched
+        brla.mint(address(sale), 5 ether);
+
+        vm.prank(SALE_OWNER);
+        sale.updatePaymentTerms(address(stable), 1e6, 120e6);
+
+        // allowlist caps are raw amounts, so configure them in 6-decimal units
+        _configureAllocation(BUYER_ONE, 120e6);
+        _configureAllocation(BUYER_TWO, 120e6);
+
+        // buy + cooling-off refund in the new token
+        stable.mint(BUYER_ONE, 10e6);
+        vm.startPrank(BUYER_ONE);
+        stable.approve(address(sale), 10e6);
+        sale.buy(10e6);
+        assertEq(sale.tokensPurchased(BUYER_ONE), 10);
+        assertEq(sale.paymentSpent(BUYER_ONE), 10e6);
+        assertEq(stable.balanceOf(address(sale)), 10e6);
+        sale.requestCoolingOffRefund();
+        vm.stopPrank();
+        assertEq(stable.balanceOf(BUYER_ONE), 10e6);
+        assertEq(sale.totalRaised(), 0);
+
+        // sell out, finalize, withdraw in the new token
+        stable.mint(BUYER_TWO, 120e6);
+        vm.startPrank(BUYER_TWO);
+        stable.approve(address(sale), 120e6);
+        sale.buy(120e6);
+        vm.stopPrank();
+        assertEq(sale.totalRaised(), 120e6);
+
+        vm.startPrank(SALE_OWNER);
+        sale.finalizeSale();
+        sale.withdrawPayment(TREASURY, 120e6);
+        vm.stopPrank();
+
+        assertEq(stable.balanceOf(TREASURY), 120e6);
+        assertEq(stable.balanceOf(address(sale)), 0);
+        assertEq(brla.balanceOf(address(sale)), 5 ether, "old token balance untouched");
+        assertEq(brla.balanceOf(TREASURY), 0);
+    }
+
+    function testSwitchToFeeOnTransferToken() public {
+        // 5% fee: the sale receives 0.95 per unit sent, so price one token at what arrives
+        BRLAWithFee feeToken = new BRLAWithFee(1_000 ether);
+        _seedInventoryFromProvider();
+
+        vm.prank(SALE_OWNER);
+        sale.updatePaymentTerms(address(feeToken), 0.95 ether, 114 ether);
+
+        _configureAllocation(BUYER_ONE, 100 ether);
+        feeToken.transfer(BUYER_ONE, 20 ether);
+
+        vm.startPrank(BUYER_ONE);
+        feeToken.approve(address(sale), 10 ether);
+        sale.buy(10 ether);
+        vm.stopPrank();
+
+        // accounting follows what actually arrived
+        assertEq(sale.tokensPurchased(BUYER_ONE), 10);
+        assertEq(sale.paymentSpent(BUYER_ONE), 9.5 ether);
+        assertEq(sale.totalRaised(), 9.5 ether);
+        assertEq(feeToken.balanceOf(address(sale)), 9.5 ether);
+
+        vm.prank(BUYER_ONE);
+        sale.requestCoolingOffRefund();
+        assertEq(feeToken.balanceOf(address(sale)), 0);
+        assertEq(sale.totalRaised(), 0);
+        assertEq(sale.soldTokens(), 0);
     }
 
     function _deploySale(SaleConfig memory config) private returns (OfferTokenSale deployedSale) {
@@ -470,7 +696,7 @@ contract OfferTokenSaleTest is Test {
         sale.seedInventory();
     }
 
-    function _configureAllocation(address buyer, uint256 brlaAmount) private {
+    function _configureAllocation(address buyer, uint256 paymentAmount) private {
         bool prevControllerState = allowlist.controllers(address(this));
         if (!prevControllerState) {
             allowlist.setController(address(this), true);
@@ -480,7 +706,7 @@ contract OfferTokenSaleTest is Test {
         buyers[0] = buyer;
 
         uint256[] memory allocations = new uint256[](1);
-        allocations[0] = brlaAmount;
+        allocations[0] = paymentAmount;
 
         bool[] memory enabled = new bool[](1);
         enabled[0] = true;
@@ -493,13 +719,13 @@ contract OfferTokenSaleTest is Test {
     }
 
     // receives the buyer address and the amount of offerTokens it wants to buy
-    function _buyTokens(address buyer, uint256 tokensToPurchase) private returns (uint256 brlaAmount) {
-        brlaAmount = tokensToPurchase * TOKEN_PRICE;
-        brla.mint(buyer, brlaAmount);
+    function _buyTokens(address buyer, uint256 tokensToPurchase) private returns (uint256 paymentAmount) {
+        paymentAmount = tokensToPurchase * TOKEN_PRICE;
+        brla.mint(buyer, paymentAmount);
         vm.prank(buyer);
-        brla.approve(address(sale), brlaAmount);
+        brla.approve(address(sale), paymentAmount);
         vm.prank(buyer);
-        sale.buyWithBrla(brlaAmount);
+        sale.buy(paymentAmount);
     }
 
     function _assertSaleState(OfferTokenSale.SaleState expected) private {

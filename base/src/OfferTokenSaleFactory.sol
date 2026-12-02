@@ -22,8 +22,8 @@ contract OfferTokenSaleFactory is Ownable {
         address indexed sale,
         address indexed offerToken,
         address indexed owner,
-        address brlaToken,
-        uint256 brlaPerToken,
+        address paymentToken,
+        uint256 pricePerToken,
         uint256 totalTokensForSale,
         address allowlist
     );
@@ -67,31 +67,31 @@ contract OfferTokenSaleFactory is Ownable {
     /**
      * @notice Deploy a new OfferTokenSale contract.
      * @param offerToken Address of the Offer ERC20 token being sold.
-     * @param brlaToken Address of the BRLA payment token.
-     * @param brlaPerToken Price in BRLA (18 decimals) required for one offer token.
+     * @param paymentToken Address of the payment token.
+     * @param pricePerToken Price in payment token base units required for one offer token.
      * @param allowlist Address of the shared OfferSaleAllowlist contract.
      * @param initialOwner Address receiving ownership of the sale contract.
      * @return sale Address of the deployed OfferTokenSale contract.
      */
     function createOfferTokenSale(
         address offerToken,
-        address brlaToken,
-        uint256 brlaPerToken,
+        address paymentToken,
+        uint256 pricePerToken,
         address allowlist,
         address initialOwner,
         OfferTokenSale.SaleConfig calldata saleConfig
     ) external onlyController returns (address sale) {
         require(offerToken != address(0), "Offer token required");
-        require(brlaToken != address(0), "BRLA token required");
+        require(paymentToken != address(0), "Payment token required");
         require(allowlist != address(0), "Allowlist required");
         require(initialOwner != address(0), "Owner required");
-        require(brlaPerToken > 0, "Price must be positive");
-        require(saleConfig.hardCap >= brlaPerToken, "Hard cap below one token");
+        require(pricePerToken > 0, "Price must be positive");
+        require(saleConfig.hardCap >= pricePerToken, "Hard cap below one token");
         require(saleConfig.coolingOffPeriod == 0 || saleConfig.coolingOffPeriod >= 1 minutes, "Cooling-off too short");
         require(saleConfig.minSuccessPercent == 0 || saleConfig.minSuccessPercent >= 10, "Percent below minimum");
 
         bytes memory initData = abi.encodeCall(
-            OfferTokenSale.initialize, (offerToken, brlaToken, brlaPerToken, allowlist, initialOwner, saleConfig)
+            OfferTokenSale.initialize, (offerToken, paymentToken, pricePerToken, allowlist, initialOwner, saleConfig)
         );
 
         BeaconProxy proxy = new BeaconProxy(address(beacon), initData);
@@ -99,7 +99,7 @@ contract OfferTokenSaleFactory is Ownable {
         uint256 totalTokensForSale = OfferTokenSale(sale).totalTokensForSale();
 
         emit OfferTokenSaleDeployed(
-            sale, offerToken, initialOwner, brlaToken, brlaPerToken, totalTokensForSale, allowlist
+            sale, offerToken, initialOwner, paymentToken, pricePerToken, totalTokensForSale, allowlist
         );
     }
 }
