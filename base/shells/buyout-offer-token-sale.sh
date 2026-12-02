@@ -207,14 +207,14 @@ build_release_recipients_json() {
 }
 
 withdraw_brla_to_advisor() {
-  if [[ -z "$BRLA_TOKEN_ADDRESS" ]]; then
+  if [[ -z "$PAYMENT_TOKEN_ADDRESS" ]]; then
     echo "Cannot withdraw BRLA: token address unknown." >&2
     return
   fi
   local advisor_address
   advisor_address=$(resolve_advisor_address)
   local sale_balance
-  sale_balance=$(erc20_balance_of "$BRLA_TOKEN_ADDRESS" "$SALE_ADDRESS")
+  sale_balance=$(erc20_balance_of "$PAYMENT_TOKEN_ADDRESS" "$SALE_ADDRESS")
   if [[ "$sale_balance" == "0" ]]; then
     echo "Sale holds no BRLA to withdraw; skipping transfer."
     return
@@ -224,8 +224,8 @@ withdraw_brla_to_advisor() {
     cd "$PROJECT_ROOT"
     OFFER_TOKEN_SALE_ADDRESS="$SALE_ADDRESS" \
     ADVISOR_ADDRESS="$advisor_address" \
-    BRLA_WITHDRAW_AMOUNT="$sale_balance" \
-    forge script script/WithdrawOfferSaleBrla.s.sol:WithdrawOfferSaleBrla \
+    PAYMENT_WITHDRAW_AMOUNT="$sale_balance" \
+    forge script script/WithdrawOfferSalePayment.s.sol:WithdrawOfferSalePayment \
       --rpc-url "$RPC_URL" \
       --chain "$CHAIN_ID" \
       --broadcast \
@@ -287,8 +287,8 @@ resolve_sale_address() {
 fetch_sale_state() {
   TOTAL_TOKENS=$(call_sale_u256 "totalTokensForSale()(uint256)")
   SOLD_TOKENS=$(call_sale_u256 "soldTokens()(uint256)")
-  BRLA_PER_TOKEN=$(call_sale_u256 "brlaPerToken()(uint256)")
-  BRLA_TOKEN_ADDRESS=$(call_sale_address "brlaToken()(address)")
+  PRICE_PER_TOKEN=$(call_sale_u256 "pricePerToken()(uint256)")
+  PAYMENT_TOKEN_ADDRESS=$(call_sale_address "paymentToken()(address)")
   INVENTORY_SEEDED=$(call_sale_bool "inventorySeeded()(bool)")
   IS_FINALIZED=$(call_sale_bool "isFinalized()(bool)")
   REMAINING_TOKENS=$(python3 - "$TOTAL_TOKENS" "$SOLD_TOKENS" <<'PY'
@@ -302,12 +302,12 @@ PY
 print_sale_summary() {
   log_step "OfferTokenSale snapshot"
   local brla_per_token_units
-  brla_per_token_units=$(format_brla_amount "$BRLA_PER_TOKEN")
+  brla_per_token_units=$(format_brla_amount "$PRICE_PER_TOKEN")
   echo "Sale address: ${SALE_ADDRESS}"
   echo "Total tokens for sale: ${TOTAL_TOKENS}"
   echo "Sold tokens: ${SOLD_TOKENS}"
   echo "Remaining tokens: ${REMAINING_TOKENS}"
-  echo "BRLA per token: ${BRLA_PER_TOKEN} wei (${brla_per_token_units} BRLA)"
+  echo "BRLA per token: ${PRICE_PER_TOKEN} wei (${brla_per_token_units} BRLA)"
   echo "Inventory seeded: ${INVENTORY_SEEDED}"
   echo "Sale finalized: ${IS_FINALIZED}"
 }
@@ -318,7 +318,7 @@ build_purchase_plan() {
     return
   fi
 
-  mapfile -t PURCHASE_PLAN < <(python3 - "$REMAINING_TOKENS" "$BRLA_PER_TOKEN" "${INVESTOR_ALIASES[@]}" <<'PY'
+  mapfile -t PURCHASE_PLAN < <(python3 - "$REMAINING_TOKENS" "$PRICE_PER_TOKEN" "${INVESTOR_ALIASES[@]}" <<'PY'
 import sys
 remaining = int(sys.argv[1])
 price = int(sys.argv[2])
@@ -358,14 +358,14 @@ print_purchase_plan() {
 }
 
 print_deployer_brla_balance() {
-  if [[ -z "$BRLA_TOKEN_ADDRESS" ]]; then
+  if [[ -z "$PAYMENT_TOKEN_ADDRESS" ]]; then
     echo "Unable to resolve BRLA token address from sale contract." >&2
     return
   fi
   local deployer_address
   deployer_address=$(resolve_deployer_address)
   local deployer_balance
-  deployer_balance=$(erc20_balance_of "$BRLA_TOKEN_ADDRESS" "$deployer_address")
+  deployer_balance=$(erc20_balance_of "$PAYMENT_TOKEN_ADDRESS" "$deployer_address")
   local deployer_balance_units
   deployer_balance_units=$(format_brla_amount "$deployer_balance")
   echo
@@ -374,7 +374,7 @@ print_deployer_brla_balance() {
 }
 
 print_investor_brla_balances() {
-  if [[ -z "$BRLA_TOKEN_ADDRESS" ]]; then
+  if [[ -z "$PAYMENT_TOKEN_ADDRESS" ]]; then
     return
   fi
   echo "  Investors:"
@@ -382,7 +382,7 @@ print_investor_brla_balances() {
     local alias_address
     alias_address=$(resolve_alias_address "$alias")
     local balance
-    balance=$(erc20_balance_of "$BRLA_TOKEN_ADDRESS" "$alias_address")
+    balance=$(erc20_balance_of "$PAYMENT_TOKEN_ADDRESS" "$alias_address")
     local balance_units
     balance_units=$(format_brla_amount "$balance")
     printf '    %-9s (%s): %s wei (%s BRLA)\n' "$alias" "$alias_address" "$balance" "$balance_units"
@@ -390,7 +390,7 @@ print_investor_brla_balances() {
 }
 
 enforce_investor_balances() {
-  if [[ -z "$BRLA_TOKEN_ADDRESS" ]]; then
+  if [[ -z "$PAYMENT_TOKEN_ADDRESS" ]]; then
     return
   fi
   local missing_funds="false"
@@ -399,7 +399,7 @@ enforce_investor_balances() {
     local alias_address
     alias_address=$(resolve_alias_address "$alias")
     local balance
-    balance=$(erc20_balance_of "$BRLA_TOKEN_ADDRESS" "$alias_address")
+    balance=$(erc20_balance_of "$PAYMENT_TOKEN_ADDRESS" "$alias_address")
     local cmp
     cmp=$(compare_uint256 "$balance" "$required_brla")
     if [[ "$cmp" == "lt" ]]; then
@@ -435,7 +435,7 @@ run_purchase_for_alias() {
   (
     cd "$PROJECT_ROOT"
     OFFER_TOKEN_SALE_ADDRESS="$SALE_ADDRESS" \
-    BRLA_AMOUNT="$brla_amount" \
+    PAYMENT_AMOUNT="$brla_amount" \
     forge script script/BuyOfferTokens.s.sol:BuyOfferTokens \
       --rpc-url "$RPC_URL" \
       --chain "$CHAIN_ID" \
@@ -472,7 +472,7 @@ finalize_sale() {
 
 SALE_ADDRESS_ARG=""
 FINALIZER_ALIAS="$DEFAULT_FINALIZER_ALIAS"
-BRLA_TOKEN_ADDRESS=""
+PAYMENT_TOKEN_ADDRESS=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in

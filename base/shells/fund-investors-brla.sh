@@ -39,7 +39,7 @@ usage() {
 Usage: ./shells/fund-investors-brla.sh [--amount-brla 1000] [--token 0x...] [--config path]
 
 Transfers BRLA from the deployer account to investor1/investor2/investor3 using
-script/FundInvestorsWithBrla.s.sol. Run inside the contracts nix-shell so forge
+script/FundInvestorsWithPaymentToken.s.sol. Run inside the contracts nix-shell so forge
 and cast share the configured keystores.
 
 Options:
@@ -94,17 +94,17 @@ resolve_from_config() {
 
 resolve_brla_address() {
   if [[ -n "$TOKEN_ARG" ]]; then
-    BRLA_TOKEN_ADDRESS="$TOKEN_ARG"
-  elif [[ -n "${BRLA_TOKEN_ADDRESS:-}" ]]; then
-    BRLA_TOKEN_ADDRESS="$BRLA_TOKEN_ADDRESS"
-  elif value=$(resolve_from_config "brlaToken" 2>/dev/null); then
-    BRLA_TOKEN_ADDRESS="$value"
+    PAYMENT_TOKEN_ADDRESS="$TOKEN_ARG"
+  elif [[ -n "${PAYMENT_TOKEN_ADDRESS:-}" ]]; then
+    PAYMENT_TOKEN_ADDRESS="$PAYMENT_TOKEN_ADDRESS"
+  elif value=$(resolve_from_config "paymentToken" 2>/dev/null); then
+    PAYMENT_TOKEN_ADDRESS="$value"
   else
-    echo "Unable to determine BRLA token address. Provide --token or set BRLA_TOKEN_ADDRESS." >&2
+    echo "Unable to determine payment token address. Provide --token or set PAYMENT_TOKEN_ADDRESS." >&2
     exit 1
   fi
-  export BRLA_TOKEN_ADDRESS
-  echo "Using BRLA token: ${BRLA_TOKEN_ADDRESS}"
+  export PAYMENT_TOKEN_ADDRESS
+  echo "Using payment token: ${PAYMENT_TOKEN_ADDRESS}"
 }
 
 resolve_account_env() {
@@ -197,7 +197,7 @@ print_summary() {
   local total_units
   total_units=$(format_brla_amount "$total_wei")
   echo "\n==> Funding configuration"
-  echo "BRLA token: ${BRLA_TOKEN_ADDRESS}"
+  echo "Payment token: ${PAYMENT_TOKEN_ADDRESS}"
   echo "Amount per investor: ${AMOUNT_BRLA} BRLA (${amount_wei} wei)"
   echo "Investors:"
   echo "  investor1 -> ${INVESTOR1_ADDRESS}"
@@ -276,25 +276,25 @@ resolve_account_env "INVESTOR2_ADDRESS" "investor2"
 resolve_account_env "INVESTOR3_ADDRESS" "investor3"
 FUNDER_ADDRESS=$(resolve_funder_address)
 
-BRLA_FUND_PER_INVESTOR_WEI=$(convert_brla_to_wei "$AMOUNT_BRLA")
+PAYMENT_FUND_PER_INVESTOR=$(convert_brla_to_wei "$AMOUNT_BRLA")
 TOTAL_REQUIRED_BRLA_WEI=$(
-  python3 - "$BRLA_FUND_PER_INVESTOR_WEI" "$NUM_INVESTORS" <<'PY'
+  python3 - "$PAYMENT_FUND_PER_INVESTOR" "$NUM_INVESTORS" <<'PY'
 import sys
 per = int(sys.argv[1])
 count = int(sys.argv[2])
 print(per * count)
 PY
 )
-FUNDER_BRLA_BALANCE=$(erc20_balance_of "$BRLA_TOKEN_ADDRESS" "$FUNDER_ADDRESS")
+FUNDER_BRLA_BALANCE=$(erc20_balance_of "$PAYMENT_TOKEN_ADDRESS" "$FUNDER_ADDRESS")
 
-print_summary "$BRLA_FUND_PER_INVESTOR_WEI" "$TOTAL_REQUIRED_BRLA_WEI" "$FUNDER_BRLA_BALANCE"
+print_summary "$PAYMENT_FUND_PER_INVESTOR" "$TOTAL_REQUIRED_BRLA_WEI" "$FUNDER_BRLA_BALANCE"
 enforce_funder_balance
 
-export BRLA_FUND_PER_INVESTOR_WEI
+export PAYMENT_FUND_PER_INVESTOR
 
 (
   cd "$PROJECT_ROOT"
-  forge script script/FundInvestorsWithBrla.s.sol:FundInvestorsWithBrla \
+  forge script script/FundInvestorsWithPaymentToken.s.sol:FundInvestorsWithPaymentToken \
     --rpc-url "$RPC_URL" \
     --chain "$CHAIN_ID" \
     --broadcast \

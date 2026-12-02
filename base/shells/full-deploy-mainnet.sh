@@ -120,7 +120,7 @@ write_deployment_summary() {
     --arg tokenDistributorFactory "$TOKEN_DISTRIBUTOR_FACTORY_ADDRESS" \
     --arg tokenDistributorByHoldingsFactory "$TOKEN_DISTRIBUTOR_BY_HOLDINGS_FACTORY_ADDRESS" \
     --arg offerSaleAllowlist "$ALLOWLIST_ADDRESS" \
-    --arg brlaToken "$BRLA_ADDRESS" \
+    --arg paymentToken "$PAYMENT_TOKEN_ADDRESS" \
     '{
       environment: $environment,
       chainId: $chainId,
@@ -131,7 +131,7 @@ write_deployment_summary() {
         tokenDistributorFactory: $tokenDistributorFactory,
         tokenDistributorByHoldingsFactory: $tokenDistributorByHoldingsFactory,
         offerSaleAllowlist: $offerSaleAllowlist,
-        brlaToken: $brlaToken
+        paymentToken: $paymentToken
       }
     }' >"$summary_file"
 
@@ -185,7 +185,7 @@ echo "All required accounts are available in ${KEYSTORE_DIR}."
 require_env "RPC_URL"
 require_env "CHAIN_ID"
 require_env "SAFE_ADDRESS"
-require_env "BRLA_ADDRESS"
+require_env "PAYMENT_TOKEN_ADDRESS"
 
 use_existing_or_deploy "DeployOfferERC20Implementation.s.sol" "DeployOfferERC20Implementation" "implementation" "OFFER_ERC20_IMPLEMENTATION_ADDRESS" "OfferERC20 implementation"
 use_existing_or_deploy "DeployOfferTokenSaleImplementation.s.sol" "DeployOfferTokenSaleImplementation" "implementation" "OFFER_TOKEN_SALE_IMPLEMENTATION_ADDRESS" "OfferTokenSale implementation"

@@ -185,9 +185,9 @@ elif [[ -z "${TOKEN_DISTRIBUTOR_BY_HOLDINGS_FACTORY_ADDRESS:-}" ]]; then
 fi
 
 if [[ -n "$BRLA_OVERRIDE" ]]; then
-  BRLA_TOKEN_ADDRESS="$BRLA_OVERRIDE"
-elif [[ -z "${BRLA_TOKEN_ADDRESS:-}" ]]; then
-  BRLA_TOKEN_ADDRESS=$(maybe_resolve_from_config "brlaToken")
+  PAYMENT_TOKEN_ADDRESS="$BRLA_OVERRIDE"
+elif [[ -z "${PAYMENT_TOKEN_ADDRESS:-}" ]]; then
+  PAYMENT_TOKEN_ADDRESS=$(maybe_resolve_from_config "paymentToken")
 fi
 
 if [[ -n "$OFFER_TOKEN_OVERRIDE" ]]; then
@@ -199,8 +199,8 @@ if [[ -z "${TOKEN_DISTRIBUTOR_BY_HOLDINGS_FACTORY_ADDRESS:-}" ]]; then
   exit 1
 fi
 
-if [[ -z "${BRLA_TOKEN_ADDRESS:-}" ]]; then
-  echo "BRLA_TOKEN_ADDRESS is required." >&2
+if [[ -z "${PAYMENT_TOKEN_ADDRESS:-}" ]]; then
+  echo "PAYMENT_TOKEN_ADDRESS is required." >&2
   exit 1
 fi
 
@@ -247,7 +247,7 @@ cat <<EOF
 ==> TokenDistributorByHoldings configuration
 Factory:      ${TOKEN_DISTRIBUTOR_BY_HOLDINGS_FACTORY_ADDRESS}
 Offer token:  ${OFFER_TOKEN_ADDRESS}
-BRLA token:   ${BRLA_TOKEN_ADDRESS}
+Payment token: ${PAYMENT_TOKEN_ADDRESS}
 Deployer:     ${DEPLOYER_ADDRESS}
 Holders:      ${RESOLVED_HOLDERS[*]}
 Total BRLA:   ${TOTAL_BRLA_STR} (${TOTAL_BRLA_WEI} wei)
@@ -256,7 +256,7 @@ EOF
 (
   cd "$PROJECT_ROOT"
   TOKEN_DISTRIBUTOR_BY_HOLDINGS_FACTORY_ADDRESS="$TOKEN_DISTRIBUTOR_BY_HOLDINGS_FACTORY_ADDRESS" \
-  BRLA_TOKEN_ADDRESS="$BRLA_TOKEN_ADDRESS" \
+  PAYMENT_TOKEN_ADDRESS="$PAYMENT_TOKEN_ADDRESS" \
   OFFER_TOKEN_ADDRESS="$OFFER_TOKEN_ADDRESS" \
   DEPLOYER_ADDRESS="$DEPLOYER_ADDRESS" \
   BRLA_DISTRIBUTION_TOTAL="$TOTAL_BRLA_WEI" \

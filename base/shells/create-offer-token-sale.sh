@@ -36,9 +36,9 @@ Usage: ./shells/create-offer-token-sale.sh --offer-token 0x... --price 100000000
 
 Required flags:
   --offer-token    Address of the OfferERC20 token to sell
-  --price          BRLA per offer token (18 decimals, integer string)
-  --min-raise      Minimum BRLA (wei) required for the sale to be considered successful
-  --hard-cap       Maximum BRLA (wei) accepted by the sale
+  --price          Payment token base units per offer token (integer string)
+  --min-raise      Minimum payment token (base units) required for the sale to be considered successful
+  --hard-cap       Maximum payment token (base units) accepted by the sale
 
 Optional flags:
   --owner                  Override sale owner (defaults to deployer)
@@ -47,13 +47,13 @@ Optional flags:
   --success-percent        Minimum percentage of tokens that must be sold (defaults to 75)
   --skip-inventory-approval  Skip automatic approval (assumes allowance already granted)
   --factory                Override OfferTokenSaleFactory address
-  --brla                   Override BRLA token address
+  --brla                   Override payment token address
   --allowlist              Override OfferSaleAllowlist address
   --config                 Explicit deployment JSON path (defaults to configs/deployment-$DEPLOYMENT_ENVIRONMENT.json)
   -h, --help               Show this help message
 
 You can also set DEPLOYMENT_CONFIG_PATH to point at a summary file. When provided,
-the script loads factory, BRLA, and allowlist addresses from that JSON before
+the script loads factory, payment token, and allowlist addresses from that JSON before
 falling back to broadcast data.
 EOF
 }
@@ -337,7 +337,7 @@ if [[ -n "$ALLOWLIST_OVERRIDE_ARG" ]]; then
 fi
 
 if [[ -n "$BRLA_OVERRIDE_ARG" ]]; then
-  export BRLA_TOKEN_ADDRESS="$BRLA_OVERRIDE_ARG"
+  export PAYMENT_TOKEN_ADDRESS="$BRLA_OVERRIDE_ARG"
 fi
 
 if [[ -n "$SALE_OWNER_ARG" ]]; then
@@ -356,7 +356,7 @@ if [[ -n "$SUCCESS_PERCENT_ARG" ]]; then
   export SALE_MIN_SUCCESS_PERCENT="$SUCCESS_PERCENT_ARG"
 fi
 
-BRLA_PER_TOKEN_VALUE="${PRICE_ARG:-${BRLA_PER_TOKEN:-}}"
+PRICE_PER_TOKEN_VALUE="${PRICE_ARG:-${PRICE_PER_TOKEN:-}}"
 OFFER_TOKEN_VALUE="${OFFER_TOKEN_ARG:-${OFFER_TOKEN_ADDRESS:-}}"
 
 if [[ -z "$OFFER_TOKEN_VALUE" ]]; then
@@ -364,13 +364,13 @@ if [[ -z "$OFFER_TOKEN_VALUE" ]]; then
   exit 1
 fi
 
-if [[ -z "$BRLA_PER_TOKEN_VALUE" ]]; then
-  echo "--price or BRLA_PER_TOKEN env variable is required" >&2
+if [[ -z "$PRICE_PER_TOKEN_VALUE" ]]; then
+  echo "--price or PRICE_PER_TOKEN env variable is required" >&2
   exit 1
 fi
 
-if [[ ! "$BRLA_PER_TOKEN_VALUE" =~ ^[0-9]+$ ]]; then
-  echo "BRLA price must be a numeric string (wei)" >&2
+if [[ ! "$PRICE_PER_TOKEN_VALUE" =~ ^[0-9]+$ ]]; then
+  echo "Price must be a numeric string (wei)" >&2
   exit 1
 fi
 
@@ -416,15 +416,15 @@ determine_deployment_config_path
 
 resolve_address "TOKEN_SALE_FACTORY_ADDRESS" "OfferTokenSaleFactory" "offerTokenSaleFactory"
 resolve_address "ALLOWLIST_ADDRESS" "OfferSaleAllowlist" "offerSaleAllowlist"
-resolve_address "BRLA_TOKEN_ADDRESS" "BRLA token" "brlaToken"
+resolve_address "PAYMENT_TOKEN_ADDRESS" "Payment token" "paymentToken"
 
 determine_sale_owner
 
 log_step "Preparing OfferTokenSale deployment"
 echo "Offer token:   ${OFFER_TOKEN_VALUE}"
-echo "BRLA token:    ${BRLA_TOKEN_ADDRESS}"
+echo "Payment token: ${PAYMENT_TOKEN_ADDRESS}"
 echo "Allowlist:     ${ALLOWLIST_ADDRESS}"
-echo "Price (wei):   ${BRLA_PER_TOKEN_VALUE}"
+echo "Price (base units): ${PRICE_PER_TOKEN_VALUE}"
 echo "Hard cap:      ${SALE_HARD_CAP}"
 echo "Cooling-off:   ${SALE_COOLING_OFF_PERIOD} seconds"
 echo "Success pct:   ${SALE_MIN_SUCCESS_PERCENT}%"
@@ -439,7 +439,7 @@ echo "Factory:       ${TOKEN_SALE_FACTORY_ADDRESS}"
 echo "Signer alias:  ${ACCOUNT_ALIAS}"
 
 export OFFER_TOKEN_ADDRESS="$OFFER_TOKEN_VALUE"
-export BRLA_PER_TOKEN="$BRLA_PER_TOKEN_VALUE"
+export PRICE_PER_TOKEN="$PRICE_PER_TOKEN_VALUE"
 
 log_step "Running DeployOfferTokenSale script"
 (
