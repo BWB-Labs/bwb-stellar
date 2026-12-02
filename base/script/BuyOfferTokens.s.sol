@@ -8,30 +8,30 @@ import {OfferTokenSale} from "../src/OfferTokenSale.sol";
 
 /**
  * @title BuyOfferTokens
- * @notice Foundry script that approves BRLA and buys offer tokens from an
+ * @notice Foundry script that approves the payment token and buys offer tokens from an
  *         existing OfferTokenSale using a provided private key.
  */
 contract BuyOfferTokens is Script {
     struct PurchaseParams {
         address saleAddress;
-        uint256 brlaAmount;
+        uint256 paymentAmount;
     }
 
     /**
-     * @notice Approves BRLA and purchases offer tokens from a sale contract.
+     * @notice Approves the payment token and purchases offer tokens from a sale contract.
      * @return tokensBought Amount of offer tokens received.
      */
     function run() external returns (uint256 tokensBought) {
         PurchaseParams memory params = _loadParams();
         OfferTokenSale sale = OfferTokenSale(params.saleAddress);
-        IERC20 brla = IERC20(address(sale.brlaToken()));
+        IERC20 token = IERC20(address(sale.paymentToken()));
 
         console2.log("Preparing purchase via OfferTokenSale:", params.saleAddress);
-        console2.log("BRLA token address:", address(brla));
+        console2.log("Payment token address:", address(token));
         console2.log("Offer token address:", address(sale.offerToken()));
-        console2.log("Requested BRLA amount:", params.brlaAmount);
+        console2.log("Requested payment amount:", params.paymentAmount);
 
-        uint256 previewTokens = sale.previewTokens(params.brlaAmount);
+        uint256 previewTokens = sale.previewTokens(params.paymentAmount);
         console2.log("Preview offer tokens (before slippage checks):", previewTokens);
 
         vm.startBroadcast();
@@ -42,40 +42,40 @@ contract BuyOfferTokens is Script {
             revert("Unable to infer buyer from broadcast; provide --sender");
         }
         console2.log("Buyer address:", buyer);
-        uint256 buyerBalance = brla.balanceOf(buyer);
-        console2.log("Buyer BRLA balance:", buyerBalance);
-        if (buyerBalance < params.brlaAmount) {
+        uint256 buyerBalance = token.balanceOf(buyer);
+        console2.log("Buyer payment balance:", buyerBalance);
+        if (buyerBalance < params.paymentAmount) {
             vm.stopBroadcast();
-            revert("Insufficient BRLA balance for purchase");
+            revert("Insufficient payment balance for purchase");
         }
 
-        brla.approve(params.saleAddress, params.brlaAmount);
+        token.approve(params.saleAddress, params.paymentAmount);
 
-        try sale.buyWithBrla(params.brlaAmount) returns (uint256 purchased) {
+        try sale.buy(params.paymentAmount) returns (uint256 purchased) {
             tokensBought = purchased;
         } catch Error(string memory reason) {
             vm.stopBroadcast();
-            console2.log("OfferTokenSale::buyWithBrla reverted with:", reason);
+            console2.log("OfferTokenSale::buy reverted with:", reason);
             revert(string.concat("OfferTokenSale buy failed: ", reason));
         } catch (bytes memory lowLevelData) {
             vm.stopBroadcast();
             string memory decoded = _decodeLowLevelRevert(lowLevelData);
-            console2.log("OfferTokenSale::buyWithBrla reverted (low-level):", decoded);
+            console2.log("OfferTokenSale::buy reverted (low-level):", decoded);
             revert(decoded);
         }
 
         vm.stopBroadcast();
 
         console2.log("OfferTokenSale:", params.saleAddress);
-        console2.log("BRLA spent:", params.brlaAmount);
+        console2.log("Payment spent:", params.paymentAmount);
         console2.log("Offer tokens received:", tokensBought);
         console2.log("Offer token address:", address(sale.offerToken()));
     }
 
     function _loadParams() internal view returns (PurchaseParams memory params) {
         params.saleAddress = vm.envAddress("OFFER_TOKEN_SALE_ADDRESS");
-        params.brlaAmount = vm.envUint("BRLA_AMOUNT");
-        require(params.brlaAmount > 0, "BRLA amount required");
+        params.paymentAmount = vm.envUint("PAYMENT_AMOUNT");
+        require(params.paymentAmount > 0, "Payment amount required");
     }
 
     function _decodeLowLevelRevert(bytes memory revertData) internal pure returns (string memory) {

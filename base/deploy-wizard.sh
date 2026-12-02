@@ -94,7 +94,7 @@ require_env() {
 require_env "RPC_URL"
 require_env "CHAIN_ID"
 require_env "DEPLOYER_ADDRESS"
-require_env "BRLA_ADDRESS"
+require_env "PAYMENT_TOKEN_ADDRESS"
 require_env "CONTROLLER_ADDRESS"
 
 if ! is_simulation; then
@@ -332,7 +332,7 @@ write_deployment_summary() {
     --arg tokenDistributorFactory "$TOKEN_DISTRIBUTOR_FACTORY_ADDRESS" \
     --arg tokenDistributorByHoldingsFactory "$TOKEN_DISTRIBUTOR_BY_HOLDINGS_FACTORY_ADDRESS" \
     --arg offerSaleAllowlist "$ALLOWLIST_ADDRESS" \
-    --arg brlaToken "$BRLA_ADDRESS" \
+    --arg paymentToken "$PAYMENT_TOKEN_ADDRESS" \
     '{
       environment: $environment,
       chainId: $chainId,
@@ -343,7 +343,7 @@ write_deployment_summary() {
         tokenDistributorFactory: $tokenDistributorFactory,
         tokenDistributorByHoldingsFactory: $tokenDistributorByHoldingsFactory,
         offerSaleAllowlist: $offerSaleAllowlist,
-        brlaToken: $brlaToken
+        paymentToken: $paymentToken
       }
     }' >"$summary_file"
 
@@ -472,7 +472,7 @@ echo "Chain ID:        ${CHAIN_ID}"
 echo "RPC URL:         ${RPC_URL}"
 echo "Deployer:        ${DEPLOYER_ADDRESS}"
 echo "Controller:      ${CONTROLLER_ADDRESS}"
-echo "BRLA Token:      ${BRLA_ADDRESS}"
+echo "Payment token:   ${PAYMENT_TOKEN_ADDRESS}"
 echo "Broadcast:       ${FOUNDRY_BROADCAST}"
 echo "=============================================="
 echo ""
@@ -593,7 +593,7 @@ echo "  TokenDistributorFactory:           ${TOKEN_DISTRIBUTOR_FACTORY_ADDRESS}"
 echo "  TokenDistributorByHoldingsFactory: ${TOKEN_DISTRIBUTOR_BY_HOLDINGS_FACTORY_ADDRESS}"
 echo "  OfferSaleAllowlist:                ${ALLOWLIST_ADDRESS}"
 echo ""
-echo "BRLA Token (configured):             ${BRLA_ADDRESS}"
+echo "Payment token (configured):          ${PAYMENT_TOKEN_ADDRESS}"
 echo ""
 echo "Point a Convex deployment at this generation:"
 echo ""
@@ -602,7 +602,7 @@ echo "bunx convex env set OFFER_TOKEN_SALE_FACTORY_ADDRESS ${OFFER_TOKEN_SALE_FA
 echo "bunx convex env set TOKEN_DISTRIBUTOR_FACTORY_ADDRESS ${TOKEN_DISTRIBUTOR_FACTORY_ADDRESS}"
 echo "bunx convex env set TOKEN_DISTRIBUTOR_BY_HOLDINGS_FACTORY_ADDRESS ${TOKEN_DISTRIBUTOR_BY_HOLDINGS_FACTORY_ADDRESS}"
 echo "bunx convex env set OFFER_SALE_ALLOWLIST_ADDRESS ${ALLOWLIST_ADDRESS}"
-echo "bunx convex env set BRLA_ADDRESS ${BRLA_ADDRESS}"
+echo "bunx convex env set PAYMENT_TOKEN_ADDRESS ${PAYMENT_TOKEN_ADDRESS}"
 echo ""
 EXPLORER_URL="https://basescan.org"
 if [[ "$CHAIN_ID" == "$BASE_SEPOLIA_CHAIN_ID" ]]; then

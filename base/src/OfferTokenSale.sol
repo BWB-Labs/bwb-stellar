@@ -10,10 +10,10 @@ import {OfferSaleAllowlist} from "./OfferSaleAllowlist.sol";
 
 /**
  * @title OfferTokenSale
- * @notice Allows investors to reserve Offer ERC20 tokens by paying BRLA.
+ * @notice Allows investors to reserve Offer ERC20 tokens by paying the payment token.
  *         Tokens are delivered only after the entire allocation is sold and the
  *         sale is finalized. The owner can also cancel the sale and enable
- *         refunds that return BRLA to every buyer.
+ *         refunds that return the payment token to every buyer.
  *
  *
  * @dev the ReentrancyGuardTransient only works for chains that implement the EIP-1153.
@@ -39,11 +39,11 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
     /// @notice Offer ERC20 token distributed by this sale
     IERC20 public offerToken;
 
-    /// @notice BRLA token used as the payment currency
-    IERC20 public brlaToken;
+    /// @notice ERC20 token used as the payment currency
+    IERC20 public paymentToken;
 
-    /// @notice BRLA required (18 decimals) to purchase exactly one offer token
-    uint256 public brlaPerToken;
+    /// @notice Payment token base units required to purchase exactly one offer token
+    uint256 public pricePerToken;
 
     /// @notice Global allowlist contract gating who can purchase offer tokens
     OfferSaleAllowlist public allowlist;
@@ -69,7 +69,7 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
     /// @notice Tracks the overall sale lifecycle
     SaleState public saleState; // appended — no byte offset shift
 
-    /// @notice Maximum BRLA the sale can raise
+    /// @notice Maximum payment token base units the sale can raise
     uint256 public hardCap;
 
     /// @notice Cooling-off window investors have to request refunds
@@ -78,8 +78,8 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
     /// @notice Minimum percentage of tokens that must be sold to finalize successfully
     uint256 public minSuccessPercent;
 
-    /// @notice Aggregate BRLA raised (net of refunds)
-    uint256 public totalBrlaRaised;
+    /// @notice Aggregate payment token raised (net of refunds), in base units
+    uint256 public totalRaised;
 
     struct SaleConfig {
         uint256 hardCap;
@@ -89,14 +89,14 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
 
     struct BuyerPosition {
         uint256 tokens;
-        uint256 brla;
+        uint256 paid;
         uint256 lastPurchaseAt;
     }
 
     mapping(address => BuyerPosition) private buyerPositions;
 
-    /// @notice Emitted when a buyer swaps BRLA for Offer tokens (reservation only)
-    event TokensPurchased(address indexed buyer, uint256 brlaSpent, uint256 tokensBought);
+    /// @notice Emitted when a buyer swaps the payment token for Offer tokens (reservation only)
+    event TokensPurchased(address indexed buyer, uint256 paymentSpent, uint256 tokensBought);
 
     /// @notice Emitted when the owner seeds the sale with the full token inventory
     event InventorySeeded(uint256 amount);
@@ -113,18 +113,21 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
     /// @notice Emitted when a buyer receives their offer tokens after finalization
     event TokensClaimed(address indexed buyer, uint256 amount);
 
-    /// @notice Emitted when a buyer reclaims their BRLA after refunds are enabled
-    event RefundClaimed(address indexed buyer, uint256 brlaAmount, uint256 tokensCancelled);
+    /// @notice Emitted when a buyer reclaims their payment after refunds are enabled
+    event RefundClaimed(address indexed buyer, uint256 paymentAmount, uint256 tokensCancelled);
 
     /// @notice emmited when the state of the offerSale changes
     event SaleStateChanged(SaleState previousState, SaleState newState);
+
+    /// @notice Emitted when the owner changes the payment token, price or hard cap
+    event PaymentTermsUpdated(address indexed paymentToken, uint256 pricePerToken, uint256 hardCap);
 
     function tokensPurchased(address buyer) external view returns (uint256) {
         return buyerPositions[buyer].tokens;
     }
 
-    function brlaSpent(address buyer) external view returns (uint256) {
-        return buyerPositions[buyer].brla;
+    function paymentSpent(address buyer) external view returns (uint256) {
+        return buyerPositions[buyer].paid;
     }
 
     function lastPurchaseTimestamp(address buyer) external view returns (uint256) {
@@ -137,17 +140,17 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
 
     function initialize(
         address offerToken_,
-        address brlaToken_,
-        uint256 brlaPerToken_,
+        address paymentToken_,
+        uint256 pricePerToken_,
         address allowlist_,
         address owner_,
         SaleConfig calldata saleConfig
     ) external initializer {
         require(offerToken_ != address(0), "Offer token required");
-        require(brlaToken_ != address(0), "BRLA token required");
+        require(paymentToken_ != address(0), "Payment token required");
         require(allowlist_ != address(0), "Allowlist required");
         require(owner_ != address(0), "Owner required");
-        require(brlaPerToken_ > 0, "Price must be positive");
+        require(pricePerToken_ > 0, "Price must be positive");
         require(saleConfig.hardCap > 0, "Hard cap required");
 
         __Ownable_init(owner_);
@@ -157,8 +160,8 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
         require(supplyForSale > 0, "Offer token supply zero");
 
         offerToken = offerTokenInstance;
-        brlaToken = IERC20(brlaToken_);
-        brlaPerToken = brlaPerToken_;
+        paymentToken = IERC20(paymentToken_);
+        pricePerToken = pricePerToken_;
         allowlist = OfferSaleAllowlist(allowlist_);
         totalTokensForSale = supplyForSale;
         inventoryProvider = owner_;
@@ -168,7 +171,7 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
         require(percent <= PERCENT_SCALE, "Percent above 100");
         minSuccessPercent = percent;
         saleState = SaleState.Preparing;
-        totalBrlaRaised = 0;
+        totalRaised = 0;
         isFinalized = false;
         refundsEnabled = false;
         inventorySeeded = false;
@@ -204,50 +207,50 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
     }
 
     /**
-     * @notice Reserve offer tokens by paying BRLA. Tokens are claimable only after
+     * @notice Reserve offer tokens by paying the payment token. Tokens are claimable only after
      *         the sale is finalized.
-     * @param brlaAmount Amount of BRLA (18 decimals) to spend.
+     * @param paymentAmount Amount of payment token base units to spend.
      * @return tokensBought Offer tokens reserved for the buyer.
      */
-    function buyWithBrla(uint256 brlaAmount) external nonReentrant returns (uint256 tokensBought) {
+    function buy(uint256 paymentAmount) external nonReentrant returns (uint256 tokensBought) {
         require(inventorySeeded, "Inventory not seeded");
         require(saleState == SaleState.Active, "Sale not active");
-        require(brlaAmount > 0, "BRLA amount is zero");
+        require(paymentAmount > 0, "Payment amount is zero");
 
-        // Measure actual BRLA received (to support fee-on-transfer tokens)
-        uint256 balanceBefore = brlaToken.balanceOf(address(this));
-        // Note: still attempt to transfer the requested BRLA amount; if the
-        // token takes a fee, the contract will receive less than brlaAmount.
-        brlaToken.safeTransferFrom(msg.sender, address(this), brlaAmount);
-        uint256 balanceAfter = brlaToken.balanceOf(address(this));
-        uint256 actualBRLAReceived = balanceAfter - balanceBefore;
-        require(actualBRLAReceived > 0, "Insufficient BRLA received");
-        require(actualBRLAReceived % brlaPerToken == 0, "BRLA must match whole tokens");
-        tokensBought = actualBRLAReceived / brlaPerToken;
-        require(tokensBought > 0, "Insufficient BRLA for tokens");
+        // Measure actual payment received (to support fee-on-transfer tokens)
+        uint256 balanceBefore = paymentToken.balanceOf(address(this));
+        // Note: still attempt to transfer the requested payment amount; if the
+        // token takes a fee, the contract will receive less than paymentAmount.
+        paymentToken.safeTransferFrom(msg.sender, address(this), paymentAmount);
+        uint256 balanceAfter = paymentToken.balanceOf(address(this));
+        uint256 actualReceived = balanceAfter - balanceBefore;
+        require(actualReceived > 0, "Insufficient payment received");
+        require(actualReceived % pricePerToken == 0, "Payment must match whole tokens");
+        tokensBought = actualReceived / pricePerToken;
+        require(tokensBought > 0, "Insufficient payment for tokens");
         require(soldTokens + tokensBought <= totalTokensForSale, "Exceeds allocation");
-        require(totalBrlaRaised + actualBRLAReceived <= hardCap, "Hard cap exceeded");
+        require(totalRaised + actualReceived <= hardCap, "Hard cap exceeded");
 
-        // Update allowlist and internal accounting using the actual received BRLA
-        allowlist.consumeAllocation(msg.sender, actualBRLAReceived);
+        // Update allowlist and internal accounting using the actual received payment
+        allowlist.consumeAllocation(msg.sender, actualReceived);
 
         BuyerPosition storage position = buyerPositions[msg.sender];
-        position.brla += actualBRLAReceived;
+        position.paid += actualReceived;
         position.tokens += tokensBought;
         position.lastPurchaseAt = block.timestamp;
-        totalBrlaRaised += actualBRLAReceived;
+        totalRaised += actualReceived;
         soldTokens += tokensBought;
 
-        emit TokensPurchased(msg.sender, actualBRLAReceived, tokensBought);
+        emit TokensPurchased(msg.sender, actualReceived, tokensBought);
     }
 
     /**
-     * @notice Preview how many offer tokens will be received for a BRLA amount.
-     * @param brlaAmount Amount of BRLA to spend (18 decimals).
-     * @return Offer tokens dispensed for the provided BRLA amount.
+     * @notice Preview how many offer tokens will be received for a payment amount.
+     * @param paymentAmount Amount of payment token base units to spend.
+     * @return Offer tokens dispensed for the provided payment amount.
      */
-    function previewTokens(uint256 brlaAmount) external view returns (uint256) {
-        return _convertBrlaToTokens(brlaAmount);
+    function previewTokens(uint256 paymentAmount) external view returns (uint256) {
+        return _convertPaymentToTokens(paymentAmount);
     }
 
     /**
@@ -292,7 +295,7 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
     }
 
     /**
-     * @notice Enable refunds, cancelling the sale and allowing each buyer to reclaim their BRLA.
+     * @notice Enable refunds, cancelling the sale and allowing each buyer to reclaim their payment.
      *         Refunds can only be enabled before the sale is finalized.
      */
     function enableRefunds() external onlyOwner {
@@ -319,7 +322,7 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
     /**
      * @notice Allows buyers to exercise their 5-day cooling-off right while the sale is active or has just concluded successfully.
      *         Even after the owner finalizes the sale, buyers retain this right for five days after their last purchase.
-     * @return refunded Amount of BRLA returned to the caller.
+     * @return refunded Amount of payment token returned to the caller.
      */
     function requestCoolingOffRefund() external nonReentrant returns (uint256 refunded) {
         bool coolingOffOpen = saleState == SaleState.Active || saleState == SaleState.Successful;
@@ -333,14 +336,42 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
     }
 
     /**
-     * @notice Withdraw collected BRLA to a destination wallet after the sale is finalized.
+     * @notice Withdraw collected payment token to a destination wallet after the sale is finalized.
      * @param to Recipient address.
-     * @param amount Amount of BRLA to withdraw.
+     * @param amount Amount of payment token base units to withdraw.
      */
-    function withdrawBrla(address to, uint256 amount) external onlyOwner {
+    function withdrawPayment(address to, uint256 amount) external onlyOwner {
         require(to != address(0), "Invalid recipient");
         require(saleState == SaleState.Successful, "Sale not successful");
-        brlaToken.safeTransfer(to, amount);
+        paymentToken.safeTransfer(to, amount);
+    }
+
+    /**
+     * @notice Change the payment token, price per token and hard cap while nothing has been sold.
+     *         Only allowed in Preparing or Active, with no purchases outstanding.
+     * @param newPaymentToken ERC20 used as the payment currency.
+     * @param newPricePerToken Payment token base units required for one offer token.
+     * @param newHardCap Maximum payment token base units the sale can raise.
+     */
+    function updatePaymentTerms(address newPaymentToken, uint256 newPricePerToken, uint256 newHardCap)
+        external
+        onlyOwner
+    {
+        require(saleState == SaleState.Preparing || saleState == SaleState.Active, "Sale not open");
+        require(soldTokens == 0 && totalRaised == 0, "Fundraising started");
+        require(newPaymentToken != address(0), "Payment token required");
+        require(newPricePerToken > 0, "Price must be positive");
+        require(newHardCap >= newPricePerToken, "Hard cap below one token");
+        require(
+            newPaymentToken != address(paymentToken) || newPricePerToken != pricePerToken || newHardCap != hardCap,
+            "Nothing to update"
+        );
+
+        paymentToken = IERC20(newPaymentToken);
+        pricePerToken = newPricePerToken;
+        hardCap = newHardCap;
+
+        emit PaymentTermsUpdated(newPaymentToken, newPricePerToken, newHardCap);
     }
 
     /**
@@ -354,9 +385,9 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
         offerToken.safeTransfer(to, amount);
     }
 
-    function _convertBrlaToTokens(uint256 brlaAmount) private view returns (uint256) {
-        require(brlaAmount % brlaPerToken == 0, "BRLA must match whole tokens");
-        return brlaAmount / brlaPerToken;
+    function _convertPaymentToTokens(uint256 paymentAmount) private view returns (uint256) {
+        require(paymentAmount % pricePerToken == 0, "Payment must match whole tokens");
+        return paymentAmount / pricePerToken;
     }
 
     function _hasMetSuccessCriteria() private view returns (bool) {
@@ -380,7 +411,7 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
         }
 
         position.tokens = 0;
-        position.brla = 0;
+        position.paid = 0;
         position.lastPurchaseAt = 0;
 
         offerToken.safeTransfer(buyer, amount);
@@ -389,14 +420,14 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
 
     function _refundBuyer(address buyer) private returns (uint256 refunded) {
         BuyerPosition storage position = buyerPositions[buyer];
-        refunded = position.brla;
+        refunded = position.paid;
         if (refunded == 0) {
             return 0;
         }
 
         uint256 tokensCancelled = position.tokens;
 
-        position.brla = 0;
+        position.paid = 0;
         position.tokens = 0;
         position.lastPurchaseAt = 0;
 
@@ -405,13 +436,13 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
             allowlist.restoreAllocation(buyer, refunded);
         }
 
-        totalBrlaRaised -= refunded;
-        brlaToken.safeTransfer(buyer, refunded);
+        totalRaised -= refunded;
+        paymentToken.safeTransfer(buyer, refunded);
         emit RefundClaimed(buyer, refunded, tokensCancelled);
     }
 
     function version() external pure returns (string memory) {
-        return "1.0.0";
+        return "1.1.0";
     }
 
     /// @dev shrink the gap when adding next updates
