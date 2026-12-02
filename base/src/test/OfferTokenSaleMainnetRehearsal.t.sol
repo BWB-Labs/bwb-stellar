@@ -3,23 +3,19 @@ pragma solidity ^0.8.20;
 
 import "forge-std/Test.sol";
 import {IERC20} from "openzeppelin-contracts/contracts/token/ERC20/IERC20.sol";
-import {ERC1967Proxy} from "openzeppelin-contracts/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 
 import {OfferTokenSale} from "../OfferTokenSale.sol";
 import {OfferTokenSaleFactory} from "../OfferTokenSaleFactory.sol";
-import {OfferERC20} from "../OfferERC20.sol";
 import {OfferSaleAllowlist} from "../OfferSaleAllowlist.sol";
 import {OfferTokenSaleV1} from "./mocks/OfferTokenSaleV1.sol";
 
 /// @notice Rehearses the 1.1.0 release on a fork of Base mainnet: the production factory, beacon,
-///         allowlist and Safe, the sale code that is deployed today, and the real BRS token.
+///         allowlist and Safe, the FAUC-01 sales as they are deployed today, and the real BRS token.
 ///         Nothing is sent to the chain.
 ///
 ///         Skipped unless BASE_MAINNET_RPC_URL is set. The fork is pinned to FORK_BLOCK, so the RPC
 ///         must still serve that block (an archive node once the block is a few days old);
 ///         FORK_BLOCK_NUMBER overrides it.
-///
-///         FORK_SALE_ADDRESS, when set, also rehearses on that live sale (FAUC-01 in production).
 contract OfferTokenSaleMainnetRehearsalTest is Test {
     uint256 private constant FORK_BLOCK = 65_250_000;
 
@@ -29,6 +25,11 @@ contract OfferTokenSaleMainnetRehearsalTest is Test {
     IERC20 private constant BRS = IERC20(0x0000006238e3C7797Ae71827da303560bae1B125);
     /// @dev Owns the factory (and through it the beacon) and the allowlist.
     address private constant SAFE = 0x84EE2F3F5301074643E9020eCecC02d1389D3881;
+
+    /// @dev The two sales the production factory created for the offer token FAUC-01 (its 14th and
+    ///      15th sales). Both run today's code, on BRLA.
+    address private constant FAUC_01_SALE_A = 0x28C60faBb0c3B647CBcF21607317a07cC50b19a0;
+    address private constant FAUC_01_SALE_B = 0xF7770daA71E4eF51c369d01d1f15440d0Ea669a8;
 
     /// @dev BRLA has 18 decimals and BRS has 6: the same amount in reais is 1e12 times smaller.
     uint256 private constant BRLA_TO_BRS = 1e12;
@@ -49,67 +50,14 @@ contract OfferTokenSaleMainnetRehearsalTest is Test {
         assertEq(OfferTokenSaleV1(FACTORY.beacon().implementation()).version(), "1.0.0", "deployed sale version");
     }
 
-    /// @notice A sale created now by the production factory, with today's code and BRLA.
-    function testReleaseRehearsalOnSaleCreatedByProdFactory() public {
-        address saleOwner = makeAddr("rehearsal-sale-owner");
-        address provider = makeAddr("rehearsal-inventory-provider");
-        uint256 supply = 120;
-
-        OfferERC20 offerToken = OfferERC20(
-            address(
-                new ERC1967Proxy(
-                    address(new OfferERC20()),
-                    abi.encodeCall(
-                        OfferERC20.initialize,
-                        ("Rehearsal", "RHSL", provider, supply, "ipfs://rehearsal.json", provider, new address[](0))
-                    )
-                )
-            )
-        );
-
-        vm.prank(SAFE);
-        FACTORY.setController(address(this), true);
-        address sale = FACTORY.createOfferTokenSale(
-            address(offerToken),
-            address(BRLA),
-            1 ether,
-            address(ALLOWLIST),
-            saleOwner,
-            OfferTokenSale.SaleConfig({hardCap: 120 ether, coolingOffPeriod: 5 days, minSuccessPercent: 75})
-        );
-
-        vm.prank(SAFE);
-        ALLOWLIST.setController(sale, true);
-        vm.startPrank(provider);
-        offerToken.setTransferWhitelist(sale, true);
-        offerToken.approve(sale, supply);
-        vm.stopPrank();
-        vm.startPrank(saleOwner);
-        OfferTokenSaleV1(sale).updateInventoryProvider(provider);
-        OfferTokenSaleV1(sale).seedInventory();
-        vm.stopPrank();
-
-        _rehearse(sale);
+    /// @notice FAUC-01, the sale at 0x28C6...19a0: live in production, Active, nothing sold.
+    function testReleaseRehearsalOnFauc01SaleA() public {
+        _rehearse(FAUC_01_SALE_A);
     }
 
-    /// @notice The same release on a sale that is live in production. It must have nothing sold.
-    function testReleaseRehearsalOnLiveSale() public {
-        address sale = vm.envOr("FORK_SALE_ADDRESS", address(0));
-        if (sale == address(0)) {
-            vm.skip(true);
-        }
-
-        OfferTokenSaleV1 v1 = OfferTokenSaleV1(sale);
-        if (v1.saleState() == OfferTokenSaleV1.SaleState.Preparing) {
-            address provider = v1.inventoryProvider();
-            IERC20 offerToken = v1.offerToken();
-            vm.prank(provider);
-            offerToken.approve(sale, v1.totalTokensForSale());
-            vm.prank(v1.owner());
-            v1.seedInventory();
-        }
-
-        _rehearse(sale);
+    /// @notice FAUC-01, the sale at 0xF777...69a8: live in production, Active, nothing sold.
+    function testReleaseRehearsalOnFauc01SaleB() public {
+        _rehearse(FAUC_01_SALE_B);
     }
 
     /// @dev What the sale holds before the release, read through the deployed (1.0.0) interface.
