@@ -1,6 +1,6 @@
 # Full Deployment Helper
 
-Use `./shells/full-deploy.sh` for the end-to-end **testnet** flow (fund investor wallets, deploy the contracts against the BRLA token in `BRLA_ADDRESS`, configure allowlists). For a **mainnet** rollout that skips funding and allocation seeding, run `./shells/full-deploy-mainnet.sh`. Both scripts emit `configs/deployment-$DEPLOYMENT_ENVIRONMENT.json` so downstream tooling can resolve contract addresses — `full-deploy.sh` defaults `DEPLOYMENT_ENVIRONMENT` to `development`, `full-deploy-mainnet.sh` defaults it to `production`.
+Use `./shells/full-deploy.sh` for the end-to-end **testnet** flow (fund investor wallets, deploy the contracts against the payment token in `PAYMENT_TOKEN_ADDRESS`, configure allowlists). For a **mainnet** rollout that skips funding and allocation seeding, run `./shells/full-deploy-mainnet.sh`. Both scripts emit `configs/deployment-$DEPLOYMENT_ENVIRONMENT.json` so downstream tooling can resolve contract addresses — `full-deploy.sh` defaults `DEPLOYMENT_ENVIRONMENT` to `development`, `full-deploy-mainnet.sh` defaults it to `production`.
 
 The Base Sepolia contract addresses live in `configs/deployment-base-sepolia.json`.
 
@@ -106,10 +106,10 @@ forge script script/DeployTokenDistributorFactory.s.sol:DeployTokenDistributorFa
     ```bash
     export TOKEN_SALE_FACTORY_ADDRESS=<OfferTokenSaleFactory address>
     export OFFER_TOKEN_ADDRESS=<OfferERC20 address>
-    export BRLA_TOKEN_ADDRESS=<BRLA address>
-    export BRLA_PER_TOKEN=1000000000000000000   # Price per offer token in BRLA wei
+    export PAYMENT_TOKEN_ADDRESS=<payment token address>
+    export PRICE_PER_TOKEN=1000000000000000000   # Price per offer token in payment token base units
     export ALLOWLIST_ADDRESS=<OfferSaleAllowlist address>
-    export SALE_HARD_CAP=100000000000000000000  # Maximum BRLA (wei) accepted
+    export SALE_HARD_CAP=100000000000000000000  # Maximum payment token (base units) accepted
     export SALE_COOLING_OFF_PERIOD=432000       # Optional (seconds) – defaults to 5 days
     export SALE_MIN_SUCCESS_PERCENT=75          # Optional – defaults to 75%
     # optionally override the default owner (tx.origin)
@@ -125,7 +125,7 @@ forge script script/DeployTokenDistributorFactory.s.sol:DeployTokenDistributorFa
       --etherscan-api-key "$ETHERSCAN_API_KEY" \
       --account deployer
     # The script calls the factory with the provided params and logs the new sale address for indexing.
-    # Ensure BRLA_PER_TOKEN evenly divides the BRLA amount buyers intend to spend.
+    # Ensure PRICE_PER_TOKEN evenly divides the payment amount buyers intend to spend.
    ```
 
    > Tip: `./shells/create-offer-token-sale.sh --offer-token <address> --price <wei>`
@@ -137,7 +137,7 @@ forge script script/DeployTokenDistributorFactory.s.sol:DeployTokenDistributorFa
 
 ```bash
 export OFFER_TOKEN_SALE_ADDRESS=<OfferTokenSale address>
-export BRLA_AMOUNT=1000000000000000000   # 1 BRLA (18 decimals)
+export PAYMENT_AMOUNT=1000000000000000000   # 1 token if the payment token has 18 decimals
 
 forge script script/BuyOfferTokens.s.sol:BuyOfferTokens \
   --rpc-url "$RPC_URL" \
@@ -145,8 +145,8 @@ forge script script/BuyOfferTokens.s.sol:BuyOfferTokens \
   --broadcast \
   --account buyer
 # Configure the keystore entry named "buyer" (or adjust the --account flag) before running.
-# The script previews the purchase, approves BRLA, and surfaces revert reasons for easier debugging.
-# Ensure the buyer account holds enough BRLA and the sale contract has sufficient offer liquidity.
+# The script previews the purchase, approves the payment token, and surfaces revert reasons for easier debugging.
+# Ensure the buyer account holds enough payment token and the sale contract has sufficient offer liquidity.
 ```
 
 8. **Add buyers to an existing OfferSaleAllowlist**
