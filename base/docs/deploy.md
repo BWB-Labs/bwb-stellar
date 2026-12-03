@@ -53,6 +53,16 @@ A versão 1.1.0 troca os nomes das funções da venda (`buyWithBrla` vira `buy`,
 
 A variável do Convex `PAYMENT_TOKEN_ADDRESS` só existe a partir do release do app do passo 3. Até lá o back-end lê `BRLA_ADDRESS`.
 
+### Versão 1.2.0 (registro de compras feitas fora da plataforma)
+
+A versão 1.2.0 acrescenta `registerOffchainPurchases` e `cancelOffchainPurchases` à venda e não muda o nome de nenhuma função existente, então o app continua funcionando sem release na mesma janela. O indexador precisa conhecer os eventos `OffchainPurchaseRegistered` e `OffchainPurchaseCancelled` antes do primeiro registro.
+
+1. Publique a implementação e atualize o beacon como na seção acima. Se a 1.1.0 ainda não estiver no ambiente, esta atualização leva as duas, e vale a ordem de release da 1.1.0.
+2. Só o dono da fábrica registra e cancela. Em produção é o Safe da BWB, então cada lote é uma transação do Safe. O dono da venda e a carteira do servidor não conseguem.
+3. Antes de registrar: a venda precisa estar `Active`, cada investidor habilitado na allowlist com limite suficiente para `tokens × preço`, e o `hardCap` precisa comportar o total.
+4. Registre em lotes de até 200 investidores. Para corrigir uma entrada, cancele e registre de novo; as duas chamadas podem ir na mesma transação do Safe.
+5. Confira a lista inteira antes de o dono da venda chamar `finalizeSale`. Depois disso não dá para registrar nem cancelar, e os tokens saem pelo `releaseTokens` de sempre.
+
 ## Configurar o servidor como controller (todas as fábricas + allowlist)
 
 Após o deploy dos contratos, **é obrigatório configurar a carteira do servidor como controller** em todos os contratos de infraestrutura:

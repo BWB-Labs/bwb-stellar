@@ -447,7 +447,7 @@ contract OfferTokenSaleTest is Test {
     event PaymentTermsUpdated(address indexed paymentToken, uint256 pricePerToken, uint256 hardCap);
 
     function testVersionIs110() public view {
-        assertEq(sale.version(), "1.1.0");
+        assertEq(sale.version(), "1.2.0");
     }
 
     function testUpdatePaymentTermsRevertsForNonOwner() public {
