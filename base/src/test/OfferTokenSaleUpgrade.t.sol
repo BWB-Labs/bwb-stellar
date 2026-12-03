@@ -144,7 +144,7 @@ contract OfferTokenSaleUpgradeTest is Test {
         assertEq(s.minSuccessPercent(), MIN_SUCCESS);
         assertEq(s.owner(), SALE_OWNER);
         assertTrue(s.inventorySeeded());
-        assertEq(s.version(), "1.1.0");
+        assertEq(s.version(), "1.2.0");
 
         // old selector is gone
         vm.prank(BUYER);
@@ -257,5 +257,50 @@ contract OfferTokenSaleUpgradeTest is Test {
         s.withdrawPayment(treasury, paid);
         assertEq(brla.balanceOf(treasury), paid);
         assertEq(brla.balanceOf(saleAddr), 0);
+    }
+
+    function testOffchainRegistrationOnSaleCreatedBeforeUpgrade() public {
+        address ana = address(0xA4A);
+        _seed();
+        _allow(BUYER, 1000 ether);
+        _allow(ana, 1000 ether);
+        uint256 paid = _buyV1(BUYER, 10);
+
+        _upgrade();
+        OfferTokenSale s = _v2();
+
+        address[] memory investors = new address[](1);
+        investors[0] = ana;
+        uint256[] memory tokens = new uint256[](1);
+        tokens[0] = 80;
+        bytes32[] memory refs = new bytes32[](1);
+
+        // the sale owner is not the factory owner
+        vm.expectRevert(bytes("Not factory owner"));
+        vm.prank(SALE_OWNER);
+        s.registerOffchainPurchases(investors, tokens, refs);
+
+        // this test contract owns the factory
+        s.registerOffchainPurchases(investors, tokens, refs);
+        assertEq(s.tokensPurchased(ana), 80);
+        assertEq(s.paymentSpent(ana), 0);
+        assertEq(s.soldTokens(), 90);
+        assertEq(s.totalRaised(), paid + 80 * PRICE);
+
+        // the purchase made before the upgrade is untouched, and cannot be re-registered
+        assertEq(s.paymentSpent(BUYER), paid);
+        investors[0] = BUYER;
+        vm.expectRevert(bytes("Position exists"));
+        s.registerOffchainPurchases(investors, tokens, refs);
+
+        vm.prank(SALE_OWNER);
+        s.finalizeSale();
+        address[] memory recipients = new address[](2);
+        recipients[0] = BUYER;
+        recipients[1] = ana;
+        s.releaseTokens(recipients);
+        assertEq(offerToken.balanceOf(BUYER), 10);
+        assertEq(offerToken.balanceOf(ana), 80);
+        assertEq(brla.balanceOf(saleAddr), paid);
     }
 }

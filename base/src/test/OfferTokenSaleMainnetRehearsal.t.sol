@@ -119,7 +119,7 @@ contract OfferTokenSaleMainnetRehearsalTest is Test {
         assertEq(FACTORY.beacon().implementation(), newImplementation, "beacon upgraded");
 
         OfferTokenSale sale = OfferTokenSale(saleAddr);
-        assertEq(sale.version(), "1.1.0");
+        assertEq(sale.version(), "1.2.0");
         assertEq(sale.owner(), before.owner);
         assertEq(address(sale.offerToken()), before.offerToken);
         assertEq(address(sale.paymentToken()), address(BRLA));

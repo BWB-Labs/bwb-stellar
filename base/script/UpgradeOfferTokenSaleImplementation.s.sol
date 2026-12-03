@@ -17,7 +17,7 @@ import {OfferTokenSaleFactory} from "../src/OfferTokenSaleFactory.sol";
  */
 contract UpgradeOfferTokenSaleImplementation is Script {
     /// @dev The version the implementation being deployed must report. Update it with OfferTokenSale.version().
-    string private constant EXPECTED_VERSION = "1.1.0";
+    string private constant EXPECTED_VERSION = "1.2.0";
 
     function run() external returns (address implementation) {
         OfferTokenSaleFactory factory = OfferTokenSaleFactory(vm.envAddress("TOKEN_SALE_FACTORY_ADDRESS"));

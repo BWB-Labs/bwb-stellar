@@ -6,6 +6,8 @@ import {SafeERC20} from "openzeppelin-contracts/contracts/token/ERC20/utils/Safe
 import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import {OwnableUpgradeable} from "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
 import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
 import {OfferSaleAllowlist} from "./OfferSaleAllowlist.sol";
 
 /**
@@ -27,6 +29,7 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
     uint256 private constant PERCENT_SCALE = 100;
     uint256 private constant DEFAULT_MIN_SUCCESS_PERCENT = 75;
     uint256 private constant DEFAULT_COOLING_OFF_PERIOD = 5 days;
+    uint256 private constant MAX_OFFCHAIN_BATCH = 200;
 
     /// @notice Lifecycle states defined for CVM 88 compliance
     enum SaleState {
@@ -122,6 +125,20 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
     /// @notice Emitted when the owner changes the payment token, price or hard cap
     event PaymentTermsUpdated(address indexed paymentToken, uint256 pricePerToken, uint256 hardCap);
 
+    /// @notice Emitted when the factory owner records a purchase that was paid outside the contract.
+    ///         `value` is tokens times the price; `ref` points to the off-chain record and is not stored.
+    event OffchainPurchaseRegistered(address indexed investor, uint256 tokens, uint256 value, bytes32 ref);
+
+    /// @notice Emitted when the factory owner removes a purchase recorded with {registerOffchainPurchases}
+    event OffchainPurchaseCancelled(address indexed investor, uint256 tokens, uint256 value);
+
+    /// @dev The owner of the factory that deployed this sale: the same party that can upgrade it.
+    modifier onlyFactoryOwner() {
+        address factoryOwner = _factoryOwner();
+        require(factoryOwner != address(0) && msg.sender == factoryOwner, "Not factory owner");
+        _;
+    }
+
     function tokensPurchased(address buyer) external view returns (uint256) {
         return buyerPositions[buyer].tokens;
     }
@@ -216,6 +233,9 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
         require(inventorySeeded, "Inventory not seeded");
         require(saleState == SaleState.Active, "Sale not active");
         require(paymentAmount > 0, "Payment amount is zero");
+        BuyerPosition storage position = buyerPositions[msg.sender];
+        // An investor registered off-chain (tokens without payment) cannot also buy in this sale
+        require(position.tokens == 0 || position.paid > 0, "Off-chain position");
 
         // Measure actual payment received (to support fee-on-transfer tokens)
         uint256 balanceBefore = paymentToken.balanceOf(address(this));
@@ -234,7 +254,6 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
         // Update allowlist and internal accounting using the actual received payment
         allowlist.consumeAllocation(msg.sender, actualReceived);
 
-        BuyerPosition storage position = buyerPositions[msg.sender];
         position.paid += actualReceived;
         position.tokens += tokensBought;
         position.lastPurchaseAt = block.timestamp;
@@ -375,6 +394,85 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
     }
 
     /**
+     * @notice Record purchases that were paid outside this contract. No token and no payment moves:
+     *         each investor gets a position with tokens and nothing paid, delivered later through
+     *         {finalizeSale} and {releaseTokens} like any other. Such a position has no refund and
+     *         no cooling-off, because the contract never received its payment.
+     * @dev Only the owner of the factory. The sale counters and the investor's allowlist limit
+     *      move by tokens times the price, as in {buy}.
+     * @param investors Investors to register; each must be enabled on the allowlist and have no position.
+     * @param tokens Offer tokens bought by each investor.
+     * @param refs Identifier of each off-chain record; emitted only.
+     */
+    function registerOffchainPurchases(address[] calldata investors, uint256[] calldata tokens, bytes32[] calldata refs)
+        external
+        onlyFactoryOwner
+        nonReentrant
+    {
+        uint256 length = investors.length;
+        require(length > 0 && length <= MAX_OFFCHAIN_BATCH, "Invalid batch size");
+        require(length == tokens.length && length == refs.length, "Array length mismatch");
+        require(saleState == SaleState.Active, "Sale not active");
+
+        uint256 price = pricePerToken;
+        uint256 tokensTotal = 0;
+        uint256 valueTotal = 0;
+        for (uint256 i = 0; i < length; ++i) {
+            address investor = investors[i];
+            uint256 amount = tokens[i];
+            require(investor != address(0), "Invalid investor");
+            require(amount > 0, "Token amount is zero");
+            BuyerPosition storage position = buyerPositions[investor];
+            require(position.tokens == 0, "Position exists");
+
+            uint256 value = amount * price;
+            position.tokens = amount;
+            tokensTotal += amount;
+            valueTotal += value;
+
+            allowlist.consumeAllocation(investor, value);
+            emit OffchainPurchaseRegistered(investor, amount, value, refs[i]);
+        }
+
+        require(soldTokens + tokensTotal <= totalTokensForSale, "Exceeds allocation");
+        require(totalRaised + valueTotal <= hardCap, "Hard cap exceeded");
+        soldTokens += tokensTotal;
+        totalRaised += valueTotal;
+    }
+
+    /**
+     * @notice Remove positions recorded with {registerOffchainPurchases}, giving the allowlist limit back.
+     *         Allowed while the sale is Active (to correct an entry) or Failed (to free the limit).
+     * @param investors Investors whose off-chain position is removed.
+     */
+    function cancelOffchainPurchases(address[] calldata investors) external onlyFactoryOwner nonReentrant {
+        uint256 length = investors.length;
+        require(length > 0 && length <= MAX_OFFCHAIN_BATCH, "Invalid batch size");
+        require(saleState == SaleState.Active || saleState == SaleState.Failed, "Sale not active or failed");
+
+        uint256 price = pricePerToken;
+        uint256 tokensTotal = 0;
+        uint256 valueTotal = 0;
+        for (uint256 i = 0; i < length; ++i) {
+            address investor = investors[i];
+            BuyerPosition storage position = buyerPositions[investor];
+            uint256 amount = position.tokens;
+            require(amount > 0 && position.paid == 0, "No off-chain position");
+
+            uint256 value = amount * price;
+            position.tokens = 0;
+            tokensTotal += amount;
+            valueTotal += value;
+
+            allowlist.restoreAllocation(investor, value);
+            emit OffchainPurchaseCancelled(investor, amount, value);
+        }
+
+        soldTokens -= tokensTotal;
+        totalRaised -= valueTotal;
+    }
+
+    /**
      * @notice Recover remaining Offer tokens back to the owner once refunds are enabled.
      * @param to Recipient address.
      * @param amount Amount of Offer tokens to withdraw.
@@ -388,6 +486,16 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
     function _convertPaymentToTokens(uint256 paymentAmount) private view returns (uint256) {
         require(paymentAmount % pricePerToken == 0, "Payment must match whole tokens");
         return paymentAmount / pricePerToken;
+    }
+
+    /// @dev Sales are BeaconProxies whose beacon is owned by the factory. Returns address(0) for a
+    ///      sale that is not behind a beacon, so nobody passes {onlyFactoryOwner} there.
+    function _factoryOwner() private view returns (address) {
+        address beacon = ERC1967Utils.getBeacon();
+        if (beacon == address(0)) {
+            return address(0);
+        }
+        return Ownable(Ownable(beacon).owner()).owner();
     }
 
     function _hasMetSuccessCriteria() private view returns (bool) {
@@ -442,7 +550,7 @@ contract OfferTokenSale is Initializable, OwnableUpgradeable, ReentrancyGuardTra
     }
 
     function version() external pure returns (string memory) {
-        return "1.1.0";
+        return "1.2.0";
     }
 
     /// @dev shrink the gap when adding next updates
