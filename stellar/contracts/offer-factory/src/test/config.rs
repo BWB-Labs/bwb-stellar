@@ -1,11 +1,11 @@
 //! The stored values: what the constructor writes, and what each setter
 //! changes for the offerings created after it.
 use soroban_sdk::{
-    testutils::{storage::Instance as _, Address as _, Events as _, Ledger as _},
+    testutils::{storage::Instance as _, Address as _, Ledger as _},
     Address, Event as _, Symbol,
 };
 
-use super::{emitted, setup, token};
+use super::{code, emitted, err, setup, token};
 use crate::events::{AllowlistSet, Configured, PaymentAssetSet, PlatformSet};
 use crate::{SALE, TOKEN};
 use factory_core::events::WasmHashSet;
@@ -130,7 +130,7 @@ fn a_new_allowlist_needs_the_allocator_role_first() {
         allowlist: other.clone(),
     };
     assert_eq!(emitted(&s.e, &s.id), [ev.to_xdr(&s.e, &s.id)]);
-    assert!(s.try_create(&s.salt(1)).is_err());
+    assert_eq!(err(s.try_create(&s.salt(1))), code(2000));
 
     other_client.grant_role(
         &s.id,
@@ -176,5 +176,4 @@ fn a_creation_tops_the_instance_up() {
     assert!(ttl() < max);
     s.create(&s.salt(1));
     assert_eq!(ttl(), max);
-    let _ = s.e.events().all();
 }

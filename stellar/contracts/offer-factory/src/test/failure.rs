@@ -69,6 +69,8 @@ fn a_supply_the_token_refuses_creates_nothing() {
     );
     assert_eq!(err(r), constructor_failed());
     assert_nothing_created(&s, &salt);
+    // The same call with a supply the token takes goes through.
+    s.create(&salt);
 }
 
 /// A URI longer than the token takes (its 6008), hidden the same way.
@@ -83,6 +85,8 @@ fn a_uri_the_token_refuses_creates_nothing() {
         .try_create_offer(&salt, &s.treasury, &m, &SUPPLY, &sale_config(), &s.hot_key);
     assert_eq!(err(r), constructor_failed());
     assert_nothing_created(&s, &salt);
+    // The same call with a URI the token takes goes through.
+    s.create(&salt);
 }
 
 /// A refusal by `activate` is an ordinary call's, not a constructor's, so

@@ -52,14 +52,31 @@ fn storage_survives_the_code_swap() {
     assert_eq!(s.token(&token).balance(&sale), SUPPLY);
 }
 
+/// The fixture's own `upgrade` asks for the same stored owner, and it
+/// does swap the code: after it, the fixture's marker is gone.
 #[test]
 fn the_upgraded_code_can_still_upgrade() {
     let s = setup();
     let hash = s.e.deployer().upload_contract_wasm(v2::WASM);
     s.client.upgrade(&hash);
     let v2 = v2::Client::new(&s.e, &s.id);
-    v2.upgrade(&hash);
+    let next = s.e.deployer().upload_contract_wasm(super::token::WASM);
+
+    s.e.mock_auths(&[MockAuth {
+        address: &s.hot_key,
+        invoke: &MockAuthInvoke {
+            contract: &s.id,
+            fn_name: "upgrade",
+            args: (next.clone(),).into_val(&s.e),
+            sub_invokes: &[],
+        },
+    }]);
+    assert!(v2.try_upgrade(&next).is_err());
     assert_eq!(v2.v2_marker(), 2);
+
+    s.e.mock_all_auths();
+    v2.upgrade(&next);
+    assert!(v2.try_v2_marker().is_err());
 }
 
 #[test]

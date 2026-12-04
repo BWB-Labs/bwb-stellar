@@ -40,9 +40,12 @@ adds the manifest's contracts and grants `INSERT` to the role `bwb_backend`,
 which must exist before it runs.
 
 The three factories are tracked under the kind `factory`: their
-`offer_created` and `created` events name every contract they create. The two
-distributors are deployed and not tracked, since no receiver reads their events
-yet.
+`offer_created` and `created` events name every contract they create. Those
+events are a record, not the way to start tracking: a token and a sale emit
+their first events in the transaction that creates them, so the backend reads
+their addresses from the factory's `offer_addresses(salt)` and inserts both rows
+before it sends `create_offer`. The two distributors are deployed and not
+tracked, since no receiver reads their events yet.
 
 A contract added later only gets events from then on. To recover earlier ones,
 restart the pipeline from an earlier ledger (see [Operations](#operations)). A

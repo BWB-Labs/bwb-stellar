@@ -12,7 +12,7 @@
 # (supply on the sale, sale Active, `sale` role held), the same call sent
 # again and refused, an investor buying from the new sale, then a push
 # distributor and a holdings distributor created through their factories.
-# The offering is recorded in deployments/testnet.json.
+# Each contract is recorded in deployments/testnet.json as it is created.
 #
 # Salts follow scripts/lib/offering.sh: sha256("bwb:<offering-id>:<role>"),
 # with the role `offer` for the token and sale together.
@@ -92,9 +92,32 @@ expect() {
   echo "$1: $2"
 }
 
+# create_offer_args <caller>: sets ARGS to the creation, as that caller.
 create_offer_args() {
-  printf '%s\n' create_offer --salt "$OFFER_SALT" --treasury "$TREASURY" --metadata "$METADATA" \
-    --supply "$SUPPLY" --config "$CONFIG" --caller "$1"
+  ARGS=(create_offer --salt "$OFFER_SALT" --treasury "$TREASURY" --metadata "$METADATA"
+    --supply "$SUPPLY" --config "$CONFIG" --caller "$1")
+}
+
+# record <role> <contract> <factory> <tx> <salt>: writes one contract of the
+# offering to the manifest, right after the step that created it, so a run
+# that stops later leaves no contract unrecorded.
+record() {
+  python3 - "$MANIFEST" "$OFFERING" "$EXPLORER" "$@" <<'PY'
+import json, sys
+path, offering, explorer, role, cid, factory, tx, salt = sys.argv[1:]
+m = json.load(open(path))
+m.setdefault("offerings", {}).setdefault(offering, {})[role] = {
+    "status": "deployed",
+    "crate": "offer-" + role.replace("_", "-"),
+    "contract_id": cid,
+    "created_by": factory,
+    "factory_salt": salt,
+    "create_tx": tx,
+    "explorer": {"contract": f"{explorer}/contract/{cid}", "tx": f"{explorer}/tx/{tx}"},
+}
+json.dump(m, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+PY
 }
 
 echo "offering $OFFERING, offer factory $OFFER_FACTORY ($EXPLORER/contract/$OFFER_FACTORY)"
@@ -105,8 +128,7 @@ SALE="$(sed -E 's/^\[([A-Z0-9]+),([A-Z0-9]+)\]$/\2/' <<<"$READ")"
 echo "addresses the salt gives: token $TOKEN, sale $SALE"
 
 step "1. A stranger, not a deployer, tries to create the offering (6500 NotDeployer)"
-ARGS=()
-while IFS= read -r line; do ARGS+=("$line"); done < <(create_offer_args "$INV_A")
+create_offer_args "$INV_A"
 hash="$(stellar contract invoke --network "$NETWORK" --source bwb-testnet-investor-a --id "$OFFER_FACTORY" --build-only -- "${ARGS[@]}" \
   | python3 "$ROOT/scripts/lib/send_rejected.py" --network "$NETWORK" --source bwb-testnet-investor-a \
     --wasm-hash "$OFFER_FACTORY_WASM" --expect 6500)"
@@ -114,11 +136,11 @@ echo "tx: $EXPLORER/tx/$hash"
 echo "rejected on chain with Error(Contract, #6500)"
 
 step "2. The hot key creates the token and the sale in one transaction"
-ARGS=()
-while IFS= read -r line; do ARGS+=("$line"); done < <(create_offer_args "$HOT_KEY")
+create_offer_args "$HOT_KEY"
 invoke_ok "$OFFER_FACTORY" bwb-testnet-deployer "${ARGS[@]}"
-OFFER_TX="$TX"
 expect "returned" "${RESULT//\"/}" "[$TOKEN,$SALE]"
+record token "$TOKEN" "$OFFER_FACTORY" "$TX" "$OFFER_SALT"
+record sale "$SALE" "$OFFER_FACTORY" "$TX" "$OFFER_SALT"
 
 step "3. The offering as the call left it"
 read_fn "$TOKEN" total_supply;               expect "token supply" "$READ" "$SUPPLY"
@@ -151,7 +173,8 @@ echo "sale accounting: $READ"
 step "6. The hot key creates the offering's push distributor"
 DIST_SALT="$(offering_salt "$OFFERING" distributor)"
 invoke_ok "$DIST_FACTORY" bwb-testnet-deployer create --salt "$DIST_SALT" --owner "$TREASURY" --caller "$HOT_KEY"
-DIST_TX="$TX"; DISTRIBUTOR="${RESULT//\"/}"
+DISTRIBUTOR="${RESULT//\"/}"
+record distributor "$DISTRIBUTOR" "$DIST_FACTORY" "$TX" "$DIST_SALT"
 read_fn "$DISTRIBUTOR" powers
 [[ "$READ" == *"owner:$TREASURY"* && "$READ" == *"upgrader:$PLATFORM"* ]] \
   || { echo "the distributor's powers are wrong: $READ" >&2; exit 1; }
@@ -160,36 +183,14 @@ echo "distributor $DISTRIBUTOR, powers: $READ"
 step "7. The hot key creates the offering's holdings distributor, owned by the issuer"
 HOLD_SALT="$(offering_salt "$OFFERING" holdings_distributor)"
 invoke_ok "$HOLD_FACTORY" bwb-testnet-deployer create --salt "$HOLD_SALT" --owner "$ISSUER" --token "$TOKEN" --caller "$HOT_KEY"
-HOLD_TX="$TX"; HOLDINGS="${RESULT//\"/}"
+HOLDINGS="${RESULT//\"/}"
+record holdings_distributor "$HOLDINGS" "$HOLD_FACTORY" "$TX" "$HOLD_SALT"
 read_fn "$HOLDINGS" contracts
 [[ "$READ" == *"token:$TOKEN"* && "$READ" == *"payment_asset:$USDC"* ]] \
   || { echo "the holdings distributor's contracts are wrong: $READ" >&2; exit 1; }
 read_fn "$HOLDINGS" powers
 [[ "$READ" == *"owner:$ISSUER"* ]] || { echo "the holdings distributor's owner is wrong: $READ" >&2; exit 1; }
 echo "holdings distributor $HOLDINGS, powers: $READ"
-
-python3 - "$MANIFEST" "$OFFERING" "$EXPLORER" \
-  "token:$TOKEN:$OFFER_FACTORY:$OFFER_TX:$OFFER_SALT" "sale:$SALE:$OFFER_FACTORY:$OFFER_TX:$OFFER_SALT" \
-  "distributor:$DISTRIBUTOR:$DIST_FACTORY:$DIST_TX:$DIST_SALT" \
-  "holdings_distributor:$HOLDINGS:$HOLD_FACTORY:$HOLD_TX:$HOLD_SALT" <<'PY'
-import json, sys
-path, offering, explorer, *entries = sys.argv[1:]
-m = json.load(open(path))
-o = m.setdefault("offerings", {}).setdefault(offering, {})
-for entry in entries:
-    role, cid, factory, tx, salt = entry.split(":")
-    o[role] = {
-        "status": "deployed",
-        "crate": "offer-" + role.replace("_", "-"),
-        "contract_id": cid,
-        "created_by": factory,
-        "factory_salt": salt,
-        "create_tx": tx,
-        "explorer": {"contract": f"{explorer}/contract/{cid}", "tx": f"{explorer}/tx/{tx}"},
-    }
-json.dump(m, open(path, "w"), indent=2)
-open(path, "a").write("\n")
-PY
 
 echo
 echo "offering $OFFERING created through the factories and recorded in $MANIFEST"

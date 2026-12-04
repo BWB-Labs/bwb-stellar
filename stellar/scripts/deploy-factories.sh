@@ -7,7 +7,9 @@
 #
 # Re-runnable: a factory already in deployments/<network>.json is not
 # deployed again, and the role and deployer steps are skipped when a read
-# shows them done.
+# shows them done. A factory that exists keeps the hashes it stores: when
+# one differs from what this run built, the script says so and changes
+# nothing, since `set_wasm_hash` is the owner's decision.
 #
 # Environment:
 #   NETWORK        stellar network name (default: testnet)
@@ -24,9 +26,10 @@
 #
 # The allowlist is read from the manifest. The owner's address is also the
 # platform address stored in each factory (pauser and upgrader of what it
-# creates). Where the owner is a multisig and no local identity can sign
-# for it, run this up to the deploys and send the last two steps through
-# the multisig; the script prints them.
+# creates). OWNER_KEY must be a local identity: this script is for networks
+# where one key can sign for the owner. Where the owner is a multisig,
+# deploy the factories by hand with scripts/deploy.sh and send the two
+# owner steps, the `grant_role` and the three `set_deployer`, through it.
 set -euo pipefail
 
 NETWORK="${NETWORK:-testnet}"
@@ -94,6 +97,18 @@ deploy offer-holdings-distributor-factory --owner "$OWNER" \
   --wasm_hash "$HOLDINGS_HASH"
 
 OFFER_FACTORY="$(factory_id offer-factory)"
+
+# same_hash <crate> <name> <built hash>: warns when the factory stores another.
+same_hash() {
+  local stored
+  stored="$(read_fn "$(factory_id "$1")" wasm_hash --name "$2")"
+  [[ "$stored" == "$3" ]] \
+    || echo "warning: $1 deploys $2 $stored, this run built $3; the owner changes it with set_wasm_hash" >&2
+}
+same_hash offer-factory token "$TOKEN_HASH"
+same_hash offer-factory sale "$SALE_HASH"
+same_hash offer-distributor-factory distributor "$DISTRIBUTOR_HASH"
+same_hash offer-holdings-distributor-factory distributor "$HOLDINGS_HASH"
 
 # owner_call <contract> <fn> [args...]: signed by the owner.
 owner_call() {

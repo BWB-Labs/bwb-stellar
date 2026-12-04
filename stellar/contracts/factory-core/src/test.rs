@@ -152,11 +152,11 @@ fn deploying_under_a_name_with_no_hash_fails() {
     );
 }
 
-/// Each owner function, signed by an account that is not the owner: the
-/// host refuses it, since the function asks for the owner's signature and
+/// Each setter, signed by an account that is not the owner: the host
+/// refuses it, since the function asks for the owner's signature and
 /// nobody else's.
 #[test]
-fn only_the_owner_may_call_the_owner_functions() {
+fn only_the_owner_may_call_the_setters() {
     let s = setup();
     let name = Symbol::new(&s.e, "child");
     let as_stranger = |fn_name: &'static str, args: soroban_sdk::Vec<soroban_sdk::Val>| {
@@ -181,9 +181,9 @@ fn only_the_owner_may_call_the_owner_functions() {
     );
     assert!(s.client.try_set_wasm_hash(&name, &hash(&s.e, 1)).is_err());
     assert_eq!(s.client.wasm_hash(&name), None);
-
-    as_stranger("upgrade", (hash(&s.e, 1),).into_val(&s.e));
-    assert!(s.client.try_upgrade(&hash(&s.e, 1)).is_err());
+    // `upgrade` needs an uploaded WASM to tell a refused signer from a
+    // missing hash, so each factory tests it against its fixture
+    // (`only_the_owner_swaps_the_code`).
 }
 
 /// A deployer must sign: naming a deployer as `caller` is not enough.
@@ -206,5 +206,11 @@ fn a_setter_tops_the_instance_up() {
     let max = s.e.as_contract(&s.id, || s.e.storage().max_ttl());
     assert!(ttl() < max);
     s.client.set_deployer(&s.stranger, &true);
+    assert_eq!(ttl(), max);
+
+    s.e.ledger().with_mut(|l| l.sequence_number += 40 * 17_280);
+    assert!(ttl() < max);
+    s.client
+        .set_wasm_hash(&Symbol::new(&s.e, "child"), &hash(&s.e, 1));
     assert_eq!(ttl(), max);
 }

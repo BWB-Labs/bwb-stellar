@@ -57,6 +57,8 @@ contractmeta!(key = "binver", val = env!("CARGO_PKG_VERSION"));
 const SCHEMA_VERSION: u32 = 1;
 
 /// The names the two WASM hashes are stored under.
+// Also what `sub_salt` appends to the caller's salt, so changing either
+// string moves the address of every offering not created yet.
 pub const TOKEN: &str = "token";
 pub const SALE: &str = "sale";
 

@@ -2,8 +2,9 @@
 //! `offer-holdings-distributor-factory`'s upgrade test: it declares the v1 storage
 //! layout by hand, `factory-core`'s part included, exposes reads over it
 //! and adds `v2_marker`, so the test can prove the new code runs on the old
-//! state. If v1's layout changes without this file following, the upgrade
-//! test fails, which is the point.
+//! state. If an entry read here changes in v1
+//! without this file following, the upgrade test fails, which is the
+//! point. An entry v1 adds and this file does not read is not covered.
 #![no_std]
 
 use soroban_sdk::{contract, contractimpl, contracttype, Address, BytesN, Env, Symbol};
