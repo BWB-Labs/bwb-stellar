@@ -11,4 +11,6 @@ pub enum FactoryError {
     NotDeployer = 6500,
     /// The factory has no WASM hash under the name it needs to deploy.
     WasmHashNotSet = 6501,
+    /// `set_wasm_hash` with a name the factory deploys nothing under.
+    UnknownWasmName = 6502,
 }

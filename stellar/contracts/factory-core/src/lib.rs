@@ -62,11 +62,16 @@ pub trait Factory {
         storage::wasm_hash(e, &name)
     }
 
-    /// Changes what later creations deploy under `name`. Owner only. The
-    /// hash is not checked here: one that was never uploaded fails the
-    /// next creation. Emits `wasm_hash_set`.
+    /// Changes what later creations deploy under `name`. Owner only.
+    /// `name` must be one the constructor stored a hash under (6502), so
+    /// a misspelt name fails instead of adding an entry nothing reads.
+    /// The hash is not checked here: one that was never uploaded fails
+    /// the next creation. Emits `wasm_hash_set`.
     fn set_wasm_hash(e: &Env, name: Symbol, hash: BytesN<32>) {
         require_owner(e);
+        if storage::wasm_hash(e, &name).is_none() {
+            panic_with_error!(e, FactoryError::UnknownWasmName);
+        }
         store_wasm_hash(e, name, hash);
         storage::extend_instance_ttl(e);
     }
@@ -115,7 +120,8 @@ pub fn require_deployer(e: &Env, caller: &Address) {
 }
 
 /// Stores `hash` under `name` and emits `wasm_hash_set`, with no check of
-/// who is calling: for constructors and for the trait's setter.
+/// who is calling or of the name: for constructors, where it makes `name`
+/// one the setter accepts, and for the trait's setter.
 pub fn store_wasm_hash(e: &Env, name: Symbol, hash: BytesN<32>) {
     storage::set_wasm_hash(e, &name, &hash);
     events::WasmHashSet { name, hash }.publish(e);

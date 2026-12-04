@@ -732,7 +732,7 @@ Each contract's block:
 | `offer-sale` | 6200–6299 |
 | `offer-distributor` | 6300–6399 |
 | `offer-holdings-distributor` | 6400–6499 |
-| `factory-core`, shared by the three factories | 6500–6599: 6500 `NotDeployer`, 6501 `WasmHashNotSet` |
+| `factory-core`, shared by the three factories | 6500–6599: 6500 `NotDeployer`, 6501 `WasmHashNotSet`, 6502 `UnknownWasmName` |
 | `offer-factory` | 6600–6699, kept; no code of its own today |
 | `offer-distributor-factory` | 6700–6799, kept; no code of its own today |
 | `offer-holdings-distributor-factory` | 6800–6899, kept; no code of its own today |
@@ -814,7 +814,7 @@ Read live on 2026-10-02 and re-read on 2026-10-06 under protocol 29; the per-tra
 - **Salts:** the backend passes `sha256("bwb:<offering-id>:<role>")` with role `offer`, `distributor` or `holdings_distributor`. The Offer factory derives the token's and the sale's salts from it. A used salt fails as `Error(Storage, ExistingValue)`; `offer_addresses(salt)` and `distributor_address(salt)` give the addresses again.
 - **Stored in the factory, not passed:** the allowlist, the payment asset and the platform address that becomes `pauser` and `upgrader` of every contract created. A change reaches only later creations. `set_wasm_hash` likewise; there is no beacon, and the fleet upgrade through CAP-85 moves to [#82](https://github.com/BWB-Labs/bwb-stellar/issues/82) ([11](#11-open-points)).
 - **Events:** `offer_created {salt, token, sale}` and `created {salt, distributor}` carry only the salt and the new addresses; the L5 indexer tracks the factories ([6.3](#63-ingestion)).
-- **Errors:** block 6500–6599 shared by the factories (6500 `NotDeployer`, 6501 `WasmHashNotSet`); 6600, 6700 and 6800 kept for the three factories, which have no code of their own today. A constructor's refusal reaches the caller as `Error(Context, InvalidAction)`, its code only in the diagnostic events, because the host hides it from the deploying contract; this deviates from the L8 spec, which expected the original code ([7.2](#72-reading-a-failure), [R6](#r6-error-codes)).
+- **Errors:** block 6500–6599 shared by the factories (6500 `NotDeployer`, 6501 `WasmHashNotSet`, 6502 `UnknownWasmName`); 6600, 6700 and 6800 kept for the three factories, which have no code of their own today. A constructor's refusal reaches the caller as `Error(Context, InvalidAction)`, its code only in the diagnostic events, because the host hides it from the deploying contract; this deviates from the L8 spec, which expected the original code ([7.2](#72-reading-a-failure), [R6](#r6-error-codes)).
 - **Open points:** parameter validation in the factory, the officers' approval before a creation, and `create_offer` granting the role and activating (against the team's answer to NF-06) are added; the CAP-85 point moves to #82 ([11](#11-open-points)).
 - **Not in this version:** the backend switch in bwb-tokenization (`StellarOfferingDeployment` from four steps to one call).
 

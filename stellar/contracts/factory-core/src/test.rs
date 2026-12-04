@@ -22,6 +22,7 @@ struct Bare;
 impl Bare {
     pub fn __constructor(e: &Env, owner: Address) {
         crate::init(e, &owner, 1);
+        crate::store_wasm_hash(e, Symbol::new(e, "known"), BytesN::from_array(e, &[9; 32]));
     }
 
     pub fn create(e: &Env, caller: Address) {
@@ -122,10 +123,10 @@ fn the_owner_is_not_a_deployer() {
 }
 
 #[test]
-fn the_owner_sets_a_wasm_hash_under_a_name() {
+fn the_owner_changes_the_hash_under_a_name() {
     let s = setup();
-    let name = Symbol::new(&s.e, "child");
-    assert_eq!(s.client.wasm_hash(&name), None);
+    let name = Symbol::new(&s.e, "known");
+    assert_eq!(s.client.wasm_hash(&name), Some(hash(&s.e, 9)));
 
     s.client.set_wasm_hash(&name, &hash(&s.e, 1));
     let ev = WasmHashSet {
@@ -137,10 +138,25 @@ fn the_owner_sets_a_wasm_hash_under_a_name() {
         [ev.to_xdr(&s.e, &s.id)]
     );
     assert_eq!(s.client.wasm_hash(&name), Some(hash(&s.e, 1)));
+}
 
-    s.client.set_wasm_hash(&name, &hash(&s.e, 2));
-    assert_eq!(s.client.wasm_hash(&name), Some(hash(&s.e, 2)));
-    assert_eq!(s.client.wasm_hash(&Symbol::new(&s.e, "other")), None);
+/// A name the constructor stored nothing under, a misspelling included,
+/// is refused and adds no entry.
+#[test]
+fn a_name_the_factory_does_not_use_is_refused() {
+    let s = setup();
+    for name in ["Known", "knwn", "child"] {
+        let name = Symbol::new(&s.e, name);
+        assert_eq!(
+            s.client.try_set_wasm_hash(&name, &hash(&s.e, 1)),
+            Err(Ok(FactoryError::UnknownWasmName.into()))
+        );
+        assert_eq!(s.client.wasm_hash(&name), None);
+    }
+    assert_eq!(
+        s.client.wasm_hash(&Symbol::new(&s.e, "known")),
+        Some(hash(&s.e, 9))
+    );
 }
 
 #[test]
@@ -158,7 +174,7 @@ fn deploying_under_a_name_with_no_hash_fails() {
 #[test]
 fn only_the_owner_may_call_the_setters() {
     let s = setup();
-    let name = Symbol::new(&s.e, "child");
+    let name = Symbol::new(&s.e, "known");
     let as_stranger = |fn_name: &'static str, args: soroban_sdk::Vec<soroban_sdk::Val>| {
         s.e.mock_auths(&[MockAuth {
             address: &s.stranger,
@@ -180,7 +196,7 @@ fn only_the_owner_may_call_the_setters() {
         (name.clone(), hash(&s.e, 1)).into_val(&s.e),
     );
     assert!(s.client.try_set_wasm_hash(&name, &hash(&s.e, 1)).is_err());
-    assert_eq!(s.client.wasm_hash(&name), None);
+    assert_eq!(s.client.wasm_hash(&name), Some(hash(&s.e, 9)));
     // `upgrade` needs an uploaded WASM to tell a refused signer from a
     // missing hash, so each factory tests it against its fixture
     // (`only_the_owner_swaps_the_code`).
@@ -211,6 +227,6 @@ fn a_setter_tops_the_instance_up() {
     s.e.ledger().with_mut(|l| l.sequence_number += 40 * 17_280);
     assert!(ttl() < max);
     s.client
-        .set_wasm_hash(&Symbol::new(&s.e, "child"), &hash(&s.e, 1));
+        .set_wasm_hash(&Symbol::new(&s.e, "known"), &hash(&s.e, 1));
     assert_eq!(ttl(), max);
 }

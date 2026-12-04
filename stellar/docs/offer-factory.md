@@ -62,7 +62,7 @@ Two roles, the same on all three factories. They come from `factory-core`, a lib
 | `is_deployer(account)` | nobody | Whether `account` may create |
 | `set_deployer(account, allowed)` | owner | Adds or removes a deployer. Setting the value an account already has changes nothing and still emits `deployer_set`. |
 | `wasm_hash(name)` | nobody | The hash later creations deploy under `name`; nothing for a name never set |
-| `set_wasm_hash(name, hash)` | owner | Changes what later creations deploy under `name`. Contracts that already exist keep their code. The hash is not checked: one never uploaded fails the next creation. |
+| `set_wasm_hash(name, hash)` | owner | Changes what later creations deploy under `name`. Contracts that already exist keep their code. `name` must be one the factory uses (here `token` or `sale`); any other fails with 6502. The hash is not checked: one never uploaded fails the next creation. |
 | `upgrade(new_wasm_hash)` | owner | Replaces the factory's own code; storage is kept and the constructor does not run again. The contracts it created are not touched. |
 | `schema_version()` | nobody | The storage layout version, 1 |
 
@@ -187,6 +187,7 @@ The shared codes, from `factory-core`, in the block 6500–6599:
 |---|---|---|
 | 6500 | `NotDeployer` | A signed caller that is not a deployer, on a create function |
 | 6501 | `WasmHashNotSet` | No hash stored under the name a creation needs. The three factories store every hash they need at construction and nothing removes one, so they never return it. |
+| 6502 | `UnknownWasmName` | `set_wasm_hash` with a name the factory stored no hash under at construction, a misspelling included |
 
 The Offer factory has no code of its own; 6600–6699 is kept for it.
 
