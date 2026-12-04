@@ -367,6 +367,8 @@ In Base the platform server wallet receives the whole supply at mint, seeds the 
 
 **Retrying.** A salt is used once: a second `create_offer` with the same salt fails in the host with `Error(Storage, ExistingValue)`, which the simulation shows before anything is sent, and the first offering is left as it was. So a retried call cannot create a second token and sale, and when a response was lost, `offer_addresses(salt)` gives the addresses and a read on them shows whether the creation went through. A failed creation creates nothing and leaves the salt free, so the corrected call uses the same salt. A parameter the token's or the sale's constructor refuses fails as `Error(Context, InvalidAction)`, without the contract's code ([7.2](#72-reading-a-failure)).
 
+**One creation at a time.** Two `create_offer` calls simulated before either lands cannot both succeed. The allowlist keeps each role's members in a numbered list, and granting `sale` writes the next free position, which the simulation fixes in the transaction's footprint. With 7 sales, both simulations declare position 7; the first lands, the second now needs position 8, which it never declared, and fails once included, with its fee charged. Nothing is created and the salt stays free. The backend sends one `create_offer` at a time and waits for its result, or simulates again and resubmits when one fails this way. `create` on the two distributor factories grants no role and has no such limit.
+
 **One-time setup per network** (`scripts/deploy-factories.sh`):
 
 1. Upload the token, sale and two distributor WASMs.

@@ -123,6 +123,10 @@ A stored value reaches only the offerings created after it changes. Offerings th
 
 **What it checks.** Only the caller. The token's and the sale's constructors check every parameter, `activate` checks the wiring, and a refusal by any of them fails the whole call ([Errors](#errors)). The factory validates nothing itself.
 
+## Two creations at once
+
+Two `create_offer` calls simulated on the same ledger state cannot both succeed: each grants `sale` on the allowlist, which writes the next position of the role's member list, and both footprints declare the same position. The second fails once included and creates nothing. The backend sends one at a time or simulates again ([interface 5.1](interface.md#51-deploying-an-offering)).
+
 ## Changing the token and sale code
 
 The two hashes are changed by two `set_wasm_hash` transactions. Between them the factory holds a new token with the old sale, or the reverse, and a `create_offer` in that window would deploy a pair that was never tested together. The owner closes the window by stopping creation first:
