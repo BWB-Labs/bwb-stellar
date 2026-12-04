@@ -56,7 +56,7 @@ impl OfferDistributorFactory {
     pub fn __constructor(e: &Env, owner: Address, platform: Address, wasm_hash: BytesN<32>) {
         factory_core::init(e, &owner, SCHEMA_VERSION);
         storage::set_platform(e, &platform);
-        factory_core::store_wasm_hash(e, Symbol::new(e, DISTRIBUTOR), wasm_hash);
+        factory_core::store_wasm_hash(e, DISTRIBUTOR, wasm_hash);
         events::Configured { owner, platform }.publish(e);
     }
 
@@ -81,7 +81,6 @@ impl OfferDistributorFactory {
                 upgrader: platform,
             },),
         );
-        factory_core::storage::extend_instance_ttl(e);
         events::Created {
             salt,
             distributor: distributor.clone(),
@@ -101,7 +100,6 @@ impl OfferDistributorFactory {
     pub fn set_platform(e: &Env, platform: Address) {
         factory_core::require_owner(e);
         storage::set_platform(e, &platform);
-        factory_core::storage::extend_instance_ttl(e);
         events::PlatformSet { platform }.publish(e);
     }
 

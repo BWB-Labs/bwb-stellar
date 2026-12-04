@@ -52,7 +52,6 @@ pub trait Factory {
     fn set_deployer(e: &Env, account: Address, allowed: bool) {
         require_owner(e);
         storage::set_deployer(e, &account, allowed);
-        storage::extend_instance_ttl(e);
         events::DeployerSet { account, allowed }.publish(e);
     }
 
@@ -72,8 +71,8 @@ pub trait Factory {
         if storage::wasm_hash(e, &name).is_none() {
             panic_with_error!(e, FactoryError::UnknownWasmName);
         }
-        store_wasm_hash(e, name, hash);
-        storage::extend_instance_ttl(e);
+        storage::set_wasm_hash(e, &name, &hash);
+        events::WasmHashSet { name, hash }.publish(e);
     }
 
     /// Replaces the factory's own code once this call succeeds. Owner
@@ -81,7 +80,6 @@ pub trait Factory {
     /// Contracts the factory created are not touched.
     fn upgrade(e: &Env, new_wasm_hash: BytesN<32>) {
         require_owner(e);
-        storage::extend_instance_ttl(e);
         events::Upgraded {
             new_wasm_hash: new_wasm_hash.clone(),
             from_schema_version: upgradeable::get_schema_version(e),
@@ -105,24 +103,30 @@ pub fn init(e: &Env, owner: &Address, schema_version: u32) {
 }
 
 /// Requires the stored owner's signature.
+// Also tops up the instance's lifetime, so every call that changes the
+// factory does.
 pub fn require_owner(e: &Env) {
     storage::owner(e).require_auth();
+    storage::extend_instance_ttl(e);
 }
 
 /// Requires `caller`'s signature and that it is a deployer (6500). The
 /// signature comes first, so a wrong account learns the code only after
 /// signing, as on the other contracts.
+// Also tops up the instance's lifetime, so every creation does.
 pub fn require_deployer(e: &Env, caller: &Address) {
     caller.require_auth();
     if !storage::is_deployer(e, caller) {
         panic_with_error!(e, FactoryError::NotDeployer);
     }
+    storage::extend_instance_ttl(e);
 }
 
-/// Stores `hash` under `name` and emits `wasm_hash_set`, with no check of
-/// who is calling or of the name: for constructors, where it makes `name`
-/// one the setter accepts, and for the trait's setter.
-pub fn store_wasm_hash(e: &Env, name: Symbol, hash: BytesN<32>) {
+/// For a factory's constructor: stores `hash` under `name` and emits
+/// `wasm_hash_set`, with no check of who is calling. It makes `name` one
+/// the setter accepts.
+pub fn store_wasm_hash(e: &Env, name: &str, hash: BytesN<32>) {
+    let name = Symbol::new(e, name);
     storage::set_wasm_hash(e, &name, &hash);
     events::WasmHashSet { name, hash }.publish(e);
 }

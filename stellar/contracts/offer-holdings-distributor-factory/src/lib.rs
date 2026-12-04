@@ -80,7 +80,7 @@ impl OfferHoldingsDistributorFactory {
     pub fn __constructor(e: &Env, owner: Address, config: FactoryConfig, wasm_hash: BytesN<32>) {
         factory_core::init(e, &owner, SCHEMA_VERSION);
         storage::set_config(e, &config);
-        factory_core::store_wasm_hash(e, Symbol::new(e, DISTRIBUTOR), wasm_hash);
+        factory_core::store_wasm_hash(e, DISTRIBUTOR, wasm_hash);
         events::Configured {
             owner,
             payment_asset: config.payment_asset,
@@ -123,7 +123,6 @@ impl OfferHoldingsDistributorFactory {
                 },
             ),
         );
-        factory_core::storage::extend_instance_ttl(e);
         events::Created {
             salt,
             distributor: distributor.clone(),
@@ -141,22 +140,14 @@ impl OfferHoldingsDistributorFactory {
     /// Changes the asset later distributors pay in. Owner only. Emits
     /// `payment_asset_set`.
     pub fn set_payment_asset(e: &Env, payment_asset: Address) {
-        factory_core::require_owner(e);
-        let mut config = storage::config(e);
-        config.payment_asset = payment_asset.clone();
-        storage::set_config(e, &config);
-        factory_core::storage::extend_instance_ttl(e);
+        update_config(e, |config| config.payment_asset = payment_asset.clone());
         events::PaymentAssetSet { payment_asset }.publish(e);
     }
 
     /// Changes the pauser and upgrader of later distributors. Owner only.
     /// Emits `platform_set`.
     pub fn set_platform(e: &Env, platform: Address) {
-        factory_core::require_owner(e);
-        let mut config = storage::config(e);
-        config.platform = platform.clone();
-        storage::set_config(e, &config);
-        factory_core::storage::extend_instance_ttl(e);
+        update_config(e, |config| config.platform = platform.clone());
         events::PlatformSet { platform }.publish(e);
     }
 
@@ -167,5 +158,14 @@ impl OfferHoldingsDistributorFactory {
 
 #[contractimpl(contracttrait)]
 impl Factory for OfferHoldingsDistributorFactory {}
+
+/// For the owner's setters: requires the owner, applies `change` to the
+/// stored values and stores them.
+fn update_config(e: &Env, change: impl FnOnce(&mut FactoryConfig)) {
+    factory_core::require_owner(e);
+    let mut config = storage::config(e);
+    change(&mut config);
+    storage::set_config(e, &config);
+}
 
 mod test;

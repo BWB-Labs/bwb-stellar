@@ -22,7 +22,7 @@ struct Bare;
 impl Bare {
     pub fn __constructor(e: &Env, owner: Address) {
         crate::init(e, &owner, 1);
-        crate::store_wasm_hash(e, Symbol::new(e, "known"), BytesN::from_array(e, &[9; 32]));
+        crate::store_wasm_hash(e, "known", BytesN::from_array(e, &[9; 32]));
     }
 
     pub fn create(e: &Env, caller: Address) {

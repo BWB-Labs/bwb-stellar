@@ -73,8 +73,8 @@ impl OfferFactory {
     pub fn __constructor(e: &Env, owner: Address, config: FactoryConfig, wasm_hashes: WasmHashes) {
         factory_core::init(e, &owner, SCHEMA_VERSION);
         storage::set_config(e, &config);
-        factory_core::store_wasm_hash(e, Symbol::new(e, TOKEN), wasm_hashes.token);
-        factory_core::store_wasm_hash(e, Symbol::new(e, SALE), wasm_hashes.sale);
+        factory_core::store_wasm_hash(e, TOKEN, wasm_hashes.token);
+        factory_core::store_wasm_hash(e, SALE, wasm_hashes.sale);
         events::Configured {
             owner,
             allowlist: config.allowlist,
@@ -96,7 +96,7 @@ impl OfferFactory {
     /// derives it from the offering's id. A salt already used fails, so a
     /// call sent twice cannot create a second token and sale.
     ///
-    /// Nothing is checked here: a parameter a constructor refuses fails
+    /// No parameter is checked here: one a constructor refuses fails
     /// the call with a host error, the code in the diagnostic events; a
     /// refusal by the allowlist or by `activate` fails with its own code.
     /// Emits `offer_created` last.
@@ -160,7 +160,6 @@ impl OfferFactory {
         );
         SaleClient::new(e, &sale).activate();
 
-        factory_core::storage::extend_instance_ttl(e);
         events::OfferCreated {
             salt,
             token: token.clone(),
@@ -183,33 +182,21 @@ impl OfferFactory {
     /// factory needs `allocator` on the new allowlist before the next
     /// creation. Emits `allowlist_set`.
     pub fn set_allowlist(e: &Env, allowlist: Address) {
-        factory_core::require_owner(e);
-        let mut config = storage::config(e);
-        config.allowlist = allowlist.clone();
-        storage::set_config(e, &config);
-        factory_core::storage::extend_instance_ttl(e);
+        update_config(e, |config| config.allowlist = allowlist.clone());
         events::AllowlistSet { allowlist }.publish(e);
     }
 
     /// Changes the asset later sales are paid in. Owner only. Emits
     /// `payment_asset_set`.
     pub fn set_payment_asset(e: &Env, payment_asset: Address) {
-        factory_core::require_owner(e);
-        let mut config = storage::config(e);
-        config.payment_asset = payment_asset.clone();
-        storage::set_config(e, &config);
-        factory_core::storage::extend_instance_ttl(e);
+        update_config(e, |config| config.payment_asset = payment_asset.clone());
         events::PaymentAssetSet { payment_asset }.publish(e);
     }
 
     /// Changes the pauser and upgrader of later tokens and sales. Owner
     /// only. Emits `platform_set`.
     pub fn set_platform(e: &Env, platform: Address) {
-        factory_core::require_owner(e);
-        let mut config = storage::config(e);
-        config.platform = platform.clone();
-        storage::set_config(e, &config);
-        factory_core::storage::extend_instance_ttl(e);
+        update_config(e, |config| config.platform = platform.clone());
         events::PlatformSet { platform }.publish(e);
     }
 
@@ -220,6 +207,15 @@ impl OfferFactory {
 
 #[contractimpl(contracttrait)]
 impl Factory for OfferFactory {}
+
+/// For the owner's setters: requires the owner, applies `change` to the
+/// stored values and stores them.
+fn update_config(e: &Env, change: impl FnOnce(&mut FactoryConfig)) {
+    factory_core::require_owner(e);
+    let mut config = storage::config(e);
+    change(&mut config);
+    storage::set_config(e, &config);
+}
 
 /// The salt of one of the two contracts: sha256 of the caller's salt
 /// followed by the contract's name, so the two addresses differ and each

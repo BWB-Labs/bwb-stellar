@@ -28,7 +28,8 @@ pub struct WasmHashes {
     pub sale: BytesN<32>,
 }
 
-/// The token's metadata, as `offer-token` takes it.
+/// The token's metadata, as `offer-token` takes it. The token checks it;
+/// the factory does not.
 #[contracttype]
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct OfferingMetadata {
@@ -36,18 +37,21 @@ pub struct OfferingMetadata {
     pub name: String,
     /// Token symbol (SEP-41 `symbol`).
     pub symbol: String,
-    /// URI of the offering's documents.
+    /// URI of the offering's documents, at most 256 bytes.
     pub offer_uri: String,
 }
 
-/// The offering's terms, as `offer-sale` takes them.
+/// The offering's terms, as `offer-sale` takes them. The sale checks the
+/// bounds below; the factory does not.
 #[contracttype]
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SaleConfig {
-    /// Base units of the payment asset per token.
+    /// Base units of the payment asset per token. Positive.
     pub price: i128,
     /// Seconds an investor may undo a purchase for, counted from it.
+    /// Between one day and one year.
     pub cooling_off_secs: u64,
     /// Share of the supply that must be sold for the offering to succeed.
+    /// Between 10 and 100.
     pub min_success_percent: u32,
 }
