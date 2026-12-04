@@ -5,7 +5,7 @@
 - **Who uses it.** The platform hot key, as a deployer, calls `create_offer`. The platform multisig, the owner, adds and removes deployers, sets the WASM hashes and the stored values, and replaces the factory's code.
 - **Where it comes from.** It takes the place of Base's `OfferTokenFactory` and `OfferTokenSaleFactory`, which create one contract each. Here the token and the sale are created together, because each needs the other's address at construction: the token mints its whole supply to the sale (ADR 0006), and the sale is tied to the token.
 
-**Delivered in L8.** Testnet deployment: [`deployments/testnet.json`](../deployments/testnet.json), offerings `l8-demo-1` and `l8-demo-2`; `scripts/deploy-factories.sh` sets the three factories up and `scripts/demo-offer-factory.sh` exercises them. The design decisions are on issue [#30](https://github.com/BWB-Labs/bwb-stellar/issues/30). The cross-cutting rules are in [interface.md](interface.md).
+**Delivered in L8.** Testnet deployment: [`deployments/testnet.json`](../deployments/testnet.json), offerings `l8-demo-1` to `l8-demo-4`; `scripts/deploy-factories.sh` sets the three factories up and `scripts/demo-offer-factory.sh` exercises them. The design decisions are on issue [#30](https://github.com/BWB-Labs/bwb-stellar/issues/30). The cross-cutting rules are in [interface.md](interface.md).
 
 ## Creating an offering
 

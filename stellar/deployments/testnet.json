@@ -612,6 +612,56 @@
           "tx": "https://stellar.expert/explorer/testnet/tx/31825445f17e6d4d8a0b37b07f45f2297e02b0d14f80da42feeaf8910359a6ae"
         }
       }
+    },
+    "l8-demo-4": {
+      "token": {
+        "status": "deployed",
+        "crate": "offer-token",
+        "contract_id": "CCFKFIZD34EWM76SV3VTANMDFTDVEADCXJQWHY3BZBK6QL5J23QZY2SP",
+        "created_by": "CATUZ53TYYB7GWEDL2ZYDVGUJKXFW6UUATPFLQJTGV5G7F2DOVZRBFEE",
+        "factory_salt": "98e0f6337b35d0360c78d154075c4156b3c683673ecbc1b9caa21f6ceea22661",
+        "create_tx": "9d3d01dbc6fef046f7950a8caa7a0584aa2d0e0b216512e4ec60f34907014b4d",
+        "explorer": {
+          "contract": "https://stellar.expert/explorer/testnet/contract/CCFKFIZD34EWM76SV3VTANMDFTDVEADCXJQWHY3BZBK6QL5J23QZY2SP",
+          "tx": "https://stellar.expert/explorer/testnet/tx/9d3d01dbc6fef046f7950a8caa7a0584aa2d0e0b216512e4ec60f34907014b4d"
+        }
+      },
+      "sale": {
+        "status": "deployed",
+        "crate": "offer-sale",
+        "contract_id": "CDSIE55FAXE44KEBK2HL7JVIMDA6344VQAZ3IOU4FCCTEFJWW7FAPDC6",
+        "created_by": "CATUZ53TYYB7GWEDL2ZYDVGUJKXFW6UUATPFLQJTGV5G7F2DOVZRBFEE",
+        "factory_salt": "98e0f6337b35d0360c78d154075c4156b3c683673ecbc1b9caa21f6ceea22661",
+        "create_tx": "9d3d01dbc6fef046f7950a8caa7a0584aa2d0e0b216512e4ec60f34907014b4d",
+        "explorer": {
+          "contract": "https://stellar.expert/explorer/testnet/contract/CDSIE55FAXE44KEBK2HL7JVIMDA6344VQAZ3IOU4FCCTEFJWW7FAPDC6",
+          "tx": "https://stellar.expert/explorer/testnet/tx/9d3d01dbc6fef046f7950a8caa7a0584aa2d0e0b216512e4ec60f34907014b4d"
+        }
+      },
+      "distributor": {
+        "status": "deployed",
+        "crate": "offer-distributor",
+        "contract_id": "CDDRIG2DH7HVZKCDNLNRSI76IUMXD7JKPKZF2KIQGHCIV6O3A4M3ZJSO",
+        "created_by": "CAL5KHJIOAGD6PNJZFC5YO7LNGG3EOFNMEYKBF7UXHTM5ZLT4W67DMWZ",
+        "factory_salt": "fc98d513a4664799270001222a70574fd773f3bfd6d9a76157173290be130e5a",
+        "create_tx": "d29c59f9155554a760b2db6617ca22a1d66e6eaaaf04580ee7055c967515d5d7",
+        "explorer": {
+          "contract": "https://stellar.expert/explorer/testnet/contract/CDDRIG2DH7HVZKCDNLNRSI76IUMXD7JKPKZF2KIQGHCIV6O3A4M3ZJSO",
+          "tx": "https://stellar.expert/explorer/testnet/tx/d29c59f9155554a760b2db6617ca22a1d66e6eaaaf04580ee7055c967515d5d7"
+        }
+      },
+      "holdings_distributor": {
+        "status": "deployed",
+        "crate": "offer-holdings-distributor",
+        "contract_id": "CDOGQTDZDLUCXDM2XD3277XDU7BTA5XXL3D65FJ5BR326R4X6LKJP5CK",
+        "created_by": "CARVXX3KDBHYQ6SDMCXYUVVK3CYT4HL4G32UZOH5LIJEKNCKFTCWGRJJ",
+        "factory_salt": "992b175d86ad6018cead8b48bcf68158885921c1efb2325dfcaf2c354b71b890",
+        "create_tx": "2ad6ccd19f7b4d293b4235d800459e1399e32a6342603735d49710d448ba9125",
+        "explorer": {
+          "contract": "https://stellar.expert/explorer/testnet/contract/CDOGQTDZDLUCXDM2XD3277XDU7BTA5XXL3D65FJ5BR326R4X6LKJP5CK",
+          "tx": "https://stellar.expert/explorer/testnet/tx/2ad6ccd19f7b4d293b4235d800459e1399e32a6342603735d49710d448ba9125"
+        }
+      }
     }
   },
   "contracts": {
@@ -650,7 +700,7 @@
     "offer-factory": {
       "crate": "offer-factory",
       "contract_id": "CATUZ53TYYB7GWEDL2ZYDVGUJKXFW6UUATPFLQJTGV5G7F2DOVZRBFEE",
-      "wasm_hash": "84593872e2db482b1a69645ed38905a5c2471edea5dd68796724ba1bc54efbb4",
+      "wasm_hash": "6fe761993af0c37a6d3e405b9db6c06e0475326dcf7746e3fec9f174d25d021e",
       "deploy_tx": "be5f900129a7334d5720d881e54d13ceb94ee0fa8053ca64f59e58386bff76f8",
       "deployer": "GABDEXIHWESSJFO64VR2GUVZ25JDTTNWEMF3EFPC7Z5I5QMVOFQDYENI",
       "deployed_at": "2026-12-04T18:09:14Z",
@@ -669,13 +719,17 @@
       },
       "explorer": {
         "contract": "https://stellar.expert/explorer/testnet/contract/CATUZ53TYYB7GWEDL2ZYDVGUJKXFW6UUATPFLQJTGV5G7F2DOVZRBFEE",
-        "tx": "https://stellar.expert/explorer/testnet/tx/be5f900129a7334d5720d881e54d13ceb94ee0fa8053ca64f59e58386bff76f8"
-      }
+        "tx": "https://stellar.expert/explorer/testnet/tx/be5f900129a7334d5720d881e54d13ceb94ee0fa8053ca64f59e58386bff76f8",
+        "upgrade_tx": "https://stellar.expert/explorer/testnet/tx/7f542acd54cd13c7d0aaf7ee6c9721d649a2fa339103ee2d4c48a98dd2460c93"
+      },
+      "previous_wasm_hash": "84593872e2db482b1a69645ed38905a5c2471edea5dd68796724ba1bc54efbb4",
+      "upgrade_tx": "7f542acd54cd13c7d0aaf7ee6c9721d649a2fa339103ee2d4c48a98dd2460c93",
+      "upgraded_at": "2026-12-04T19:18:39Z"
     },
     "offer-distributor-factory": {
       "crate": "offer-distributor-factory",
       "contract_id": "CAL5KHJIOAGD6PNJZFC5YO7LNGG3EOFNMEYKBF7UXHTM5ZLT4W67DMWZ",
-      "wasm_hash": "3970085aeb99b638fa2f6d96bf35a251bb534b5d0b2c013005efbaf843c19068",
+      "wasm_hash": "0431552e4ac9beea12445e051ed38db59fb7a1e7b522b5a8c80500a6c2775529",
       "deploy_tx": "0358fdff3efed29ecfc8d26bea14bf79ebb891afdfe568b089e6673168183862",
       "deployer": "GABDEXIHWESSJFO64VR2GUVZ25JDTTNWEMF3EFPC7Z5I5QMVOFQDYENI",
       "deployed_at": "2026-12-04T18:09:25Z",
@@ -694,13 +748,17 @@
       },
       "explorer": {
         "contract": "https://stellar.expert/explorer/testnet/contract/CAL5KHJIOAGD6PNJZFC5YO7LNGG3EOFNMEYKBF7UXHTM5ZLT4W67DMWZ",
-        "tx": "https://stellar.expert/explorer/testnet/tx/0358fdff3efed29ecfc8d26bea14bf79ebb891afdfe568b089e6673168183862"
-      }
+        "tx": "https://stellar.expert/explorer/testnet/tx/0358fdff3efed29ecfc8d26bea14bf79ebb891afdfe568b089e6673168183862",
+        "upgrade_tx": "https://stellar.expert/explorer/testnet/tx/e514005b267436825168f93cc8e848d68cb5cfa22b4b16cf9e7cf7e23941ac8e"
+      },
+      "previous_wasm_hash": "3970085aeb99b638fa2f6d96bf35a251bb534b5d0b2c013005efbaf843c19068",
+      "upgrade_tx": "e514005b267436825168f93cc8e848d68cb5cfa22b4b16cf9e7cf7e23941ac8e",
+      "upgraded_at": "2026-12-04T19:18:39Z"
     },
     "offer-holdings-distributor-factory": {
       "crate": "offer-holdings-distributor-factory",
       "contract_id": "CARVXX3KDBHYQ6SDMCXYUVVK3CYT4HL4G32UZOH5LIJEKNCKFTCWGRJJ",
-      "wasm_hash": "d53fa4f734b3666578ff4e866b1202e30ea8bc98c370678ee6e8be9ec740a9ed",
+      "wasm_hash": "fdb4c01bf4ed7addf2192959ddc44ab0ca27dfd33069cb7bd71f7b4a07bf36c1",
       "deploy_tx": "e1f6caf9ed6907dfd9cef63d0e056edd9b56afef1e1d10819a06cd8157524413",
       "deployer": "GABDEXIHWESSJFO64VR2GUVZ25JDTTNWEMF3EFPC7Z5I5QMVOFQDYENI",
       "deployed_at": "2026-12-04T18:09:34Z",
@@ -719,8 +777,12 @@
       },
       "explorer": {
         "contract": "https://stellar.expert/explorer/testnet/contract/CARVXX3KDBHYQ6SDMCXYUVVK3CYT4HL4G32UZOH5LIJEKNCKFTCWGRJJ",
-        "tx": "https://stellar.expert/explorer/testnet/tx/e1f6caf9ed6907dfd9cef63d0e056edd9b56afef1e1d10819a06cd8157524413"
-      }
+        "tx": "https://stellar.expert/explorer/testnet/tx/e1f6caf9ed6907dfd9cef63d0e056edd9b56afef1e1d10819a06cd8157524413",
+        "upgrade_tx": "https://stellar.expert/explorer/testnet/tx/255dfb248b05cd4b3f72fc72116f8525699b859b17a36ad70a94cdc9c8475fc6"
+      },
+      "previous_wasm_hash": "d53fa4f734b3666578ff4e866b1202e30ea8bc98c370678ee6e8be9ec740a9ed",
+      "upgrade_tx": "255dfb248b05cd4b3f72fc72116f8525699b859b17a36ad70a94cdc9c8475fc6",
+      "upgraded_at": "2026-12-04T19:18:39Z"
     }
   }
 }
