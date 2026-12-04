@@ -123,6 +123,18 @@ A stored value reaches only the offerings created after it changes. Offerings th
 
 **What it checks.** Only the caller. The token's and the sale's constructors check every parameter, `activate` checks the wiring, and a refusal by any of them fails the whole call ([Errors](#errors)). The factory validates nothing itself.
 
+## Changing the token and sale code
+
+The two hashes are changed by two `set_wasm_hash` transactions. Between them the factory holds a new token with the old sale, or the reverse, and a `create_offer` in that window would deploy a pair that was never tested together. The owner closes the window by stopping creation first:
+
+1. Upload the new WASMs.
+2. `set_deployer(hot key, false)`.
+3. `set_wasm_hash("token", ...)` and `set_wasm_hash("sale", ...)`, in either order.
+4. Read `wasm_hash("token")` and `wasm_hash("sale")` and compare them with the uploaded hashes.
+5. `set_deployer(hot key, true)`.
+
+Each step is its own transaction, since a Stellar transaction carries one contract call. Changing one hash alone needs no pause when the new code keeps the same constructor arguments and the same behaviour toward the other contract.
+
 ## Cost
 
 One `create_offer`, measured with the factory and both children built to WASM, against mainnet's limits:
