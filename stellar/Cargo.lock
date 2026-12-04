@@ -734,6 +734,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40404c3f5f511ec4da6fe866ddf6a717c309fdbb69fbbad7b0f3edab8f2e835f"
 
 [[package]]
+name = "factory-core"
+version = "0.1.0"
+dependencies = [
+ "soroban-sdk",
+ "stellar-contract-utils",
+]
+
+[[package]]
 name = "ff"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1174,7 +1182,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "offer-distributor-factory"
+version = "0.1.0"
+dependencies = [
+ "factory-core",
+ "soroban-sdk",
+]
+
+[[package]]
+name = "offer-distributor-factory-upgrade-fixture"
+version = "0.0.0"
+dependencies = [
+ "soroban-sdk",
+ "stellar-contract-utils",
+]
+
+[[package]]
 name = "offer-distributor-upgrade-fixture"
+version = "0.0.0"
+dependencies = [
+ "soroban-sdk",
+ "stellar-contract-utils",
+]
+
+[[package]]
+name = "offer-factory"
+version = "0.1.0"
+dependencies = [
+ "factory-core",
+ "offer-allowlist",
+ "soroban-sdk",
+]
+
+[[package]]
+name = "offer-factory-upgrade-fixture"
 version = "0.0.0"
 dependencies = [
  "soroban-sdk",
@@ -1189,6 +1230,22 @@ dependencies = [
  "soroban-sdk",
  "stellar-contract-utils",
  "stellar-macros",
+]
+
+[[package]]
+name = "offer-holdings-distributor-factory"
+version = "0.1.0"
+dependencies = [
+ "factory-core",
+ "soroban-sdk",
+]
+
+[[package]]
+name = "offer-holdings-distributor-factory-upgrade-fixture"
+version = "0.0.0"
+dependencies = [
+ "soroban-sdk",
+ "stellar-contract-utils",
 ]
 
 [[package]]
