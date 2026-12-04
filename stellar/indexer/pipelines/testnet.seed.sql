@@ -12,7 +12,9 @@ INSERT INTO streamling.testnet_tracked_tokens (value) VALUES
   ('CBJCLJOQU5ZPD5J76YWTGH47XEOMICLWXRK6KWV2ZUFQ2H4K7QV7VYJP'),  -- t1-demo-1 token
   ('CDWNAKEQ7HDNF3MHDVJ3F6ZR4WNKDMVVUJS3SQ2NI7JRBIBAZWH56QFA'),  -- t1-demo-3 token
   ('CACNDXN74YKAIIGATVUZCSZHAKKWA5MARPX7FV4IEIDPGYIN6XLSZZWT'),  -- t1-demo-4 token
-  ('CDSY2PJZUBY5EQCYEP2QGZE7GP3NF3IUFRQ2A7CTJLZQHN2Y7F343653')  -- t1-demo-5 token
+  ('CDSY2PJZUBY5EQCYEP2QGZE7GP3NF3IUFRQ2A7CTJLZQHN2Y7F343653'),  -- t1-demo-5 token
+  ('CCRMRHYYUB3FJLQ6CLZILAMMMOQZO32NYEIADEOAVYJA5Q35JOQMAIYA'),  -- l8-demo-1 token
+  ('CBZVX6MU6DB2VSFKGCRV4VZERSYMQAW67QIWNL6T2PLFZV742BRXZUMN')  -- l8-demo-2 token
 ON CONFLICT (value) DO NOTHING;
 CREATE TABLE IF NOT EXISTS streamling.testnet_tracked_sales (
   value text PRIMARY KEY,
@@ -25,6 +27,8 @@ INSERT INTO streamling.testnet_tracked_sales (value) VALUES
   ('CCDTVJYQ5UNB7OZSTOGRHZHM74RSLC23SCCXI5JRXYDQYH7RYGMCQQRV'),  -- t1-demo-3 sale
   ('CAYQ6SOR3AL4XOTFMBEUATJ56X2KLSTUUJVXKXXYYHJWCKJIEJNDQJUT'),  -- t1-demo-4 sale
   ('CAGFA4RWRBBATYCJQAE5O5GECPTOKMLDVHM4R5BR454JN6UOCIKYDFER'),  -- t1-demo-5 sale
+  ('CB7CDTKT67VKQKG454FPEGMMJHRIGKPAGOYG2RQR73SVYDQMLSFID76B'),  -- l8-demo-1 sale
+  ('CCY3DN3DJGJB42WRP4IL3CR2IZ2NJK6B4WLS56KZ4H6O643RCTYAXPVP'),  -- l8-demo-2 sale
   ('CCL2OOMX4NYI4Y6RDYHFRJ6VKNKLVM7POOZIMKJUSJRUTETDKAIPK5IT')  -- l2-demo-3 token initial_holder
 ON CONFLICT (value) DO NOTHING;
 CREATE TABLE IF NOT EXISTS streamling.testnet_tracked_allowlists (
@@ -43,5 +47,14 @@ CREATE TABLE IF NOT EXISTS streamling.testnet_tracked_assets (
 INSERT INTO streamling.testnet_tracked_assets (value) VALUES
   ('CCW4PRV5CXNVX3NBPXL5GJ4AEGRNCGQAE3TYBXXK3E6E3HPR3DTXNJGY')  -- demo-usdc
 ON CONFLICT (value) DO NOTHING;
+CREATE TABLE IF NOT EXISTS streamling.testnet_tracked_factories (
+  value text PRIMARY KEY,
+  updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+INSERT INTO streamling.testnet_tracked_factories (value) VALUES
+  ('CATUZ53TYYB7GWEDL2ZYDVGUJKXFW6UUATPFLQJTGV5G7F2DOVZRBFEE'),  -- offer-factory
+  ('CAL5KHJIOAGD6PNJZFC5YO7LNGG3EOFNMEYKBF7UXHTM5ZLT4W67DMWZ'),  -- offer-distributor-factory
+  ('CARVXX3KDBHYQ6SDMCXYUVVK3CYT4HL4G32UZOH5LIJEKNCKFTCWGRJJ')  -- offer-holdings-distributor-factory
+ON CONFLICT (value) DO NOTHING;
 GRANT USAGE ON SCHEMA streamling TO bwb_backend;
-GRANT INSERT ON streamling.testnet_tracked_tokens, streamling.testnet_tracked_sales, streamling.testnet_tracked_allowlists, streamling.testnet_tracked_assets TO bwb_backend;
+GRANT INSERT ON streamling.testnet_tracked_tokens, streamling.testnet_tracked_sales, streamling.testnet_tracked_allowlists, streamling.testnet_tracked_assets, streamling.testnet_tracked_factories TO bwb_backend;

@@ -24,13 +24,13 @@ and an idle chain look the same. The streams read the chain at their own pace,
 so a heartbeat at the chain head does not mean the events have caught up.
 
 `chain_id` is the SHA-256 of the network passphrase, which is Stellar's network
-id. `contract_kind` is `token`, `sale`, `allowlist` or `asset`, taken from the
+id. `contract_kind` is `token`, `sale`, `allowlist`, `asset` or `factory`, taken from the
 table that tracks the contract. `id` is the Stellar event id.
 
 ## Tracked contracts
 
-Four Postgres tables, one per kind: `streamling.<network>_tracked_tokens`,
-`_sales`, `_allowlists` and `_assets`, in a Goldsky-hosted database (secret
+Five Postgres tables, one per kind: `streamling.<network>_tracked_tokens`,
+`_sales`, `_allowlists`, `_assets` and `_factories`, in a Goldsky-hosted database (secret
 `BWB_INDEXER_POSTGRES`). The pipeline reads them as
 [dynamic tables](https://docs.goldsky.com/turbo-pipelines/transforms/dynamic-tables)
 on every batch, so inserting a contract id tracks it within seconds and deleting
@@ -38,6 +38,11 @@ the row stops it, with no apply and no restart. Ids are stored as Stellar writes
 them, in upper case; the lookup is an exact match. The seed creates the tables,
 adds the manifest's contracts and grants `INSERT` to the role `bwb_backend`,
 which must exist before it runs.
+
+The three factories are tracked under the kind `factory`: their
+`offer_created` and `created` events name every contract they create. The two
+distributors are deployed and not tracked, since no receiver reads their events
+yet.
 
 A contract added later only gets events from then on. To recover earlier ones,
 restart the pipeline from an earlier ledger (see [Operations](#operations)). A
@@ -124,7 +129,7 @@ gone. Pause the pipeline, redeploy with [`scripts/deploy.sh`](../scripts/deploy.
 then empty the tables:
 
 ```bash
-psql "$DATABASE_URL" -c 'TRUNCATE streamling.testnet_tracked_tokens, streamling.testnet_tracked_sales, streamling.testnet_tracked_allowlists, streamling.testnet_tracked_assets'
+psql "$DATABASE_URL" -c 'TRUNCATE streamling.testnet_tracked_tokens, streamling.testnet_tracked_sales, streamling.testnet_tracked_allowlists, streamling.testnet_tracked_assets, streamling.testnet_tracked_factories'
 ```
 
 Then re-render with `--start-at` just before the first new deploy, commit, run

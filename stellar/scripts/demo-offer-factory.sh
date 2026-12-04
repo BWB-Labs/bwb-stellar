@@ -180,6 +180,7 @@ for entry in entries:
     role, cid, factory, tx, salt = entry.split(":")
     o[role] = {
         "status": "deployed",
+        "crate": "offer-" + role.replace("_", "-"),
         "contract_id": cid,
         "created_by": factory,
         "factory_salt": salt,
