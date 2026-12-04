@@ -28,7 +28,7 @@ Besides the shared functions ([offer-factory.md](offer-factory.md#shared-functio
 | `create(salt, owner, token, caller)` | `caller` = a deployer | Deploys a distributor with `{owner, pauser: platform, upgrader: platform}` and `{token, payment_asset}`, and returns its address |
 | `distributor_address(salt)` | nobody | The address `salt` gives, whether or not the distributor was created yet |
 | `config()` | nobody | `{payment_asset, platform}` |
-| `set_payment_asset(payment_asset)` | owner | Changes the asset later distributors pay in |
+| `set_payment_asset(payment_asset)` | owner | Changes the asset later distributors pay in. The Offer factory stores its own payment asset: a change of asset is made on both, each with its own call. |
 | `set_platform(platform)` | owner | Changes the `pauser` and `upgrader` of later distributors |
 
 `owner` is the issuer's treasury ([offer-holdings-distributor.md](offer-holdings-distributor.md#powers)). `token` is the offering's quota token, which the Offer factory created; neither the factory nor the distributor's constructor checks that it is one. The backend derives `salt` from the offering id, `sha256("bwb:<offering-id>:holdings_distributor")`, and the factory deploys under it directly. A salt already used fails in the host with `Error(Storage, ExistingValue)`, so a call sent twice cannot create a second distributor; `distributor_address(salt)` gives the address when a response was lost. The deployer's signature over `create` is the whole authorization.

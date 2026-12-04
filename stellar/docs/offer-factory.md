@@ -99,7 +99,7 @@ On testnet the owner and the platform address are both the `bwb-testnet-platform
 | `offer_addresses(salt)` | nobody | `(token, sale)`: the addresses `salt` gives, whether or not they were created yet |
 | `config()` | nobody | `{allowlist, payment_asset, platform}` |
 | `set_allowlist(allowlist)` | owner | Changes the allowlist later sales are tied to. The factory needs `allocator` on the new one before the next creation. |
-| `set_payment_asset(payment_asset)` | owner | Changes the asset later sales are paid in |
+| `set_payment_asset(payment_asset)` | owner | Changes the asset later sales are paid in. The Holdings distributor factory stores its own payment asset: a change of asset is made on both, each with its own call. |
 | `set_platform(platform)` | owner | Changes the `pauser` and `upgrader` of later tokens and sales |
 
 A stored value reaches only the offerings created after it changes. Offerings that exist keep what they were built with.
