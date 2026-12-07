@@ -5,7 +5,7 @@
 - **Who uses it.** The platform hot key, as a deployer, calls `create`. The platform multisig, the owner, adds and removes deployers, sets the WASM hash and the platform address, and replaces the factory's code.
 - **Where it comes from.** A port of Base's `TokenDistributorFactory`, built on `factory-core` like the other two factories.
 
-**Delivered in L8.** Testnet deployment: [`deployments/testnet.json`](../deployments/testnet.json), offerings `l8-demo-1` to `l8-demo-4`; `scripts/demo-offer-factory.sh` exercises it. The design decisions are on issue [#30](https://github.com/BWB-Labs/bwb-stellar/issues/30). The roles, the shared functions, their events and errors, the one-time setup and the differences from Base common to the three factories are in [offer-factory.md](offer-factory.md); this page adds what is particular to this one.
+**Delivered in L8.** Testnet deployment: [`deployments/testnet.json`](../deployments/testnet.json), offerings `l8-demo-1` to `l8-demo-5`; `scripts/demo-offer-factory.sh` exercises it. The design decisions are on issue [#30](https://github.com/BWB-Labs/bwb-stellar/issues/30). The roles, the shared functions, their events and errors, the one-time setup and the differences from Base common to the three factories are in [offer-factory.md](offer-factory.md); this page adds what is particular to this one.
 
 ## Constructor
 

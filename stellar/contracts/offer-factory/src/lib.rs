@@ -34,8 +34,8 @@
 //! the allowlist, granted once by the allowlist's admin.
 #![no_std]
 
-mod children;
 mod events;
+mod interfaces;
 mod storage;
 mod types;
 
@@ -45,7 +45,7 @@ use soroban_sdk::{contract, contractimpl, contractmeta, Address, Bytes, BytesN, 
 pub use crate::types::{FactoryConfig, OfferingMetadata, SaleConfig, WasmHashes};
 pub use factory_core::FactoryError;
 
-use crate::children::{
+use crate::interfaces::{
     AllowlistClient, SaleClient, SaleContracts, SalePowerHolders, TokenPowerHolders, SALE_ROLE,
 };
 
