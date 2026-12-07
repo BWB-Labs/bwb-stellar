@@ -14,12 +14,12 @@ The pipeline has two streams that share one worker and one checkpoint:
   <manager>/webhooks/goldsky/heartbeat so a receiver can tell a stalled pipeline
   from a quiet one.
 
-The tracked contracts are not in the pipeline. They are rows in four Postgres
+The tracked contracts are not in the pipeline. They are rows in five Postgres
 tables, one per contract kind, that the pipeline consults on every batch
 (Goldsky dynamic tables). A row added while the pipeline runs takes effect
 within seconds, with no apply and no restart: the backend adds the contracts it
 deploys, before it deploys them. Rendering also writes
-pipelines/<network>.seed.sql, which creates the four tables, adds every
+pipelines/<network>.seed.sql, which creates the five tables, adds every
 contract deployments/<network>.json references and lets the backend's database
 user add rows; it is safe to run again.
 
@@ -59,7 +59,7 @@ MANAGER_URL = re.compile(r"https://[a-z0-9-]+\.convex\.site/hooks/[A-Za-z0-9_-]+
 
 
 RENDER_ONLY = ("start_at", "secret_name", "heartbeat_every", "resource_size", "name")
-KINDS = ("token", "sale", "allowlist", "asset")
+KINDS = ("token", "sale", "allowlist", "asset", "factory")
 TABLES_SCHEMA = "streamling"
 TABLES_SECRET = "BWB_INDEXER_POSTGRES"
 BACKEND_ROLE = "bwb_backend"
@@ -107,12 +107,22 @@ def parse_args():
     return args
 
 
-KIND_BY_CRATE = {"offer-token": "token", "offer-sale": "sale", "offer-allowlist": "allowlist"}
+KIND_BY_CRATE = {
+    "offer-token": "token",
+    "offer-sale": "sale",
+    "offer-allowlist": "allowlist",
+    "offer-factory": "factory",
+    "offer-distributor-factory": "factory",
+    "offer-holdings-distributor-factory": "factory",
+}
+# Deployed, and deliberately not tracked: no receiver reads their events yet.
+UNTRACKED_CRATES = ("offer-distributor", "offer-holdings-distributor")
+PLURALS = {"factory": "factories"}
 KIND_BY_CONSTRUCTOR_KEY = {"initial_holder": "sale", "token": "token", "payment_asset": "asset", "allowlist": "allowlist"}
 
 
 def kind_of(entry):
-    """The contract kind the receiver stores: token, sale, allowlist or asset."""
+    """The contract kind the receiver stores: token, sale, allowlist, asset or factory."""
     if entry.get("crate") in KIND_BY_CRATE:
         return KIND_BY_CRATE[entry["crate"]]
     if entry.get("asset"):
@@ -164,7 +174,7 @@ def collect_contracts(manifest):
 
     for offering, parts in manifest.get("offerings", {}).items():
         for part, contract in parts.items():
-            if contract.get("status") == "deployed":
+            if contract.get("status") == "deployed" and contract.get("crate") not in UNTRACKED_CRATES:
                 kind = kind_of(contract)
                 if kind is None:
                     sys.exit(f"{offering} {part}: cannot tell the contract kind (no known crate)")
@@ -176,7 +186,7 @@ def collect_contracts(manifest):
         add(contract.get("contract_id"), kind, name)
     for offering, parts in manifest.get("offerings", {}).items():
         for part, contract in parts.items():
-            if contract.get("status") != "deployed":
+            if contract.get("status") != "deployed" or contract.get("crate") in UNTRACKED_CRATES:
                 continue
             for key, contract_id in referenced_contracts(contract.get("constructor_args", [])):
                 kind = KIND_BY_CONSTRUCTOR_KEY.get(key)
@@ -189,12 +199,12 @@ def collect_contracts(manifest):
 
 def transform_of(kind):
     """The dynamic table transform that tracks one contract kind."""
-    return f"tracked_{kind}s"
+    return f"tracked_{PLURALS.get(kind, kind + 's')}"
 
 
 def table_of(network, kind):
     """The Postgres table behind it. One database can hold every network's tables."""
-    return f"{network}_tracked_{kind}s"
+    return f"{network}_tracked_{PLURALS.get(kind, kind + 's')}"
 
 
 def chain_id_of(manifest):
