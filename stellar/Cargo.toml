@@ -11,6 +11,7 @@ members = [
     "contracts/offer-distributor/upgrade-fixture",
     "contracts/offer-holdings-distributor",
     "contracts/offer-holdings-distributor/upgrade-fixture",
+    "contracts/defindex-flow",
 ]
 
 [workspace.package]
