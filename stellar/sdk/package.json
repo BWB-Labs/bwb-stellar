@@ -25,7 +25,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "yield-export": "bun scripts/yield-export.ts"
   },
   "peerDependencies": {
     "@stellar/stellar-sdk": "^17.4.0"

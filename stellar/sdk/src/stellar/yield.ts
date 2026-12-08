@@ -145,25 +145,42 @@ function eventsOf(resultMeta: string): Array<xdr.ContractEvent> | undefined {
   }
 }
 
-function receiptIn(event: xdr.ContractEvent, vault: string, owner: string): YieldReceipt | undefined {
-  if (event.contractId === null) return undefined
-  if (Address.fromScAddress(xdr.ScAddress.scAddressTypeContract(event.contractId)).toString() !== vault) return undefined
-  const { topics, data } = event.body.v0
+/** A deposit or withdraw as the vault emits it, with the vault's totals just before it. */
+export type VaultFlow = YieldReceipt & {
+  account: string
+  totalSharesBefore: bigint | undefined
+  totalFundsBefore: bigint | undefined
+}
+
+/** Decodes a `("DeFindexVault", deposit | withdraw)` event; undefined for any other event. */
+export function vaultFlowOf(topics: Array<xdr.ScVal>, data: xdr.ScVal): VaultFlow | undefined {
   const [topic, name] = topics.map((value) => scValToNative(value))
   if (topic !== VAULT_EVENT_TOPIC) return undefined
   const fields: unknown = scValToNative(data)
   if (!isRecord(fields)) return undefined
-  if (name === YIELD_OPERATION.DEPOSIT && fields.depositor === owner) {
-    const amount = singleAmount(fields.amounts)
-    const shares = fields.df_tokens_minted
-    return amount !== undefined && typeof shares === 'bigint' ? { operation: YIELD_OPERATION.DEPOSIT, amount, shares } : undefined
+  const [managed] = Array.isArray(fields.total_managed_funds_before) ? fields.total_managed_funds_before : []
+  const before = {
+    totalSharesBefore: typeof fields.total_supply_before === 'bigint' ? fields.total_supply_before : undefined,
+    totalFundsBefore: isRecord(managed) && typeof managed.total_amount === 'bigint' ? managed.total_amount : undefined,
   }
-  if (name === YIELD_OPERATION.WITHDRAW && fields.withdrawer === owner) {
-    const amount = singleAmount(fields.amounts_withdrawn)
-    const shares = fields.df_tokens_burned
-    return amount !== undefined && typeof shares === 'bigint' ? { operation: YIELD_OPERATION.WITHDRAW, amount, shares } : undefined
+  const [operation, account, amount, shares] =
+    name === YIELD_OPERATION.DEPOSIT
+      ? [YIELD_OPERATION.DEPOSIT, fields.depositor, singleAmount(fields.amounts), fields.df_tokens_minted]
+      : name === YIELD_OPERATION.WITHDRAW
+        ? [YIELD_OPERATION.WITHDRAW, fields.withdrawer, singleAmount(fields.amounts_withdrawn), fields.df_tokens_burned]
+        : []
+  if (operation === undefined || typeof account !== 'string' || amount === undefined || typeof shares !== 'bigint') {
+    return undefined
   }
-  return undefined
+  return { operation, account, amount, shares, ...before }
+}
+
+function receiptIn(event: xdr.ContractEvent, vault: string, owner: string): YieldReceipt | undefined {
+  if (event.contractId === null) return undefined
+  if (Address.fromScAddress(xdr.ScAddress.scAddressTypeContract(event.contractId)).toString() !== vault) return undefined
+  const { topics, data } = event.body.v0
+  const flow = vaultFlowOf(topics, data)
+  return flow?.account === owner ? { operation: flow.operation, amount: flow.amount, shares: flow.shares } : undefined
 }
 
 function singleAmount(answer: unknown): bigint | undefined {
