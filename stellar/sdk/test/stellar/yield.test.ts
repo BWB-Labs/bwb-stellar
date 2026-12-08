@@ -693,6 +693,18 @@ describe('annualYield', () => {
     })
   })
 
+  it.each([
+    ['older', { sharePrice: 0n, closeTime: CLOSE_TIME }, { sharePrice: 10_100_000n, closeTime: CLOSE_TIME + 30 * DAY }],
+    ['older', { sharePrice: undefined, closeTime: CLOSE_TIME }, { sharePrice: 10_100_000n, closeTime: CLOSE_TIME + 30 * DAY }],
+    ['newer', from, { sharePrice: undefined, closeTime: CLOSE_TIME + 30 * DAY }],
+  ])('refuses when the %s reading has no share price', (_, older, newer) => {
+    expect(theVault().annualYield({ from: older, to: newer, now: newer.closeTime })).toMatchObject({
+      success: false,
+      error: { code: 'noSharePrice' },
+      message: 'A reading has no share price: no share of the vault existed then',
+    })
+  })
+
   it('refuses a newer reading more than 48 hours old', () => {
     const to = { sharePrice: 10_100_000n, closeTime: CLOSE_TIME + 30 * DAY }
 

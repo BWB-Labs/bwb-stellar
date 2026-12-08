@@ -116,10 +116,10 @@ const out = await vault.withdraw({ owner }) // always burns every share the owne
 - `deposit` asks for exactly the amount; `withdraw` has no amount and sets a minimum out 0.5% below the simulated value.
 - Amounts are integers in the asset's smallest unit. Shares have 7 decimals; `sharePrice` is asset units per whole share (10^7 share units), rounded down.
 - Every read carries the `ledger` and `closeTime` it came from.
-- `accruedYield` is the current value minus everything deposited since the last withdraw; the app keeps the receipts. `annualYield` compounds the change between two share-price readings and refuses readings less than a day apart (`historyTooShort`) or a newer one more than 48 hours old (`staleReading`). Store the share price once a day to feed it.
+- `accruedYield` is the current value minus everything deposited since the last withdraw; the app keeps the receipts. `annualYield` compounds the change between two share-price readings and refuses readings less than a day apart (`historyTooShort`) or a newer one more than 48 hours old (`staleReading`), and a reading without a share price, from a vault with no shares (`noSharePrice`). Store the share price once a day to feed it.
 - DeFindex pauses strategies, not vaults. The SDK applies no rule for a paused strategy: deposits and withdrawals go through, and `paused` is true in `read()` when any strategy is paused. A deposit made then stays idle in the vault.
 
-Refusals are the sale's chain, signature, balance and `contractRefused` codes, plus `invalidOwner`, `invalidAmount`, `unsupportedVault` (not a vault, or more than one asset), `nothingToWithdraw`, `receiptNotFound`, `historyTooShort` and `staleReading`.
+Refusals are the sale's chain, signature, balance and `contractRefused` codes, plus `invalidOwner`, `invalidAmount`, `unsupportedVault` (not a vault, or more than one asset), `nothingToWithdraw`, `receiptNotFound`, `historyTooShort`, `staleReading` and `noSharePrice`.
 
 ### Testnet vault
 

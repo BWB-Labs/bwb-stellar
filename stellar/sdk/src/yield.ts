@@ -19,6 +19,7 @@ export const YIELD_REFUSAL = {
   RECEIPT_NOT_FOUND: 'receiptNotFound',
   HISTORY_TOO_SHORT: 'historyTooShort',
   STALE_READING: 'staleReading',
+  NO_SHARE_PRICE: 'noSharePrice',
   CONTRACT_REFUSED: 'contractRefused',
 } as const
 
@@ -86,7 +87,8 @@ export type VaultView = Reading & {
   paused: boolean
 }
 
-export type SharePriceReading = { sharePrice: bigint; closeTime: number }
+/** A share price and when it was read; undefined while the vault has no shares, as `read` reports it. */
+export type SharePriceReading = { sharePrice: bigint | undefined; closeTime: number }
 
 export type Yield = {
   deposit(request: { owner: string; amount: bigint }): Promise<Result<PreparedDeposit, YieldRefusal>>
@@ -126,8 +128,9 @@ export function accruedYield({ value, receipts }: { value: bigint; receipts: Arr
 
 /**
  * The yearly rate, compounding the share price change between two readings, as a fraction
- * (0.08 is 8% a year). Refuses readings less than a day apart and a newer reading more than
- * 48 hours old. `now` is in Unix seconds.
+ * (0.08 is 8% a year). Refuses readings less than a day apart, a newer reading more than
+ * 48 hours old, and a reading without a share price (a vault with no shares, or an older price
+ * of zero, from which no growth can be measured). `now` is in Unix seconds.
  */
 export function annualYield({
   from,
@@ -139,11 +142,17 @@ export function annualYield({
   now?: number
 }): Result<number, YieldRefusal> {
   const elapsed = to.closeTime - from.closeTime
-  if (elapsed < DAY_SECONDS || from.sharePrice <= 0n) {
+  if (elapsed < DAY_SECONDS) {
     return refuse({ code: YIELD_REFUSAL.HISTORY_TOO_SHORT }, 'The readings are less than a day apart')
   }
   if (now - to.closeTime > MAX_READING_AGE_SECONDS) {
     return refuse({ code: YIELD_REFUSAL.STALE_READING }, 'The newer reading is more than 48 hours old')
+  }
+  if (from.sharePrice === undefined || from.sharePrice <= 0n || to.sharePrice === undefined) {
+    return refuse(
+      { code: YIELD_REFUSAL.NO_SHARE_PRICE },
+      'A reading has no share price: no share of the vault existed then',
+    )
   }
   const growth = Number(to.sharePrice) / Number(from.sharePrice)
   return succeed(growth ** (YEAR_SECONDS / elapsed) - 1, 'Annual rate from two share prices')
