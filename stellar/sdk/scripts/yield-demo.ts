@@ -1,7 +1,7 @@
 // X2 demo: an investor deposits into the testnet DeFindex vault and withdraws everything, through
 // the SDK exactly as the app does it. Testnet only; it sends real testnet transactions.
 //
-//   bun run yield-demo [--amount 100] [--wait 30]
+//   bun run yield-demo [--amount 100] [--wait 30]     (--amount in tBRL, up to 7 decimals: 1.5)
 //
 // Keys come from the local stellar CLI and never leave this process:
 //   bwb-testnet-yield-investor  the investor (created and funded by friendbot if missing); its
@@ -23,6 +23,7 @@ import { createRelay, type Submission } from '../src/stellar/relay.js'
 import { keypairSigner, toHex, type HashSigner } from '../src/stellar/signing.js'
 import { scv } from '../src/stellar/soroban.js'
 import type { YieldReceipt } from '../src/yield.js'
+import { unitsOf } from './amount.js'
 import { deployed, TESTNET_RPC } from './manifest.js'
 
 const EXPLORER = 'https://stellar.expert/explorer/testnet'
@@ -36,7 +37,13 @@ const { values } = parseArgs({
     wait: { type: 'string', default: '30' },
   },
 })
-const amount = BigInt(values.amount) * 10n ** DECIMALS
+let amount: bigint
+try {
+  amount = unitsOf(values.amount, Number(DECIMALS))
+} catch (error) {
+  console.error(`yield-demo: --amount ${error instanceof Error ? error.message : String(error)}`)
+  process.exit(2)
+}
 const waitSeconds = Number(values.wait)
 
 const vaultAddress = deployed(NETWORK.TESTNET, 'defindex-vault')
