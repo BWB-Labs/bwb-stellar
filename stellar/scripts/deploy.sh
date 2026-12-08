@@ -34,20 +34,15 @@ CTOR_ARGS=("$@")
 
 NETWORK="${NETWORK:-testnet}"
 case "$NETWORK" in
-  testnet)
-    EXPLORER="https://stellar.expert/explorer/testnet"
-    HORIZON="https://horizon-testnet.stellar.org"
-    ;;
-  mainnet|public)
-    EXPLORER="https://stellar.expert/explorer/public"
-    HORIZON="https://horizon.stellar.org"
-    ;;
+  testnet) HORIZON="https://horizon-testnet.stellar.org" ;;
+  mainnet|public) HORIZON="https://horizon.stellar.org" ;;
   *) echo "unknown network: $NETWORK" >&2; exit 1 ;;
 esac
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=lib/offering.sh
 source "$ROOT/scripts/lib/offering.sh"
+EXPLORER="$(network_explorer "$NETWORK")"
 resolve_source "$NETWORK"
 
 OFFERING="${OFFERING:-}"

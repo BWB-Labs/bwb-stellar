@@ -1,4 +1,5 @@
-# Shared by deploy.sh and offering-addresses.sh. Sourced, not run.
+# Shared by deploy.sh, offering-addresses.sh and defindex-vault.sh. Sourced,
+# not run.
 #
 # An offering's token, sale contract and two distributors live at addresses
 # derived from the deployer and a salt, known before any is deployed. The
@@ -36,6 +37,15 @@ resolve_source() {
   case "$1" in
     testnet) SOURCE="${SOURCE:-bwb-testnet-deployer}" ;;
     *) : "${SOURCE:?SOURCE must be set explicitly for $1 (no default identity outside testnet)}" ;;
+  esac
+}
+
+# network_explorer <network> -> the stellar.expert base URL for the
+# network, or nothing for a network it does not index (a local one).
+network_explorer() {
+  case "$1" in
+    testnet) echo "https://stellar.expert/explorer/testnet" ;;
+    mainnet|public) echo "https://stellar.expert/explorer/public" ;;
   esac
 }
 

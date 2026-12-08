@@ -89,6 +89,11 @@ run "${BASE[@]}" NETWORK=mainnet SOURCE=someone -- --dry-run
 expect_failure
 expect_out "FACTORY"
 
+CASE="no default identity on another network"
+run "${BASE[@]}" NETWORK=mainnet FACTORY="$TOKEN" SOROSWAP_ROUTER="$TOKEN" -- --dry-run
+expect_failure
+expect_out "SOURCE must be set"
+
 CASE="unknown argument"
 run "${BASE[@]}" -- --send
 expect_failure
@@ -134,8 +139,9 @@ expect_no_out "--network testnet"
 CASE="a run records token, strategy and vault in the manifest"
 # A copy of the script in a scratch tree, so the manifest it writes is not
 # the repository's, and a stub CLI that answers like the real one.
-mkdir -p "$TMP/tree/scripts" "$TMP/tree/deployments" "$TMP/answer"
+mkdir -p "$TMP/tree/scripts/lib" "$TMP/tree/deployments" "$TMP/answer"
 cp "$SCRIPT" "$TMP/tree/scripts/"
+cp "$ROOT/scripts/lib/offering.sh" "$TMP/tree/scripts/lib/"
 echo '{"network":"testnet","contracts":{"offer-allowlist":{"contract_id":"CKEEP"}}}' >"$TMP/tree/deployments/testnet.json"
 STRATEGY=CBSTRATEGYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 VAULT=CBVAULTAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
@@ -163,6 +169,14 @@ q() { python3 -c 'import json, sys; m = json.load(open(sys.argv[1])); print(eval
 [[ "$(q 'm["contracts"]["defindex-fixed-apr-strategy"]["contract_id"]')" == "$STRATEGY" ]] || fail "strategy not recorded"
 [[ "$(q 'm["contracts"]["defindex-fixed-apr-strategy"]["apr_bps"]')" == 800 ]] || fail "APR not recorded"
 [[ "$(q 'm["contracts"]["yield-token"]["contract_id"]')" == "$TOKEN" ]] || fail "token not recorded"
+[[ "$(q 'm["contracts"]["defindex-vault"]["created_at"] == m["contracts"]["defindex-fixed-apr-strategy"]["deployed_at"]')" == True ]] \
+  || fail "strategy and vault times differ"
+[[ "$(q 'm["contracts"]["defindex-vault"]["explorer"]["contract"]')" == "https://stellar.expert/explorer/testnet/contract/$VAULT" ]] \
+  || fail "vault explorer link not recorded"
+[[ "$(q 'm["contracts"]["defindex-fixed-apr-strategy"]["constructor_args"][3]')" == '[{"u32":800}]' ]] \
+  || fail "strategy init args not recorded"
+[[ "$(q 'm["contracts"]["defindex-vault"]["roles"]["2"]')" == GABDEXIHWESSJFO64VR2GUVZ25JDTTNWEMF3EFPC7Z5I5QMVOFQDYENI ]] \
+  || fail "roles not recorded"
 grep -q "rebalance --caller GABDEX" "$STELLAR_CALLS" || fail "the first deposit was not invested"
 
 if ((FAILED)); then echo "defindex-vault.test.sh: failures above"; exit 1; fi

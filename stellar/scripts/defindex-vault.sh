@@ -76,15 +76,17 @@ TESTNET_SOROSWAP_ROUTER=CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD
 MINIMUM_LIQUIDITY=1000 # shares the vault locks on its first deposit
 
 NETWORK="${NETWORK:-testnet}"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=lib/offering.sh
+source "$ROOT/scripts/lib/offering.sh"
 if [[ "$NETWORK" == testnet ]]; then
-  SOURCE="${SOURCE:-bwb-testnet-deployer}"
   FACTORY="${FACTORY:-$TESTNET_FACTORY}"
   SOROSWAP_ROUTER="${SOROSWAP_ROUTER:-$TESTNET_SOROSWAP_ROUTER}"
   ISSUER="${ISSUER:-bwb-testnet-issuer}"
 fi
 : "${FACTORY:?FACTORY must be set for $NETWORK (no default outside testnet)}"
 : "${SOROSWAP_ROUTER:?SOROSWAP_ROUTER must be set for $NETWORK (no default outside testnet)}"
-: "${SOURCE:?SOURCE must be set for $NETWORK (no default identity outside testnet)}"
+resolve_source "$NETWORK"
 FUNDER="${FUNDER:-$SOURCE}"
 MANAGER="${MANAGER:-$SOURCE}"
 EMERGENCY_MANAGER="${EMERGENCY_MANAGER:-$SOURCE}"
@@ -137,13 +139,8 @@ if [[ -n "${RPC_URL:-}" ]]; then
 else
   NET=(--network "$NETWORK")
 fi
-case "$NETWORK" in
-  testnet) EXPLORER="https://stellar.expert/explorer/testnet" ;;
-  mainnet|public) EXPLORER="https://stellar.expert/explorer/public" ;;
-  *) EXPLORER="" ;;
-esac
+EXPLORER="$(network_explorer "$NETWORK")"
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MANIFEST="$ROOT/deployments/$NETWORK.json"
 ERR="$(mktemp)"
 trap 'rm -f "$ERR"' EXIT
@@ -229,7 +226,6 @@ send "<strategy>" stellar contract deploy --wasm-hash "$WASM_HASH" --source "$SO
   --asset "$TOKEN" --init_args "$INIT_ARGS"
 STRATEGY="$RESULT"
 STRATEGY_TX="$TX"
-DEPLOYED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 step "funding the strategy with $REWARD_AMOUNT for yield"
 send "" stellar contract invoke "${NET[@]}" --source "$FUNDER" --id "$TOKEN" -- \
@@ -246,6 +242,9 @@ send "<vault>" stellar contract invoke "${NET[@]}" --source "$FUNDER" --id "$FAC
 VAULT="$RESULT"
 VAULT_TX="$TX"
 is_contract "$VAULT" || ((DRY_RUN)) || die "the factory returned '$VAULT', not a vault address"
+# One time for the run, recorded as the strategy's deployed_at and the
+# vault's created_at: both were sent in the last few seconds.
+CREATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 step "investing the first deposit into the strategy"
 send "" stellar contract invoke "${NET[@]}" --source "$MANAGER" --id "$VAULT" -- \
@@ -260,10 +259,14 @@ fi
 
 step "writing $MANIFEST"
 PASSPHRASE="${NETWORK_PASSPHRASE:-$(stellar network ls --long 2>/dev/null | awk -v n="$NETWORK" '/^Name: /{found=($2==n)} found && /^Network passphrase: /{sub(/^Network passphrase: /,"");print;exit}')}"
-python3 - "$MANIFEST" <<PY
+python3 - "$MANIFEST" "$NETWORK" "$PASSPHRASE" "$EXPLORER" "$TOKEN" "$ASSET" "${ISSUE_TXS[*]:-}" \
+  "$STRATEGY" "$WASM_HASH" "$STRATEGY_TX" "$SOURCE_ADDR" "$CREATED_AT" "$INIT_ARGS" "$APR_BPS" \
+  "$REWARD_AMOUNT" "$FUNDER_ADDR" "$FUND_TX" "$VAULT" "$FACTORY" "$VAULT_TX" "$ROLES" \
+  "$VAULT_FEE_BPS" "$UPGRADABLE" "$DEPOSIT_AMOUNT" "$INVEST_TX" <<'PY'
 import json, os, sys
-path = sys.argv[1]
-explorer = "$EXPLORER"
+(path, network, passphrase, explorer, token_id, asset, issue_txs, strategy, wasm_hash, strategy_tx,
+ deployer, created_at, init_args, apr_bps, reward_amount, funder, fund_tx, vault, factory, vault_tx,
+ roles, vault_fee_bps, upgradable, deposit_amount, invest_tx) = sys.argv[1:]
 def links(cid, tx=None):
     if not explorer:
         return {}
@@ -272,42 +275,42 @@ def links(cid, tx=None):
         l["tx"] = f"{explorer}/tx/{tx}"
     return {"explorer": l}
 m = json.load(open(path)) if os.path.exists(path) else {}
-m.setdefault("network", "$NETWORK")
-if "$PASSPHRASE":
-    m.setdefault("passphrase", "$PASSPHRASE")
+m.setdefault("network", network)
+if passphrase:
+    m.setdefault("passphrase", passphrase)
 c = m.setdefault("contracts", {})
-token = {"what": "Token of the DeFindex yield vault (X2).", "contract_id": "$TOKEN"}
-if "$ASSET":
+token = {"what": "Token of the DeFindex yield vault (X2).", "contract_id": token_id}
+if asset:
     token.update({
         "what": "Test token of the DeFindex yield vault (X2): a Stellar Asset Contract issued by us. Not a real asset.",
-        "asset": "$ASSET",
-        "issue_txs": [t for t in "${ISSUE_TXS[*]:-}".split() if t],
+        "asset": asset,
+        "issue_txs": issue_txs.split(),
     })
-c["yield-token"] = {**token, **links("$TOKEN")}
+c["yield-token"] = {**token, **links(token_id)}
 c["defindex-fixed-apr-strategy"] = {
     "what": "DeFindex fixed_apr strategy (defindex-io/stellar-contracts, strategies/fixed_apr); pays yield from tokens we fund.",
-    "contract_id": "$STRATEGY",
-    "wasm_hash": "$WASM_HASH",
-    "deploy_tx": "$STRATEGY_TX",
-    "deployer": "$SOURCE_ADDR",
-    "deployed_at": "$DEPLOYED_AT",
-    "constructor_args": ["--asset", "$TOKEN", "--init_args", '$INIT_ARGS'],
-    "apr_bps": $APR_BPS,
-    "reward_funded": {"amount": "$REWARD_AMOUNT", "from": "$FUNDER_ADDR", "tx": "$FUND_TX"},
-    **links("$STRATEGY", "$STRATEGY_TX"),
+    "contract_id": strategy,
+    "wasm_hash": wasm_hash,
+    "deploy_tx": strategy_tx,
+    "deployer": deployer,
+    "deployed_at": created_at,
+    "constructor_args": ["--asset", token_id, "--init_args", init_args],
+    "apr_bps": int(apr_bps),
+    "reward_funded": {"amount": reward_amount, "from": funder, "tx": fund_tx},
+    **links(strategy, strategy_tx),
 }
 c["defindex-vault"] = {
     "what": "DeFindex vault over the yield token with the fixed_apr strategy, created through the DeFindex factory.",
-    "contract_id": "$VAULT",
-    "factory": "$FACTORY",
-    "create_tx": "$VAULT_TX",
-    "created_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-    "roles": json.loads('$ROLES'),
-    "vault_fee_bps": $VAULT_FEE_BPS,
-    "upgradable": "$UPGRADABLE" == "true",
-    "first_deposit": {"amount": "$DEPOSIT_AMOUNT", "from": "$FUNDER_ADDR"},
-    "invest_tx": "$INVEST_TX",
-    **links("$VAULT", "$VAULT_TX"),
+    "contract_id": vault,
+    "factory": factory,
+    "create_tx": vault_tx,
+    "created_at": created_at,
+    "roles": json.loads(roles),
+    "vault_fee_bps": int(vault_fee_bps),
+    "upgradable": upgradable == "true",
+    "first_deposit": {"amount": deposit_amount, "from": funder},
+    "invest_tx": invest_tx,
+    **links(vault, vault_tx),
 }
 json.dump(m, open(path, "w"), indent=2)
 open(path, "a").write("\n")
