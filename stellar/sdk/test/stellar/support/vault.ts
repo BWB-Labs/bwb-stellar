@@ -62,6 +62,8 @@ export type VaultState = {
   answers?: Record<string, Answer | ((call: ContractCall) => Answer)>
   latestLedger?: number
   closeTime?: number
+  /** Answers to `getEvents`, one page per call; the last page repeats. A function answers with an RPC error. */
+  eventPages?: Array<Array<Record<string, unknown>> | (() => unknown)>
 }
 
 export const ONE_STRATEGY = [{ address: ASSET, strategies: [{ address: STRATEGY, name: 'Fixed APR', paused: false }] }]
@@ -98,7 +100,9 @@ export function stubVault({
   answers = {},
   latestLedger = LATEST_LEDGER,
   closeTime = CLOSE_TIME,
+  eventPages = [[]],
 }: VaultState = {}) {
+  const pages = [...eventPages]
   const defaults: Record<string, (call: ContractCall) => Answer> = {
     get_assets: () => assetsScVal(assets),
     fetch_total_managed_funds: () =>
@@ -132,6 +136,18 @@ export function stubVault({
     if (method === 'getNetwork') return { passphrase: Networks.TESTNET, protocolVersion: 23 }
     if (method === 'getLatestLedger') {
       return { id: 'ab'.repeat(32), sequence: latestLedger, protocolVersion: 23, closeTime: String(closeTime) }
+    }
+    if (method === 'getEvents') {
+      const page = pages.length > 1 ? pages.shift() : pages[0]
+      if (typeof page === 'function') return page()
+      return {
+        events: page,
+        cursor: `after-${pages.length}`,
+        latestLedger,
+        oldestLedger: 1,
+        latestLedgerCloseTime: String(closeTime),
+        oldestLedgerCloseTime: '0',
+      }
     }
     if (method !== 'simulateTransaction') throw new Error(`Unexpected ${method}`)
     const call = callOf(params)
