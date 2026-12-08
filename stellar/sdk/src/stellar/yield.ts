@@ -212,6 +212,20 @@ export function stellarYield(chainId: StellarChainId, rpc: StellarRpc, vault: st
     return assets.success ? succeed([assets.data, await reads], assets.message) : assets
   }
 
+  /** The asset's decimals; a failed or malformed answer means the vault's asset is not a token this SDK reads. */
+  async function decimalsOf(server: Server, asset: string): Promise<Result<number, YieldRefusal>> {
+    let decimals: unknown
+    try {
+      decimals = await read(server, 'decimals', [], asset)
+    } catch (error) {
+      if (!(error instanceof SorobanSimulationError)) throw error
+      return refused(YIELD_REFUSAL.UNSUPPORTED_VAULT, `The vault's asset ${asset} did not answer decimals: ${error.message}`)
+    }
+    return typeof decimals === 'number'
+      ? succeed(decimals, 'Decimals read')
+      : refused(YIELD_REFUSAL.UNSUPPORTED_VAULT, `The vault's asset ${asset} did not answer decimals with a number`)
+  }
+
   async function sharesOf(server: Server, owner: string): Promise<Result<bigint, YieldRefusal>> {
     const shares = await read(server, 'balance', [scv.address(owner)])
     return typeof shares === 'bigint' ? succeed(shares, 'Shares read') : unexpected('balance')
@@ -345,8 +359,9 @@ export function stellarYield(chainId: StellarChainId, rpc: StellarRpc, vault: st
         )
         if (!reads.success) return reads
         const [{ asset, strategies }, [funds, totalShares, fees]] = reads.data
-        const decimals = await read(server, 'decimals', [], asset)
-        const vaultView = vaultViewOf({ asset, strategies, funds, totalShares, fees, decimals, at: at.data })
+        const decimals = await decimalsOf(server, asset)
+        if (!decimals.success) return decimals
+        const vaultView = vaultViewOf({ asset, strategies, funds, totalShares, fees, decimals: decimals.data, at: at.data })
         return vaultView === undefined
           ? refused(YIELD_REFUSAL.UNSUPPORTED_VAULT, `${vault} did not answer like a vault`)
           : succeed(vaultView, 'Vault read from the chain')
@@ -365,7 +380,7 @@ function vaultViewOf({
   fees,
   decimals,
   at,
-}: VaultAssets & { funds: unknown; totalShares: unknown; fees: unknown; decimals: unknown; at: Reading }): VaultView | undefined {
+}: VaultAssets & { funds: unknown; totalShares: unknown; fees: unknown; decimals: number; at: Reading }): VaultView | undefined {
   const [managed] = Array.isArray(funds) && funds.length === 1 ? funds : []
   if (!isRecord(managed) || managed.asset !== asset) return undefined
   const { total_amount: totalFunds, invested_amount: investedFunds } = managed
@@ -375,8 +390,7 @@ function vaultViewOf({
     typeof investedFunds !== 'bigint' ||
     typeof totalShares !== 'bigint' ||
     typeof vaultBps !== 'number' ||
-    typeof protocolBps !== 'number' ||
-    typeof decimals !== 'number'
+    typeof protocolBps !== 'number'
   ) {
     return undefined
   }

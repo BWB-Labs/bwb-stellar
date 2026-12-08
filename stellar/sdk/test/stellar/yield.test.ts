@@ -237,6 +237,18 @@ describe('read', () => {
     expect(await theVault().read()).toMatchObject({ success: false, error: { code: YIELD_REFUSAL.CONTRACT_REFUSED } })
   })
 
+  it.each([
+    ['fails', { contractError: 1 }],
+    ['is not a number', scv.string('seven')],
+  ])('names the asset contract as unsupported when its decimals read %s', async (_, answer) => {
+    stubVault({ answers: { decimals: answer } })
+
+    const read = await theVault().read()
+
+    expect(read).toMatchObject({ success: false, error: { code: YIELD_REFUSAL.UNSUPPORTED_VAULT } })
+    expect(read.message).toContain(ASSET)
+  })
+
   it('gives a share price the annual rate can use', async () => {
     stubVault({ totalFunds: 1_000_000_000n, totalShares: 1_000_000_000n, closeTime: CLOSE_TIME })
     const earlier = await theVault().read()
