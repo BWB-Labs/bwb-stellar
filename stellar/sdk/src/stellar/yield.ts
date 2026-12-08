@@ -235,9 +235,12 @@ export function stellarYield(chainId: StellarChainId, rpc: StellarRpc, vault: st
    * one, so the stamp never claims fresher data than was read. A simulation answer carries its
    * ledger but not that ledger's close time, so the stamp cannot be taken from the reads.
    */
-  async function reading(server: Server): Promise<Reading> {
+  async function reading(server: Server): Promise<Result<Reading, YieldRefusal>> {
     const { sequence, closeTime } = await server._getLatestLedger()
-    return { ledger: sequence, closeTime: Number(closeTime) }
+    const seconds = Number(closeTime)
+    return Number.isFinite(seconds)
+      ? succeed({ ledger: sequence, closeTime: seconds }, 'Latest ledger read')
+      : refused(YIELD_REFUSAL.CHAIN_UNAVAILABLE, 'The RPC reported no ledger close time')
   }
 
   return {
@@ -322,11 +325,12 @@ export function stellarYield(chainId: StellarChainId, rpc: StellarRpc, vault: st
       if (invalid !== undefined) return invalid
       return onChain(async (server) => {
         const at = await reading(server)
+        if (!at.success) return at
         const shares = await checkedShares(server, owner)
         if (!shares.success) return shares
         const value = await valueOf(server, shares.data)
         return value.success
-          ? succeed({ shares: shares.data, value: value.data, ...at }, 'Position read from the chain')
+          ? succeed({ shares: shares.data, value: value.data, ...at.data }, 'Position read from the chain')
           : value
       })
     },
@@ -334,6 +338,7 @@ export function stellarYield(chainId: StellarChainId, rpc: StellarRpc, vault: st
     read: () =>
       onChain(async (server) => {
         const at = await reading(server)
+        if (!at.success) return at
         const reads = await checked(
           server,
           Promise.all(['fetch_total_managed_funds', 'total_supply', 'get_fees'].map((method) => read(server, method))),
@@ -341,7 +346,7 @@ export function stellarYield(chainId: StellarChainId, rpc: StellarRpc, vault: st
         if (!reads.success) return reads
         const [{ asset, strategies }, [funds, totalShares, fees]] = reads.data
         const decimals = await read(server, 'decimals', [], asset)
-        const vaultView = vaultViewOf({ asset, strategies, funds, totalShares, fees, decimals, at })
+        const vaultView = vaultViewOf({ asset, strategies, funds, totalShares, fees, decimals, at: at.data })
         return vaultView === undefined
           ? refused(YIELD_REFUSAL.UNSUPPORTED_VAULT, `${vault} did not answer like a vault`)
           : succeed(vaultView, 'Vault read from the chain')

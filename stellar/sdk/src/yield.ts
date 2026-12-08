@@ -129,8 +129,9 @@ export function accruedYield({ value, receipts }: { value: bigint; receipts: Arr
 /**
  * The yearly rate, compounding the share price change between two readings, as a fraction
  * (0.08 is 8% a year). Refuses readings less than a day apart, a newer reading more than
- * 48 hours old, and a reading without a share price (a vault with no shares, or an older price
- * of zero, from which no growth can be measured). `now` is in Unix seconds.
+ * 48 hours old, a close time or `now` that is not a finite number (as stale: its age cannot be
+ * told), and a reading without a share price (a vault with no shares, or an older price of zero,
+ * from which no growth can be measured). `now` is in Unix seconds.
  */
 export function annualYield({
   from,
@@ -141,6 +142,9 @@ export function annualYield({
   to: SharePriceReading
   now?: number
 }): Result<number, YieldRefusal> {
+  if (![from.closeTime, to.closeTime, now].every(Number.isFinite)) {
+    return refuse({ code: YIELD_REFUSAL.STALE_READING }, 'A reading or the current time is not a finite time')
+  }
   const elapsed = to.closeTime - from.closeTime
   if (elapsed < DAY_SECONDS) {
     return refuse({ code: YIELD_REFUSAL.HISTORY_TOO_SHORT }, 'The readings are less than a day apart')

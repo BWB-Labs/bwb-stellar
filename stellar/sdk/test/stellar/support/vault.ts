@@ -47,6 +47,8 @@ export type VaultState = {
   answers?: Record<string, Answer | ((call: ContractCall) => Answer)>
   latestLedger?: number
   closeTime?: number
+  /** False for an RPC whose getLatestLedger leaves out the close time. */
+  reportsCloseTime?: boolean
   /**
    * Ledgers that close after each simulation, 5 seconds apart, so a later request sees a newer
    * ledger. 0 (the default) keeps the chain at `latestLedger`.
@@ -91,6 +93,7 @@ export function stubVault({
   latestLedger: firstLedger = LATEST_LEDGER,
   closeTime: firstCloseTime = CLOSE_TIME,
   ledgersPerSimulation = 0,
+  reportsCloseTime = true,
   eventPages = [[]],
 }: VaultState = {}) {
   const pages = [...eventPages]
@@ -140,7 +143,8 @@ export function stubVault({
   return stubJsonRpc(({ method, params }) => {
     if (method === 'getNetwork') return { passphrase: Networks.TESTNET, protocolVersion: 23 }
     if (method === 'getLatestLedger') {
-      return { id: 'ab'.repeat(32), sequence: latestLedger, protocolVersion: 23, closeTime: String(closeTime) }
+      const ledger = { id: 'ab'.repeat(32), sequence: latestLedger, protocolVersion: 23 }
+      return reportsCloseTime ? { ...ledger, closeTime: String(closeTime) } : ledger
     }
     if (method === 'getEvents') {
       const page = pages.length > 1 ? pages.shift() : pages[0]

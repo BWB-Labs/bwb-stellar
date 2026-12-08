@@ -150,6 +150,18 @@ describe.each(METHODS)('%s', (method) => {
   })
 })
 
+describe.each(['read', 'position'] as const)('%s', (method) => {
+  it('says the chain is unavailable when the RPC reports no ledger close time', async () => {
+    stubVault({ balance: SHARES, reportsCloseTime: false })
+
+    expect(await CALLS[method]()).toMatchObject({
+      success: false,
+      error: { code: YIELD_REFUSAL.CHAIN_UNAVAILABLE },
+      message: 'The RPC reported no ledger close time',
+    })
+  })
+})
+
 describe('read', () => {
   it('reports the asset, share price, funds, fees and strategies, with the ledger it came from', async () => {
     stubVault({ totalFunds: 1_008_000_000n, investedFunds: 1_000_000_000n, totalShares: 1_000_000_000n, decimals: 6 })
@@ -760,6 +772,19 @@ describe('annualYield', () => {
       success: false,
       error: { code: 'noSharePrice' },
       message: 'A reading has no share price: no share of the vault existed then',
+    })
+  })
+
+  it.each([
+    ['older reading', { from: { ...from, closeTime: Number.NaN } }],
+    ['newer reading', { to: { sharePrice: 10_100_000n, closeTime: Number.POSITIVE_INFINITY } }],
+    ['current time', { now: Number.NaN }],
+  ])('refuses the %s when it is not a finite time', (_, change) => {
+    const to = { sharePrice: 10_100_000n, closeTime: CLOSE_TIME + 30 * DAY }
+
+    expect(theVault().annualYield({ from, to, now: to.closeTime, ...change })).toMatchObject({
+      success: false,
+      error: { code: YIELD_REFUSAL.STALE_READING },
     })
   })
 
