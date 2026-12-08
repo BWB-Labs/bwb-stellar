@@ -1,0 +1,23 @@
+{
+  "version": "1.0",
+  "chainId": "8453",
+  "createdAt": 1796756775000,
+  "meta": {
+    "name": "PLACEHOLDER, DO NOT SEND: Upgrade the OfferTokenSale beacon to 1.1.0",
+    "description": "newImplementation is the zero address, which the beacon refuses. Generate the real batch once the implementation is deployed. It upgrades the OfferTokenSale beacon 0x4F1E880f55f174C4f37058237bfAb1acCC5c65f8 of the factory 0x8308dD18bA9927567728E3d2Ce0955D6A3D68dd5 from 0xFAC0Fca577fe6175997C19d0Da01e09602cdDF84 (1.0.0) to the new implementation (1.1.0). Every sale the factory created changes code in this transaction, and the function names of the previous version stop working. Send from the Safe 0x84EE2F3F5301074643E9020eCecC02d1389D3881. Inputs read at block 67832000.",
+    "createdFromSafeAddress": "0x84EE2F3F5301074643E9020eCecC02d1389D3881"
+  },
+  "transactions": [
+    {
+      "to": "0x8308dD18bA9927567728E3d2Ce0955D6A3D68dd5",
+      "value": "0",
+      "data": null,
+      "contractMethod": {
+        "inputs": [{ "name": "newImplementation", "type": "address" }],
+        "name": "upgradeImplementation",
+        "payable": false
+      },
+      "contractInputsValues": { "newImplementation": "0x0000000000000000000000000000000000000000" }
+    }
+  ]
+}

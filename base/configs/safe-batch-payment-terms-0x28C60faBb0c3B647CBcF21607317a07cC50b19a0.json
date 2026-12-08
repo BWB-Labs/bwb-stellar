@@ -1,0 +1,23 @@
+{
+  "version": "1.0",
+  "chainId": "8453",
+  "createdAt": 1796756775000,
+  "meta": {
+    "name": "Payment terms: FAUC-01 sale 0x28C60faBb0c3B647CBcF21607317a07cC50b19a0 to BRS",
+    "description": "Changes the payment terms of the FAUC-01 sale 0x28C60faBb0c3B647CBcF21607317a07cC50b19a0 (offer token 0xF7B971c916C45Ff6d572B2B0387BD826a34f7621) from BRLA 0xfCB34c47f850f452C15EA1B84d51231C38A61783 to BRS 0x0000006238e3C7797Ae71827da303560bae1B125: pricePerToken 1000000000000000000 -> 1000000, hardCap 3350000000000000000000000 -> 3350000000000 (both divided by 1000000000000, exact). The sale had nothing sold and nothing raised. It reverts unless OfferTokenSale 1.1.0 is behind the beacon and the sale still has nothing sold. Send from the Safe 0x683200408B169534eef2Fc4B54C624e153541fCa. Inputs read at block 67832000.",
+    "createdFromSafeAddress": "0x683200408B169534eef2Fc4B54C624e153541fCa"
+  },
+  "transactions": [
+    {
+      "to": "0x28C60faBb0c3B647CBcF21607317a07cC50b19a0",
+      "value": "0",
+      "data": null,
+      "contractMethod": {
+        "inputs": [{ "name": "newPaymentToken", "type": "address" }, { "name": "newPricePerToken", "type": "uint256" }, { "name": "newHardCap", "type": "uint256" }],
+        "name": "updatePaymentTerms",
+        "payable": false
+      },
+      "contractInputsValues": { "newPaymentToken": "0x0000006238e3C7797Ae71827da303560bae1B125", "newPricePerToken": "1000000", "newHardCap": "3350000000000" }
+    }
+  ]
+}
