@@ -125,7 +125,7 @@ Refusals are the sale's chain, signature, balance and `contractRefused` codes, p
 
 [`scripts/defindex-vault.sh`](../scripts/defindex-vault.sh) creates the vault the module points at and records it as `defindex-vault` in `deployments/<network>.json`; `--help` lists its settings and `--dry-run` prints every command without sending one. Three things to know before running it:
 
-- DeFindex's `fixed_apr` strategy is not installed on testnet. Build it from `strategies/fixed_apr` in [defindex-io/stellar-contracts](https://github.com/defindex-io/stellar-contracts) and pass the wasm as `FIXED_APR_WASM`; the script uploads it.
+- DeFindex's `fixed_apr` strategy is not installed on testnet. A build from `strategies/fixed_apr` in [defindex-io/stellar-contracts](https://github.com/defindex-io/stellar-contracts) is committed in `contracts/defindex-flow/wasm/` (how it was built is in that crate's `src/lib.rs`); the script uploads it by default, or another file given as `FIXED_APR_WASM`.
 - A vault's first deposit stays idle even with `invest: true`, because the vault invests new deposits in the ratio already invested, which is zero. The script's last step has the manager `rebalance` the first deposit into the strategy, so later deposits go straight in.
 - The strategy credits yield only when someone calls its `harvest(from)`, which needs no authorization. The share price rises after each harvest, not continuously.
 

@@ -2,95 +2,19 @@
 //! create a vault through the factory, deposit as the investor, let time pass,
 //! check the share value went up, withdraw every share.
 //!
-//! The strategy is a stand-in with the same rules as DeFindex's `fixed_apr`
-//! (yield = balance x APR x time, credited on harvest, paid from tokens funded
-//! into the strategy), because `fixed_apr` is not installed on testnet and was
-//! not built from source here. The vault only sees the strategy interface.
+//! The strategy is DeFindex's own `fixed_apr` (yield = balance x APR x time,
+//! credited on harvest, paid from tokens funded into the strategy), built from
+//! source because it is not installed on testnet (see src/lib.rs).
 #![cfg(test)]
 
-use defindex_flow::{factory, vault, FACTORY_WASM_HASH, VAULT_WASM_HASH};
+use defindex_flow::{
+    factory, fixed_apr, vault, FACTORY_WASM_HASH, FIXED_APR_WASM_HASH, VAULT_WASM_HASH,
+};
 use soroban_sdk::{
-    contract, contractimpl, contracttype,
     testutils::{Address as _, Ledger},
     token::{StellarAssetClient, TokenClient},
     vec, Address, Bytes, BytesN, Env, IntoVal, Map, String, Symbol, Val, Vec,
 };
-
-// --- fixed-rate strategy stand-in --------------------------------------------
-
-#[contracttype]
-enum Key {
-    Asset,
-    Apr,
-    Balance(Address),
-    Since(Address),
-}
-
-#[contract]
-struct FixedApr;
-
-#[contractimpl]
-impl FixedApr {
-    pub fn __constructor(e: Env, asset: Address, init_args: Vec<Val>) {
-        let apr: u32 = init_args.get(0).unwrap().into_val(&e);
-        e.storage().instance().set(&Key::Asset, &asset);
-        e.storage().instance().set(&Key::Apr, &apr);
-    }
-
-    pub fn asset(e: Env) -> Address {
-        e.storage().instance().get(&Key::Asset).unwrap()
-    }
-
-    pub fn deposit(e: Env, amount: i128, from: Address) -> i128 {
-        from.require_auth();
-        Self::harvest(e.clone(), from.clone(), None);
-        TokenClient::new(&e, &Self::asset(e.clone())).transfer(
-            &from,
-            e.current_contract_address(),
-            &amount,
-        );
-        Self::set_balance(&e, &from, Self::balance(e.clone(), from.clone()) + amount)
-    }
-
-    pub fn harvest(e: Env, from: Address, _data: Option<Bytes>) {
-        let now = e.ledger().timestamp();
-        let since: u64 = e
-            .storage()
-            .instance()
-            .get(&Key::Since(from.clone()))
-            .unwrap_or(now);
-        let apr: u32 = e.storage().instance().get(&Key::Apr).unwrap();
-        let balance = Self::balance(e.clone(), from.clone());
-        let earned = balance * apr as i128 * (now - since) as i128 / (365 * 86_400 * 10_000);
-        Self::set_balance(&e, &from, balance + earned);
-        e.storage().instance().set(&Key::Since(from), &now);
-    }
-
-    pub fn withdraw(e: Env, amount: i128, from: Address, to: Address) -> i128 {
-        from.require_auth();
-        let left = Self::balance(e.clone(), from.clone()) - amount;
-        assert!(left >= 0, "insufficient balance");
-        TokenClient::new(&e, &Self::asset(e.clone())).transfer(
-            &e.current_contract_address(),
-            &to,
-            &amount,
-        );
-        Self::set_balance(&e, &from, left)
-    }
-
-    pub fn balance(e: Env, from: Address) -> i128 {
-        e.storage().instance().get(&Key::Balance(from)).unwrap_or(0)
-    }
-}
-
-impl FixedApr {
-    fn set_balance(e: &Env, who: &Address, amount: i128) -> i128 {
-        e.storage()
-            .instance()
-            .set(&Key::Balance(who.clone()), &amount);
-        amount
-    }
-}
 
 // --- setup -------------------------------------------------------------------
 
@@ -118,7 +42,7 @@ fn setup() -> Setup {
     let mint = StellarAssetClient::new(&env, &asset);
 
     let strategy = env.register(
-        FixedApr,
+        fixed_apr::WASM,
         (
             asset.clone(),
             Vec::<Val>::from_array(&env, [APR_BPS.into_val(&env)]),
@@ -126,7 +50,13 @@ fn setup() -> Setup {
     );
     mint.mint(&strategy, &(1_000_000 * UNIT)); // reward tokens the yield is paid from
 
-    // The pinned binaries are the ones deployed on testnet.
+    let strategy_hash: BytesN<32> = env
+        .crypto()
+        .sha256(&Bytes::from_slice(&env, fixed_apr::WASM))
+        .into();
+    assert_eq!(hex(&strategy_hash), FIXED_APR_WASM_HASH);
+
+    // The pinned vault and factory binaries are the ones deployed on testnet.
     let vault_hash = env.deployer().upload_contract_wasm(vault::WASM);
     assert_eq!(hex(&vault_hash), VAULT_WASM_HASH);
     let factory_hash: BytesN<32> = env
@@ -256,7 +186,7 @@ fn investor_deposits_earns_and_withdraws_everything() {
     assert_eq!(s.vault.balance(&ana), shares);
     assert_eq!(s.token.balance(&ana), 0);
     // Invested straight into the strategy, next to BWB's first deposit.
-    let invested = FixedAprClient::new(&s.env, &s.strategy).balance(&s.vault.address);
+    let invested = fixed_apr::Client::new(&s.env, &s.strategy).balance(&s.vault.address);
     assert_eq!(invested, 10 * UNIT + amount);
     let value_at_deposit = s
         .vault
@@ -267,7 +197,7 @@ fn investor_deposits_earns_and_withdraws_everything() {
 
     // 30 days later; the keeper harvests the strategy.
     s.env.ledger().with_mut(|l| l.timestamp += 30 * DAY);
-    FixedAprClient::new(&s.env, &s.strategy).harvest(&s.vault.address, &None);
+    fixed_apr::Client::new(&s.env, &s.strategy).harvest(&s.vault.address, &None);
 
     let value_now = s
         .vault
@@ -292,7 +222,7 @@ fn investor_deposits_earns_and_withdraws_everything() {
 #[test]
 fn deposit_is_accepted_while_the_strategy_is_paused() {
     let s = setup();
-    let strategy = FixedAprClient::new(&s.env, &s.strategy);
+    let strategy = fixed_apr::Client::new(&s.env, &s.strategy);
     s.vault.pause_strategy(&s.strategy, &s.manager);
     let invested_before = strategy.balance(&s.vault.address);
 

@@ -64,8 +64,13 @@ run APR_BPS=8.5 FIXED_APR_WASM_HASH="$HASH" TOKEN="$TOKEN" -- --dry-run
 expect_failure
 expect_out "APR_BPS"
 
-CASE="the strategy wasm is required"
+CASE="the committed fixed_apr build is uploaded by default"
 run APR_BPS=800 TOKEN="$TOKEN" -- --dry-run
+expect_status 0
+expect_out "fixed_apr_strategy.wasm"
+
+CASE="a missing strategy wasm file is refused"
+run APR_BPS=800 FIXED_APR_WASM="$TMP/missing.wasm" TOKEN="$TOKEN" -- --dry-run
 expect_failure
 expect_out "FIXED_APR_WASM"
 
