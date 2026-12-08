@@ -40,6 +40,24 @@ describe('select', () => {
   })
 })
 
+describe('yield', () => {
+  it('is reached from a chain client with the vault address', () => {
+    const client = bwb.select(CHAIN_ID.STELLAR_TESTNET)
+
+    if (!client.success) throw new Error(client.message)
+    expect(client.data.yield({ vault: SALE })).toMatchObject({
+      deposit: expect.any(Function),
+      withdraw: expect.any(Function),
+      authorize: expect.any(Function),
+      receipt: expect.any(Function),
+      position: expect.any(Function),
+      read: expect.any(Function),
+      accruedYield: expect.any(Function),
+      annualYield: expect.any(Function),
+    })
+  })
+})
+
 describe('sale', () => {
   it.each(Object.values(CHAIN_ID))('answers for chain %s as select followed by sale does', (chainId) => {
     expect(outcomeOf(bwb.sale({ chainId, address: SALE }))).toBe(outcomeOf(bwb.select(chainId)))
