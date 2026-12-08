@@ -104,14 +104,17 @@ A allowlist não lista as próprias entradas, então a lista de compradores é u
 
 ```bash
 ALLOWLIST=0x8d1Ea182C4003af8eF64d1DBb286903f5Cf2E859
-{ jq -r '.buyers[]' configs/allowlist-buyers-production.json
-  cast logs --rpc-url $LOGS_RPC_URL --from-block 67832001 --to-block $BLOCK \
-    --address $ALLOWLIST "AllocationUpdated(address indexed,uint256,bool)" --json \
-    | jq -r '.[].topics[1]' | while read -r topic; do cast to-check-sum-address "0x${topic:26}"; done
-} | awk '!seen[$0]++' | jq -R . | jq -s '{buyers: .}' > buyers.json && mv buyers.json configs/allowlist-buyers-production.json
+cast logs --rpc-url $LOGS_RPC_URL --from-block 67832001 --to-block $BLOCK \
+    --address $ALLOWLIST "AllocationUpdated(address indexed,uint256,bool)" --json > logs.json \
+  && jq -e 'type == "array"' logs.json > /dev/null \
+  && { jq -r '.buyers[]' configs/allowlist-buyers-production.json
+       jq -r '.[].topics[1]' logs.json | while read -r topic; do cast to-check-sum-address "0x${topic:26}"; done
+     } | awk '!seen[$0]++' | jq -R . | jq -s '{buyers: .}' > buyers.json \
+  && mv buyers.json configs/allowlist-buyers-production.json \
+  && echo "eventos lidos: $(jq length logs.json)"
 ```
 
-O endpoint público `https://mainnet.base.org` pode recusar `eth_getLogs`. Use em `LOGS_RPC_URL` um RPC que sirva logs nesse intervalo.
+A última linha só aparece quando os logs foram lidos. Se o `cast logs` falhar, a lista fica como estava: sem a linha "eventos lidos", ela não foi atualizada. O endpoint público `https://mainnet.base.org` pode recusar `eth_getLogs`, e outros limitam o intervalo de blocos por consulta. Use em `LOGS_RPC_URL` um RPC que sirva logs nesse intervalo.
 
 Refaça a lista e o lote do passo 2 logo antes de enviar. `setAllocations` grava o valor calculado no bloco lido: um comprador aprovado depois desse bloco fica fora do lote e continua com o limite em 18 decimais, e um limite alterado depois dele volta ao valor antigo.
 
