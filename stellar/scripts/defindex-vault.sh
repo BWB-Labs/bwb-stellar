@@ -16,8 +16,9 @@
 #   3. Strategy. DeFindex's fixed_apr strategy is deployed for the token at
 #      APR_BPS. It pays yield out of its own token balance.
 #   4. Reward. FUNDER transfers REWARD_AMOUNT of the token to the strategy.
-#   5. Vault. The DeFindex factory creates the vault with the strategy, the
-#      four roles and FUNDER's first deposit of DEPOSIT_AMOUNT.
+#   5. Vault. The DeFindex factory creates the vault "BWB Yield Vault"
+#      (BWBYV), not upgradable, with the strategy, MANAGER as manager, SOURCE
+#      in the three other roles and FUNDER's first deposit of DEPOSIT_AMOUNT.
 #   6. Allocation. MANAGER invests the first deposit into the strategy.
 #
 # The fixed_apr strategy credits yield only when someone calls its
@@ -27,8 +28,6 @@
 # Environment (testnet defaults in brackets; outside testnet every value
 # without a default must be set):
 #   NETWORK              stellar CLI network name, also the manifest's name [testnet]
-#   RPC_URL, NETWORK_PASSPHRASE
-#                        use this RPC instead of the CLI's config for NETWORK
 #   SOURCE               identity that deploys and pays fees [bwb-testnet-deployer]
 #   FUNDER               identity that pays the first deposit and the reward [SOURCE]
 #   APR_BPS              yearly rate of the strategy in basis points (800 = 8%) (required)
@@ -43,12 +42,7 @@
 #   FACTORY              DeFindex factory [CDSCWE4G...O4A32]
 #   SOROSWAP_ROUTER      router the vault stores, unused here [CCJUD55A...E7BRD]
 #   MANAGER              identity holding the manager role; signs step 6 [SOURCE]
-#   EMERGENCY_MANAGER, FEE_RECEIVER, REBALANCE_MANAGER
-#                        identity names or G addresses for the other roles [SOURCE]
 #   VAULT_FEE_BPS        vault performance fee in basis points [0]
-#   VAULT_NAME, VAULT_SYMBOL
-#                        vault share token metadata [BWB Yield Vault, BWBYV]
-#   UPGRADABLE           whether the manager may upgrade the vault [false]
 #
 # --dry-run checks the configuration and prints every command without
 # calling the network or writing the manifest.
@@ -90,15 +84,9 @@ fi
 resolve_source "$NETWORK"
 FUNDER="${FUNDER:-$SOURCE}"
 MANAGER="${MANAGER:-$SOURCE}"
-EMERGENCY_MANAGER="${EMERGENCY_MANAGER:-$SOURCE}"
-FEE_RECEIVER="${FEE_RECEIVER:-$SOURCE}"
-REBALANCE_MANAGER="${REBALANCE_MANAGER:-$SOURCE}"
 DEPOSIT_AMOUNT="${DEPOSIT_AMOUNT:-10000000}"
 REWARD_AMOUNT="${REWARD_AMOUNT:-1000000000}"
 VAULT_FEE_BPS="${VAULT_FEE_BPS:-0}"
-VAULT_NAME="${VAULT_NAME:-BWB Yield Vault}"
-VAULT_SYMBOL="${VAULT_SYMBOL:-BWBYV}"
-UPGRADABLE="${UPGRADABLE:-false}"
 TOKEN="${TOKEN:-}"
 TOKEN_CODE="${TOKEN_CODE:-}"
 FIXED_APR_WASM_HASH="${FIXED_APR_WASM_HASH:-}"
@@ -113,7 +101,6 @@ is_uint "$DEPOSIT_AMOUNT" && ((DEPOSIT_AMOUNT > MINIMUM_LIQUIDITY)) \
   || die "DEPOSIT_AMOUNT must be an integer above $MINIMUM_LIQUIDITY, the shares the vault locks (got '$DEPOSIT_AMOUNT')"
 is_uint "$REWARD_AMOUNT" || die "REWARD_AMOUNT must be an integer (got '$REWARD_AMOUNT')"
 is_uint "$VAULT_FEE_BPS" && ((VAULT_FEE_BPS <= 10000)) || die "VAULT_FEE_BPS must be 0 to 10000 (got '$VAULT_FEE_BPS')"
-[[ "$UPGRADABLE" == true || "$UPGRADABLE" == false ]] || die "UPGRADABLE must be true or false"
 is_contract "$FACTORY" || die "FACTORY must be a contract address (got '$FACTORY')"
 is_contract "$SOROSWAP_ROUTER" || die "SOROSWAP_ROUTER must be a contract address (got '$SOROSWAP_ROUTER')"
 
@@ -134,12 +121,7 @@ else
   die "set TOKEN (an existing token contract) or TOKEN_CODE (issue a test token)"
 fi
 
-if [[ -n "${RPC_URL:-}" ]]; then
-  : "${NETWORK_PASSPHRASE:?NETWORK_PASSPHRASE is required with RPC_URL}"
-  NET=(--rpc-url "$RPC_URL" --network-passphrase "$NETWORK_PASSPHRASE")
-else
-  NET=(--network "$NETWORK")
-fi
+NET=(--network "$NETWORK")
 EXPLORER="$(network_explorer "$NETWORK")"
 
 MANIFEST="$ROOT/deployments/$NETWORK.json"
@@ -158,10 +140,10 @@ addr() {
   fi
 }
 
-# send <placeholder> <command...>: runs a CLI command and stops on failure
-# with what the CLI said. Sets RESULT to its last line of output, quotes
-# stripped, and TX to its transaction hash when it printed one. A dry run
-# prints the command and sets RESULT to the placeholder.
+# send <placeholder> <command...>: runs a CLI command through `cli`. Sets
+# RESULT to its last line of output, quotes stripped, and TX to its
+# transaction hash when it printed one. A dry run prints the command and sets
+# RESULT to the placeholder.
 RESULT=""
 TX=""
 send() {
@@ -173,11 +155,7 @@ send() {
     return
   fi
   local out
-  if ! out="$("$@" 2>"$ERR")"; then
-    echo "command failed: $*" >&2
-    cat "$ERR" >&2
-    exit 1
-  fi
+  out="$(cli "$@")"
   RESULT="$(printf '%s\n' "$out" | tail -n1 | tr -d '"')"
   TX="$(grep -iE 'transaction hash|/tx/' "$ERR" | grep -oE '[0-9a-f]{64}' | head -n1 || true)"
 }
@@ -187,8 +165,8 @@ step() { printf '\n>> %s\n' "$*"; }
 SOURCE_ADDR="$(addr "$SOURCE")"
 FUNDER_ADDR="$(addr "$FUNDER")"
 MANAGER_ADDR="$(addr "$MANAGER")"
-ROLES="$(printf '{"0":"%s","1":"%s","2":"%s","3":"%s"}' \
-  "$(addr "$EMERGENCY_MANAGER")" "$(addr "$FEE_RECEIVER")" "$MANAGER_ADDR" "$(addr "$REBALANCE_MANAGER")")"
+# Roles: 0 emergency manager, 1 fee receiver, 2 manager, 3 rebalance manager.
+ROLES="$(printf '{"0":"%s","1":"%s","2":"%s","3":"%s"}' "$SOURCE_ADDR" "$SOURCE_ADDR" "$MANAGER_ADDR" "$SOURCE_ADDR")"
 ((DRY_RUN)) && echo "dry run on $NETWORK: commands are printed, not sent"
 
 ASSET=""
@@ -235,11 +213,10 @@ FUND_TX="$TX"
 
 step "creating the vault through the factory, first deposit $DEPOSIT_AMOUNT"
 ASSETS="$(printf '[{"address":"%s","strategies":[{"address":"%s","name":"fixed_apr","paused":false}]}]' "$TOKEN" "$STRATEGY")"
-NAME_SYMBOL="$(python3 -c 'import json, sys; print(json.dumps({"name": sys.argv[1], "symbol": sys.argv[2]}))' "$VAULT_NAME" "$VAULT_SYMBOL")"
 send "<vault>" stellar contract invoke "${NET[@]}" --source "$FUNDER" --id "$FACTORY" -- \
   create_defindex_vault_deposit --caller "$FUNDER_ADDR" --roles "$ROLES" --vault_fee "$VAULT_FEE_BPS" \
-  --assets "$ASSETS" --soroswap_router "$SOROSWAP_ROUTER" --name_symbol "$NAME_SYMBOL" \
-  --upgradable "$UPGRADABLE" --amounts "[\"$DEPOSIT_AMOUNT\"]"
+  --assets "$ASSETS" --soroswap_router "$SOROSWAP_ROUTER" --name_symbol '{"name":"BWB Yield Vault","symbol":"BWBYV"}' \
+  --upgradable false --amounts "[\"$DEPOSIT_AMOUNT\"]"
 VAULT="$RESULT"
 VAULT_TX="$TX"
 is_contract "$VAULT" || ((DRY_RUN)) || die "the factory returned '$VAULT', not a vault address"
@@ -259,15 +236,15 @@ if ((DRY_RUN)); then
 fi
 
 step "writing $MANIFEST"
-PASSPHRASE="${NETWORK_PASSPHRASE:-$(stellar network ls --long 2>/dev/null | awk -v n="$NETWORK" '/^Name: /{found=($2==n)} found && /^Network passphrase: /{sub(/^Network passphrase: /,"");print;exit}')}"
+PASSPHRASE="$(network_passphrase "$NETWORK")"
 python3 - "$MANIFEST" "$NETWORK" "$PASSPHRASE" "$EXPLORER" "$TOKEN" "$ASSET" "${ISSUE_TXS[*]:-}" \
   "$STRATEGY" "$WASM_HASH" "$STRATEGY_TX" "$SOURCE_ADDR" "$CREATED_AT" "$INIT_ARGS" "$APR_BPS" \
   "$REWARD_AMOUNT" "$FUNDER_ADDR" "$FUND_TX" "$VAULT" "$FACTORY" "$VAULT_TX" "$ROLES" \
-  "$VAULT_FEE_BPS" "$UPGRADABLE" "$DEPOSIT_AMOUNT" "$INVEST_TX" <<'PY'
+  "$VAULT_FEE_BPS" "$DEPOSIT_AMOUNT" "$INVEST_TX" <<'PY'
 import json, os, sys
 (path, network, passphrase, explorer, token_id, asset, issue_txs, strategy, wasm_hash, strategy_tx,
  deployer, created_at, init_args, apr_bps, reward_amount, funder, fund_tx, vault, factory, vault_tx,
- roles, vault_fee_bps, upgradable, deposit_amount, invest_tx) = sys.argv[1:]
+ roles, vault_fee_bps, deposit_amount, invest_tx) = sys.argv[1:]
 def links(cid, tx=None):
     if not explorer:
         return {}
@@ -308,7 +285,7 @@ c["defindex-vault"] = {
     "created_at": created_at,
     "roles": json.loads(roles),
     "vault_fee_bps": int(vault_fee_bps),
-    "upgradable": upgradable == "true",
+    "upgradable": False,
     "first_deposit": {"amount": deposit_amount, "from": funder},
     "invest_tx": invest_tx,
     **links(vault, vault_tx),

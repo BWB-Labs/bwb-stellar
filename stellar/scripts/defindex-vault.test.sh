@@ -54,55 +54,31 @@ expect_out "usage: scripts/defindex-vault.sh"
 expect_out "APR_BPS"
 expect_no_cli
 
-CASE="APR_BPS is required"
-run FIXED_APR_WASM_HASH="$HASH" TOKEN="$TOKEN" -- --dry-run
-expect_failure
-expect_out "APR_BPS"
+# refuses <case> <needle> [VAR=value ...] [-- script args]: a dry run with
+# that environment (and those arguments first) fails and says <needle>.
+refuses() {
+  CASE="$1"
+  local needle="$2"
+  shift 2
+  run "$@" -- --dry-run
+  expect_failure
+  expect_out "$needle"
+}
 
-CASE="APR_BPS must be a whole number of basis points"
-run APR_BPS=8.5 FIXED_APR_WASM_HASH="$HASH" TOKEN="$TOKEN" -- --dry-run
-expect_failure
-expect_out "APR_BPS"
+refuses "APR_BPS is required" "APR_BPS" FIXED_APR_WASM_HASH="$HASH" TOKEN="$TOKEN"
+refuses "APR_BPS must be a whole number of basis points" "APR_BPS" APR_BPS=8.5 FIXED_APR_WASM_HASH="$HASH" TOKEN="$TOKEN"
+refuses "a missing strategy wasm file is refused" "FIXED_APR_WASM" APR_BPS=800 FIXED_APR_WASM="$TMP/missing.wasm" TOKEN="$TOKEN"
+refuses "a token or a code to issue one is required" "TOKEN_CODE" APR_BPS=800 FIXED_APR_WASM_HASH="$HASH"
+refuses "TOKEN must be a contract address" "TOKEN" APR_BPS=800 FIXED_APR_WASM_HASH="$HASH" TOKEN=GABC
+refuses "the deposit must exceed the vault's minimum liquidity" "DEPOSIT_AMOUNT" "${BASE[@]}" DEPOSIT_AMOUNT=1000
+refuses "no testnet defaults on another network" "FACTORY" "${BASE[@]}" NETWORK=mainnet SOURCE=someone
+refuses "no default identity on another network" "SOURCE must be set" "${BASE[@]}" NETWORK=mainnet FACTORY="$TOKEN" SOROSWAP_ROUTER="$TOKEN"
+refuses "unknown argument" "usage" "${BASE[@]}" -- --send
 
 CASE="the committed fixed_apr build is uploaded by default"
 run APR_BPS=800 TOKEN="$TOKEN" -- --dry-run
 expect_status 0
 expect_out "fixed_apr_strategy.wasm"
-
-CASE="a missing strategy wasm file is refused"
-run APR_BPS=800 FIXED_APR_WASM="$TMP/missing.wasm" TOKEN="$TOKEN" -- --dry-run
-expect_failure
-expect_out "FIXED_APR_WASM"
-
-CASE="a token or a code to issue one is required"
-run APR_BPS=800 FIXED_APR_WASM_HASH="$HASH" -- --dry-run
-expect_failure
-expect_out "TOKEN_CODE"
-
-CASE="TOKEN must be a contract address"
-run APR_BPS=800 FIXED_APR_WASM_HASH="$HASH" TOKEN=GABC -- --dry-run
-expect_failure
-expect_out "TOKEN"
-
-CASE="the deposit must exceed the vault's minimum liquidity"
-run "${BASE[@]}" DEPOSIT_AMOUNT=1000 -- --dry-run
-expect_failure
-expect_out "DEPOSIT_AMOUNT"
-
-CASE="no testnet defaults on another network"
-run "${BASE[@]}" NETWORK=mainnet SOURCE=someone -- --dry-run
-expect_failure
-expect_out "FACTORY"
-
-CASE="no default identity on another network"
-run "${BASE[@]}" NETWORK=mainnet FACTORY="$TOKEN" SOROSWAP_ROUTER="$TOKEN" -- --dry-run
-expect_failure
-expect_out "SOURCE must be set"
-
-CASE="unknown argument"
-run "${BASE[@]}" -- --send
-expect_failure
-expect_out "usage"
 
 CASE="dry run with an existing token"
 run "${BASE[@]}" -- --dry-run
@@ -135,12 +111,6 @@ expect_status 0
 expect_no_cli
 expect_out "contract upload --wasm $TMP/fixed_apr.wasm"
 
-CASE="a custom RPC replaces the CLI network name"
-run "${BASE[@]}" RPC_URL=https://rpc.example NETWORK_PASSPHRASE="Test SDF Network ; September 2015" -- --dry-run
-expect_status 0
-expect_out "--rpc-url https://rpc.example"
-expect_no_out "--network testnet"
-
 CASE="a run records token, strategy and vault in the manifest"
 # A copy of the script in a scratch tree, so the manifest it writes is not
 # the repository's, and a stub CLI that answers like the real one.
@@ -148,13 +118,14 @@ mkdir -p "$TMP/tree/scripts/lib" "$TMP/tree/deployments" "$TMP/answer"
 cp "$SCRIPT" "$TMP/tree/scripts/"
 cp "$ROOT/scripts/lib/offering.sh" "$TMP/tree/scripts/lib/"
 echo '{"network":"testnet","contracts":{"offer-allowlist":{"contract_id":"CKEEP"}}}' >"$TMP/tree/deployments/testnet.json"
+OWNER=GABDEXIHWESSJFO64VR2GUVZ25JDTTNWEMF3EFPC7Z5I5QMVOFQDYENI
 STRATEGY=CBSTRATEGYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 VAULT=CBVAULTAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 cat >"$TMP/answer/stellar" <<SH
 #!/usr/bin/env bash
 echo "stellar \$*" >>"\$STELLAR_CALLS"
 case "\$*" in
-  "keys address"*) echo GABDEXIHWESSJFO64VR2GUVZ25JDTTNWEMF3EFPC7Z5I5QMVOFQDYENI ;;
+  "keys address"*) echo $OWNER ;;
   "contract deploy"*) echo "Transaction hash is $(printf 'a%.0s' {1..64})" >&2; echo $STRATEGY ;;
   *create_defindex_vault_deposit*) echo "Transaction hash is $(printf 'b%.0s' {1..64})" >&2; echo '"$VAULT"' ;;
   *) echo "Transaction hash is $(printf 'c%.0s' {1..64})" >&2 ;;
@@ -163,26 +134,28 @@ SH
 chmod +x "$TMP/answer/stellar"
 : >"$STELLAR_CALLS"
 OUT="$(env -i PATH="$TMP/answer:/usr/bin:/bin" HOME="$TMP" STELLAR_CALLS="$STELLAR_CALLS" \
-  "${BASE[@]}" NETWORK_PASSPHRASE="Test SDF Network ; September 2015" bash "$TMP/tree/scripts/defindex-vault.sh" 2>&1)"
+  "${BASE[@]}" bash "$TMP/tree/scripts/defindex-vault.sh" 2>&1)"
 STATUS=$?
 expect_status 0
 M="$TMP/tree/deployments/testnet.json"
 q() { python3 -c 'import json, sys; m = json.load(open(sys.argv[1])); print(eval(sys.argv[2], {"m": m}))' "$M" "$1"; }
-[[ "$(q 'm["contracts"]["offer-allowlist"]["contract_id"]')" == CKEEP ]] || fail "other contracts were not kept"
-[[ "$(q 'm["contracts"]["defindex-vault"]["contract_id"]')" == "$VAULT" ]] || fail "vault not recorded"
-[[ "$(q 'm["contracts"]["defindex-vault"]["create_tx"]')" == "$(printf 'b%.0s' {1..64})" ]] || fail "vault tx not recorded"
-[[ "$(q 'm["contracts"]["defindex-fixed-apr-strategy"]["contract_id"]')" == "$STRATEGY" ]] || fail "strategy not recorded"
-[[ "$(q 'm["contracts"]["defindex-fixed-apr-strategy"]["apr_bps"]')" == 800 ]] || fail "APR not recorded"
-[[ "$(q 'm["contracts"]["yield-token"]["contract_id"]')" == "$TOKEN" ]] || fail "token not recorded"
-[[ "$(q 'm["contracts"]["defindex-vault"]["created_at"] == m["contracts"]["defindex-fixed-apr-strategy"]["deployed_at"]')" == True ]] \
-  || fail "strategy and vault times differ"
-[[ "$(q 'm["contracts"]["defindex-vault"]["explorer"]["contract"]')" == "https://stellar.expert/explorer/testnet/contract/$VAULT" ]] \
-  || fail "vault explorer link not recorded"
-[[ "$(q 'm["contracts"]["defindex-fixed-apr-strategy"]["constructor_args"][3]')" == '[{"u32":800}]' ]] \
-  || fail "strategy init args not recorded"
-[[ "$(q 'm["contracts"]["defindex-vault"]["roles"]["2"]')" == GABDEXIHWESSJFO64VR2GUVZ25JDTTNWEMF3EFPC7Z5I5QMVOFQDYENI ]] \
-  || fail "roles not recorded"
-grep -q "rebalance --caller GABDEX" "$STELLAR_CALLS" || fail "the first deposit was not invested"
+TXB="$(printf 'b%.0s' {1..64})"
+# <python expression over the manifest m>|<expected>|<failure>
+while IFS='|' read -r expr want what; do
+  [[ "$(q "$expr")" == "$want" ]] || fail "$what"
+done <<EOF
+m["contracts"]["offer-allowlist"]["contract_id"]|CKEEP|other contracts were not kept
+m["contracts"]["defindex-vault"]["contract_id"]|$VAULT|vault not recorded
+m["contracts"]["defindex-vault"]["create_tx"]|$TXB|vault tx not recorded
+m["contracts"]["defindex-fixed-apr-strategy"]["contract_id"]|$STRATEGY|strategy not recorded
+m["contracts"]["defindex-fixed-apr-strategy"]["apr_bps"]|800|APR not recorded
+m["contracts"]["yield-token"]["contract_id"]|$TOKEN|token not recorded
+m["contracts"]["defindex-vault"]["created_at"] == m["contracts"]["defindex-fixed-apr-strategy"]["deployed_at"]|True|strategy and vault times differ
+m["contracts"]["defindex-vault"]["explorer"]["contract"]|https://stellar.expert/explorer/testnet/contract/$VAULT|vault explorer link not recorded
+m["contracts"]["defindex-fixed-apr-strategy"]["constructor_args"][3]|[{"u32":800}]|strategy init args not recorded
+m["contracts"]["defindex-vault"]["roles"]["2"]|$OWNER|roles not recorded
+EOF
+grep -q "rebalance --caller $OWNER" "$STELLAR_CALLS" || fail "the first deposit was not invested"
 
 if ((FAILED)); then echo "defindex-vault.test.sh: failures above"; exit 1; fi
 echo "defindex-vault.test.sh: all cases passed"

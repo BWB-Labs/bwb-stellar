@@ -15,6 +15,26 @@
 # addresses depending on who runs the script. The L8 factory is expected to
 # use the same rule.
 
+# cli <command...>: runs a CLI command, keeping its stdout; on failure, shows
+# what the CLI said and exits. Its stderr goes to $ERR, a file the caller
+# creates.
+cli() {
+  local out
+  if ! out="$("$@" 2>"$ERR")"; then
+    echo "command failed: $*" >&2
+    cat "$ERR" >&2
+    exit 1
+  fi
+  printf '%s\n' "$out"
+}
+
+# network_passphrase <network> -> the passphrase the CLI's config gives the
+# network, or nothing when the CLI does not know it.
+network_passphrase() {
+  stellar network ls --long 2>/dev/null \
+    | awk -v n="$1" '/^Name: /{found=($2==n)} found && /^Network passphrase: /{sub(/^Network passphrase: /,"");print;exit}'
+}
+
 # require_offering_id <offering-id>: lowercase letters, digits and dashes
 # only, so one offering can't get several addresses from spelling variants,
 # and so the CLI alias built from it is valid before any fee is paid.
