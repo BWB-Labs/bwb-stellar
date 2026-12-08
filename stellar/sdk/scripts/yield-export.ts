@@ -13,8 +13,7 @@ import { parseArgs } from 'node:util'
 import { CHAIN_ID } from '../src/chains.js'
 import { connect, NETWORK } from '../src/stellar/network.js'
 import { exportVaultHistory } from '../src/stellar/yield-export.js'
-
-const TESTNET_RPC = 'https://soroban-testnet.stellar.org'
+import { deployed, TESTNET_RPC } from './manifest.js'
 
 function fail(message: string): never {
   console.error(`yield-export: ${message}`)
@@ -50,14 +49,11 @@ if (endLedger !== undefined && (!Number.isInteger(endLedger) || endLedger <= sta
 const rpcUrl = values.rpc ?? (network === NETWORK.TESTNET ? TESTNET_RPC : fail('--rpc is required outside testnet'))
 
 function deployedVault(): string {
-  const manifest = new URL(`../../deployments/${network}.json`, import.meta.url)
   try {
-    const vault: unknown = JSON.parse(readFileSync(manifest, 'utf8')).contracts?.['defindex-vault']?.contract_id
-    if (typeof vault === 'string') return vault
+    return deployed(network, 'defindex-vault')
   } catch {
-    // reported below
+    return fail(`no --vault given and no defindex-vault in deployments/${network}.json`)
   }
-  return fail(`no --vault given and no defindex-vault in deployments/${network}.json`)
 }
 
 const history = await exportVaultHistory({

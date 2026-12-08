@@ -35,46 +35,47 @@ export type VaultHistory = {
 }
 
 const PAGE_SIZE = 1_000
-const COLUMNS = [
-  'ledger',
-  'time',
-  'tx',
-  'event',
-  'address',
-  'amount',
-  'shares',
-  'share_price',
-  'total_shares_before',
-  'total_funds_before',
-  'total_shares_after',
-  'total_funds_after',
-  'income',
-] as const
+
+/** The CSV's columns: a header and how a row gives its value. */
+const COLUMNS: Array<[string, (row: HistoryRow) => unknown]> = [
+  ['ledger', (row) => row.ledger],
+  ['time', (row) => row.time],
+  ['tx', (row) => row.tx],
+  ['event', (row) => row.event],
+  ['address', (row) => row.address],
+  ['amount', (row) => row.amount],
+  ['shares', (row) => row.shares],
+  ['share_price', (row) => row.sharePrice],
+  ['total_shares_before', (row) => row.totalSharesBefore],
+  ['total_funds_before', (row) => row.totalFundsBefore],
+  ['total_shares_after', (row) => row.totalSharesAfter],
+  ['total_funds_after', (row) => row.totalFundsAfter],
+  ['income', (row) => row.income],
+]
 
 async function vaultEvents(
   rpc: StellarRpc,
   { vault, startLedger, endLedger, pageSize }: { vault: string; startLedger: number; endLedger?: number; pageSize: number },
 ): Promise<Array<Api.EventResponse>> {
   const filters: Array<Api.EventFilter> = [{ type: 'contract', contractIds: [vault] }]
-  const found: Array<Api.EventResponse> = []
-  let cursor: string | undefined
-  for (;;) {
-    let page: Api.GetEventsResponse
-    try {
-      page = await rpc((server) =>
-        server.getEvents(
+  try {
+    return await rpc(async (server) => {
+      const found: Array<Api.EventResponse> = []
+      let cursor: string | undefined
+      for (;;) {
+        const page = await server.getEvents(
           cursor === undefined ? { filters, startLedger, endLedger, limit: pageSize } : { filters, cursor, limit: pageSize },
-        ),
-      )
-    } catch (error) {
-      throw new Error(
-        `The RPC did not return the vault's events from ledger ${startLedger} (it keeps about seven days of events): ${error instanceof Error ? error.message : JSON.stringify(error)}`,
-      )
-    }
-    const inRange = page.events.filter(({ ledger }) => endLedger === undefined || ledger <= endLedger)
-    found.push(...inRange)
-    if (page.events.length < pageSize || inRange.length < page.events.length) return found
-    cursor = page.cursor
+        )
+        const inRange = page.events.filter(({ ledger }) => endLedger === undefined || ledger <= endLedger)
+        found.push(...inRange)
+        if (page.events.length < pageSize || inRange.length < page.events.length) return found
+        cursor = page.cursor
+      }
+    })
+  } catch (error) {
+    throw new Error(
+      `The RPC did not return the vault's events from ledger ${startLedger} (it keeps about seven days of events): ${error instanceof Error ? error.message : JSON.stringify(error)}`,
+    )
   }
 }
 
@@ -170,24 +171,6 @@ export async function exportVaultHistory({
 }
 
 function csvOf(rows: Array<HistoryRow>): string {
-  const lines = rows.map((row) =>
-    [
-      row.ledger,
-      row.time,
-      row.tx,
-      row.event,
-      row.address,
-      row.amount,
-      row.shares,
-      row.sharePrice,
-      row.totalSharesBefore,
-      row.totalFundsBefore,
-      row.totalSharesAfter,
-      row.totalFundsAfter,
-      row.income,
-    ]
-      .map((value) => (value === undefined ? '' : String(value)))
-      .join(','),
-  )
-  return [COLUMNS.join(','), ...lines, ''].join('\n')
+  const lines = rows.map((row) => COLUMNS.map(([, value]) => String(value(row) ?? '')).join(','))
+  return [COLUMNS.map(([header]) => header).join(','), ...lines, ''].join('\n')
 }

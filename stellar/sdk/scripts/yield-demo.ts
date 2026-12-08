@@ -12,7 +12,6 @@
 // The vault, its token and strategy come from ../deployments/testnet.json. The strategy credits
 // yield only on harvest, so the demo harvests between the deposit and the withdraw.
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 
 import { Asset, Keypair, Operation, xdr } from '@stellar/stellar-sdk/base'
@@ -24,8 +23,8 @@ import { createRelay, type Submission } from '../src/stellar/relay.js'
 import { keypairSigner, toHex, type HashSigner } from '../src/stellar/signing.js'
 import { scv } from '../src/stellar/soroban.js'
 import type { YieldReceipt } from '../src/yield.js'
+import { deployed, TESTNET_RPC } from './manifest.js'
 
-const RPC_URL = 'https://soroban-testnet.stellar.org'
 const EXPLORER = 'https://stellar.expert/explorer/testnet'
 const DECIMALS = 7n
 const INVESTOR = 'bwb-testnet-yield-investor'
@@ -40,10 +39,9 @@ const { values } = parseArgs({
 const amount = BigInt(values.amount) * 10n ** DECIMALS
 const waitSeconds = Number(values.wait)
 
-const manifest = JSON.parse(readFileSync(new URL('../../deployments/testnet.json', import.meta.url), 'utf8'))
-const vaultAddress: string = manifest.contracts['defindex-vault'].contract_id
-const strategyAddress: string = manifest.contracts['defindex-fixed-apr-strategy'].contract_id
-const [assetCode, assetIssuer] = (manifest.contracts['yield-token'].asset as string).split(':')
+const vaultAddress = deployed(NETWORK.TESTNET, 'defindex-vault')
+const strategyAddress = deployed(NETWORK.TESTNET, 'defindex-fixed-apr-strategy')
+const [assetCode, assetIssuer] = deployed(NETWORK.TESTNET, 'yield-token', 'asset').split(':')
 const asset = new Asset(assetCode, assetIssuer)
 
 function stellar(...args: Array<string>): string {
@@ -83,7 +81,7 @@ function tx(label: string, submission: Submission) {
   console.log(`    fee-bump ${submission.feeBumpHash}`)
 }
 
-const rpc = connect({ network: NETWORK.TESTNET, rpcUrls: [RPC_URL] })
+const rpc = connect({ network: NETWORK.TESTNET, rpcUrls: [TESTNET_RPC] })
 
 async function accountExists(address: string): Promise<boolean> {
   const { entries } = await rpc((server) => server.getLedgerEntries(accountKey(address)))
