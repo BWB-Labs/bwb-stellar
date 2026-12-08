@@ -55,7 +55,7 @@ function rpcEvent(operation: 'deposit' | 'withdraw', flow: Flow) {
     id: `${String(ledger).padStart(19, '0')}-${String(eventId).padStart(10, '0')}`,
     type: 'contract',
     ledger,
-    ledgerClosedAt: new Date((CLOSE_TIME + ledger * 5) * 1000).toISOString().replace('.000', ''),
+    ledgerClosedAt: time(ledger),
     transactionIndex: 1,
     operationIndex: 0,
     txHash: String(ledger).padStart(64, '0'),
@@ -88,15 +88,16 @@ const anaWithdraw = () =>
     fundsBefore: 1_018_080_000n,
   })
 
-function theExport(range: { startLedger: number; endLedger?: number } = { startLedger: 100 }) {
+function theExport(options: { startLedger: number; endLedger?: number; pageSize?: number } = { startLedger: 100 }) {
   return exportVaultHistory({
     chainId: CHAIN_ID.STELLAR_TESTNET,
     rpc: connect({ network: NETWORK.TESTNET, rpcUrls: [RPC_URL] }),
     vault: VAULT,
-    ...range,
+    ...options,
   })
 }
 
+/** The close time these tests give an event's ledger, 5 seconds a ledger from CLOSE_TIME; `time(0)` is the snapshot's. */
 function time(ledger: number): string {
   return new Date((CLOSE_TIME + ledger * 5) * 1000).toISOString().replace('.000', '')
 }
@@ -113,7 +114,7 @@ describe('exportVaultHistory', () => {
       `100,${time(100)},${'100'.padStart(64, '0')},deposit,${BWB},10000000,10000000,,0,0,10000000,10000000,`,
       `200,${time(200)},${'200'.padStart(64, '0')},deposit,${ANA},1000000000,1000000000,10000000,10000000,10000000,1010000000,1010000000,0`,
       `300,${time(300)},${'300'.padStart(64, '0')},withdraw,${ANA},1008000000,1000000000,10080000,1010000000,1018080000,10000000,10080000,8080000`,
-      `${LATEST_LEDGER},${new Date(CLOSE_TIME * 1000).toISOString().replace('.000', '')},,snapshot,,,,10080000,10000000,10080000,10000000,10080000,0`,
+      `${LATEST_LEDGER},${time(0)},,snapshot,,,,10080000,10000000,10080000,10000000,10080000,0`,
       '',
     ])
   })
@@ -178,13 +179,7 @@ describe('exportVaultHistory', () => {
       totalFunds: 10_080_000n,
     })
 
-    const { rows, problems } = await exportVaultHistory({
-      chainId: CHAIN_ID.STELLAR_TESTNET,
-      rpc: connect({ network: NETWORK.TESTNET, rpcUrls: [RPC_URL] }),
-      vault: VAULT,
-      startLedger: 100,
-      pageSize: 2,
-    })
+    const { rows, problems } = await theExport({ startLedger: 100, pageSize: 2 })
 
     expect(rows.map(({ ledger }) => ledger)).toEqual([100, 200, 300, LATEST_LEDGER])
     expect(problems).toEqual([])

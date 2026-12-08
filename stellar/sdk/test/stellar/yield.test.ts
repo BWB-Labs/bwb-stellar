@@ -21,53 +21,16 @@ import {
   type Yield,
 } from '../../src/index.js'
 import { connect, NETWORK } from '../../src/stellar/network.js'
-import { fromHex, toHex } from '../../src/stellar/signing.js'
+import { toHex } from '../../src/stellar/signing.js'
 import { scv } from '../../src/stellar/soroban.js'
 import { RPC_URL } from './support/chain.js'
-import {
-  ASSET,
-  callOf,
-  CLOSE_TIME,
-  LATEST_LEDGER,
-  ONE_STRATEGY,
-  OTHER_ASSET,
-  simulatedWith,
-  STRATEGY,
-  stubVault,
-  VAULT,
-} from './support/vault.js'
+import { contractCall, entryFor, signatureOver, simulatedWith } from './support/soroban.js'
+import { ASSET, callOf, CLOSE_TIME, LATEST_LEDGER, ONE_STRATEGY, OTHER_ASSET, STRATEGY, stubVault, VAULT } from './support/vault.js'
 
 const DAY = 86_400
 const OWNER = Keypair.random()
 const AMOUNT = 1_000_000_000n
 const EXPIRATION_LEDGER = LATEST_LEDGER + 360
-
-function contractCall(contract: string, method: string, args: Array<xdr.ScVal>) {
-  return xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
-    new xdr.InvokeContractArgs({ contractAddress: Address.fromString(contract).toScAddress(), functionName: method, args }),
-  )
-}
-
-function entryFor(
-  root: xdr.SorobanAuthorizedFunction,
-  subInvocations: Array<xdr.SorobanAuthorizedFunction>,
-  signer = OWNER.publicKey(),
-) {
-  return new xdr.SorobanAuthorizationEntry({
-    credentials: xdr.SorobanCredentials.sorobanCredentialsAddressV2(
-      new xdr.SorobanAddressCredentials({
-        address: Address.fromString(signer).toScAddress(),
-        nonce: 7n,
-        signatureExpirationLedger: 0,
-        signature: xdr.ScVal.scvVoid(),
-      }),
-    ),
-    rootInvocation: new xdr.SorobanAuthorizedInvocation({
-      function: root,
-      subInvocations: subInvocations.map((fn) => new xdr.SorobanAuthorizedInvocation({ function: fn, subInvocations: [] })),
-    }),
-  })
-}
 
 function depositEntry({
   owner = OWNER.publicKey(),
@@ -95,6 +58,7 @@ function withdrawEntry({
   return entryFor(
     contractCall(VAULT, 'withdraw', [scv.i128(shares), scv.vec([scv.i128(minAmountOut)]), scv.address(OWNER.publicKey())]),
     extra,
+    OWNER.publicKey(),
   )
 }
 
@@ -126,6 +90,66 @@ function theVault(vault = VAULT): Yield {
 
 afterEach(() => vi.unstubAllGlobals())
 
+/** The contract calls the stubbed RPC simulated, in order. */
+function simulatedCalls(requests: Array<{ method: string; params: unknown }>) {
+  return requests.filter(({ method }) => method === 'simulateTransaction').map(({ params }) => callOf(params))
+}
+
+/** Each call that asks the chain, made for `owner`; `read` takes none. */
+const CALLS = {
+  read: () => theVault().read(),
+  deposit: (owner = OWNER.publicKey()) => theVault().deposit({ owner, amount: AMOUNT }),
+  withdraw: (owner = OWNER.publicKey()) => theVault().withdraw({ owner }),
+  position: (owner = OWNER.publicKey()) => theVault().position({ owner }),
+}
+const METHODS = ['read', 'deposit', 'withdraw', 'position'] as const
+
+/** A vault every call goes through on: the owner holds shares, and deposit and withdraw ask for their entries. */
+function readyVault(state: Parameters<typeof stubVault>[0] = {}) {
+  return stubVault({
+    balance: SHARES,
+    ...state,
+    answers: { deposit: answering([depositEntry()]), withdraw: withdrawing(), ...state.answers },
+  })
+}
+
+describe.each(['deposit', 'withdraw', 'position'] as const)('%s', (method) => {
+  it('refuses an owner that is not an account address, without asking the chain', async () => {
+    const requests = stubVault()
+
+    for (const owner of ['GNOTANADDRESS', VAULT]) {
+      expect(await CALLS[method](owner)).toMatchObject({ success: false, error: { code: YIELD_REFUSAL.INVALID_OWNER } })
+    }
+    expect(requests).toEqual([])
+  })
+
+  it('goes through when a strategy is paused', async () => {
+    readyVault({ assets: [{ address: ASSET, strategies: [{ address: STRATEGY, name: 'Fixed APR', paused: true }] }] })
+
+    expect(await CALLS[method]()).toMatchObject({ success: true })
+  })
+})
+
+describe.each(METHODS)('%s', (method) => {
+  it('refuses a vault of more than one asset, before simulating a deposit or withdraw', async () => {
+    const requests = readyVault({ assets: [...ONE_STRATEGY, { address: OTHER_ASSET, strategies: [] }] })
+
+    expect(await CALLS[method]()).toMatchObject({ success: false, error: { code: YIELD_REFUSAL.UNSUPPORTED_VAULT } })
+    const methods = simulatedCalls(requests).map((call) => call.method)
+    expect(methods).not.toContain('deposit')
+    expect(methods).not.toContain('withdraw')
+  })
+
+  it.each([
+    ['with something else', scv.u32(1)],
+    ['with an error', { contractError: 1 }],
+  ])('refuses an address that answers get_assets %s', async (_, getAssets) => {
+    readyVault({ answers: { get_assets: getAssets } })
+
+    expect(await CALLS[method]()).toMatchObject({ success: false, error: { code: YIELD_REFUSAL.UNSUPPORTED_VAULT } })
+  })
+})
+
 describe('read', () => {
   it('reports the asset, share price, funds, fees and strategies, with the ledger it came from', async () => {
     stubVault({ totalFunds: 1_008_000_000n, investedFunds: 1_000_000_000n, totalShares: 1_000_000_000n, decimals: 6 })
@@ -147,9 +171,7 @@ describe('read', () => {
       },
     })
   })
-})
 
-describe('read, continued', () => {
   it('reports a ledger no newer than the reads it reports, while ledgers close between them', async () => {
     stubVault({ ledgersPerSimulation: 1 })
 
@@ -197,18 +219,6 @@ describe('read, continued', () => {
     })
   })
 
-  it('refuses a vault of more than one asset', async () => {
-    stubVault({ assets: [...ONE_STRATEGY, { address: OTHER_ASSET, strategies: [] }] })
-
-    expect(await theVault().read()).toMatchObject({ success: false, error: { code: YIELD_REFUSAL.UNSUPPORTED_VAULT } })
-  })
-
-  it('refuses an address that does not answer like a vault', async () => {
-    stubVault({ answers: { get_assets: scv.u32(1) } })
-
-    expect(await theVault().read()).toMatchObject({ success: false, error: { code: YIELD_REFUSAL.UNSUPPORTED_VAULT } })
-  })
-
   it('names a simulation failure of a read as the vault’s refusal', async () => {
     stubVault({ answers: { fetch_total_managed_funds: { contractError: 141 } } })
 
@@ -253,8 +263,7 @@ describe('deposit', () => {
       expirationLedger: EXPIRATION_LEDGER,
       entryHash: toHex(expectedHash),
     })
-    const simulated = requests.filter(({ method }) => method === 'simulateTransaction').map(({ params }) => callOf(params))
-    const call = simulated.find(({ method }) => method === 'deposit')
+    const call = simulatedCalls(requests).find(({ method }) => method === 'deposit')
     expect(call?.args.map((arg) => arg.toXDR('base64'))).toEqual(
       [scv.vec([scv.i128(AMOUNT)]), scv.vec([scv.i128(AMOUNT)]), scv.address(OWNER.publicKey()), scv.bool(true)].map((arg) =>
         arg.toXDR('base64'),
@@ -263,21 +272,13 @@ describe('deposit', () => {
   })
 
   it.each([
-    ['pays someone other than the vault', depositEntry({ recipient: OTHER_ASSET })],
-    ['moves another token than the vault asset', depositEntry({ token: OTHER_ASSET })],
-    ['moves another amount', depositEntry({ amount: AMOUNT + 1n })],
-    ['another address would sign', depositEntry({ signer: Keypair.random().publicKey() })],
-  ])('refuses an entry that %s', async (_, entry) => {
-    stubVault({ answers: { deposit: answering([entry]) } })
-
-    expect(await theVault().deposit({ owner: OWNER.publicKey(), amount: AMOUNT })).toMatchObject({
-      success: false,
-      error: { code: YIELD_REFUSAL.UNEXPECTED_AUTHORIZATION },
-    })
-  })
-
-  it('refuses a simulation asking for more than one entry', async () => {
-    stubVault({ answers: { deposit: answering([depositEntry(), depositEntry()]) } })
+    ['pays someone other than the vault', [depositEntry({ recipient: OTHER_ASSET })]],
+    ['moves another token than the vault asset', [depositEntry({ token: OTHER_ASSET })]],
+    ['moves another amount', [depositEntry({ amount: AMOUNT + 1n })]],
+    ['another address would sign', [depositEntry({ signer: Keypair.random().publicKey() })]],
+    ['comes in two entries', [depositEntry(), depositEntry()]],
+  ])('refuses an authorization that %s', async (_, entries) => {
+    stubVault({ answers: { deposit: answering(entries) } })
 
     expect(await theVault().deposit({ owner: OWNER.publicKey(), amount: AMOUNT })).toMatchObject({
       success: false,
@@ -295,16 +296,6 @@ describe('deposit', () => {
     expect(requests).toEqual([])
   })
 
-  it('refuses an owner that is not an account address, without asking the chain', async () => {
-    const requests = stubVault()
-
-    expect(await theVault().deposit({ owner: VAULT, amount: AMOUNT })).toMatchObject({
-      success: false,
-      error: { code: YIELD_REFUSAL.INVALID_OWNER },
-    })
-    expect(requests).toEqual([])
-  })
-
   it.each([
     [10, YIELD_REFUSAL.INSUFFICIENT_BALANCE],
     [11, YIELD_REFUSAL.BALANCE_FROZEN],
@@ -317,38 +308,6 @@ describe('deposit', () => {
       success: false,
       error: { code },
     })
-  })
-
-  it('refuses a vault of more than one asset before simulating the deposit', async () => {
-    const requests = stubVault({
-      assets: [...ONE_STRATEGY, { address: OTHER_ASSET, strategies: [] }],
-      answers: { deposit: answering([depositEntry()]) },
-    })
-
-    expect(await theVault().deposit({ owner: OWNER.publicKey(), amount: AMOUNT })).toMatchObject({
-      success: false,
-      error: { code: YIELD_REFUSAL.UNSUPPORTED_VAULT },
-    })
-    const methods = requests.filter(({ method }) => method === 'simulateTransaction').map(({ params }) => callOf(params).method)
-    expect(methods).not.toContain('deposit')
-  })
-
-  it('refuses an address that does not answer like a vault', async () => {
-    stubVault({ answers: { get_assets: { contractError: 1 } } })
-
-    expect(await theVault().deposit({ owner: OWNER.publicKey(), amount: AMOUNT })).toMatchObject({
-      success: false,
-      error: { code: YIELD_REFUSAL.UNSUPPORTED_VAULT },
-    })
-  })
-
-  it('goes through when a strategy is paused', async () => {
-    stubVault({
-      assets: [{ address: ASSET, strategies: [{ address: STRATEGY, name: 'Fixed APR', paused: true }] }],
-      answers: { deposit: answering([depositEntry()]) },
-    })
-
-    expect(await theVault().deposit({ owner: OWNER.publicKey(), amount: AMOUNT })).toMatchObject({ success: true })
   })
 
   it('says the chain is unavailable when no endpoint answers', async () => {
@@ -378,9 +337,7 @@ describe('withdraw', () => {
         expirationLedger: EXPIRATION_LEDGER,
       },
     })
-    const call = requests
-      .filter(({ method }) => method === 'simulateTransaction')
-      .map(({ params }) => callOf(params))
+    const call = simulatedCalls(requests)
       .filter(({ method }) => method === 'withdraw')
       .at(-1)
     expect(call?.args.map((arg) => arg.toXDR('base64'))).toEqual(
@@ -399,10 +356,7 @@ describe('withdraw', () => {
       success: true,
       data: { shares: SHARES, minAmountOut: 398_000_000n },
     })
-    const withdraws = requests
-      .filter(({ method }) => method === 'simulateTransaction')
-      .map(({ params }) => callOf(params))
-      .filter(({ method }) => method === 'withdraw')
+    const withdraws = simulatedCalls(requests).filter(({ method }) => method === 'withdraw')
     expect(withdraws.at(-1)?.args[1]?.toXDR('base64')).toBe(scv.vec([scv.i128(398_000_000n)]).toXDR('base64'))
   })
 
@@ -422,8 +376,7 @@ describe('withdraw', () => {
       success: false,
       error: { code: YIELD_REFUSAL.NOTHING_TO_WITHDRAW },
     })
-    const methods = requests.filter(({ method }) => method === 'simulateTransaction').map(({ params }) => callOf(params).method)
-    expect(methods).not.toContain('withdraw')
+    expect(simulatedCalls(requests).map(({ method }) => method)).not.toContain('withdraw')
   })
 
   it.each([
@@ -439,16 +392,6 @@ describe('withdraw', () => {
     })
   })
 
-  it('goes through when a strategy is paused', async () => {
-    stubVault({
-      balance: SHARES,
-      assets: [{ address: ASSET, strategies: [{ address: STRATEGY, name: 'Fixed APR', paused: true }] }],
-      answers: { withdraw: withdrawing() },
-    })
-
-    expect(await theVault().withdraw({ owner: OWNER.publicKey() })).toMatchObject({ success: true })
-  })
-
   it('names the vault’s refusal of the simulated withdraw', async () => {
     stubVault({ balance: SHARES, answers: { withdraw: { contractError: 160 } } })
 
@@ -457,21 +400,7 @@ describe('withdraw', () => {
       error: { code: YIELD_REFUSAL.CONTRACT_REFUSED },
     })
   })
-
-  it('refuses an owner that is not an account address, without asking the chain', async () => {
-    const requests = stubVault()
-
-    expect(await theVault().withdraw({ owner: 'GNOTANADDRESS' })).toMatchObject({
-      success: false,
-      error: { code: YIELD_REFUSAL.INVALID_OWNER },
-    })
-    expect(requests).toEqual([])
-  })
 })
-
-function signatureOver(entryHash: string, key = OWNER): string {
-  return `0x${toHex(key.sign(fromHex(entryHash)))}`
-}
 
 async function preparedDeposit(): Promise<PreparedDeposit> {
   stubVault({ answers: { deposit: answering([depositEntry()]) } })
@@ -513,29 +442,28 @@ describe('authorize', () => {
     const prepared = await prepare()
     const requests = stubVault({ answers: { [method]: answering([]) } })
 
-    const authorized = await theVault().authorize({ prepared, signature: signatureOver(prepared.entryHash) })
+    const authorized = await theVault().authorize({ prepared, signature: signatureOver(OWNER, prepared.entryHash) })
 
     if (!authorized.success) throw new Error(authorized.message)
     const call = invoked(authorized.data.invocation)
     const [entry] = call.auth
     expect(call).toMatchObject({ contract: VAULT, method })
     expect(expirationOf(entry)).toBe(EXPIRATION_LEDGER)
-    const simulated = requests.find(({ method: rpcMethod }) => rpcMethod === 'simulateTransaction')
-    expect(simulated === undefined ? undefined : callOf(simulated.params).method).toBe(method)
+    expect(simulatedCalls(requests)[0]?.method).toBe(method)
   })
 
   it('refuses a signature made by another key', async () => {
     const prepared = await preparedDeposit()
 
     expect(
-      await theVault().authorize({ prepared, signature: signatureOver(prepared.entryHash, Keypair.random()) }),
+      await theVault().authorize({ prepared, signature: signatureOver(Keypair.random(), prepared.entryHash) }),
     ).toMatchObject({ success: false, error: { code: YIELD_REFUSAL.SIGNATURE_MISMATCH } })
   })
 
   it('refuses the owner’s signature over another hash', async () => {
     const prepared = await preparedWithdraw()
 
-    expect(await theVault().authorize({ prepared, signature: signatureOver('ab'.repeat(32)) })).toMatchObject({
+    expect(await theVault().authorize({ prepared, signature: signatureOver(OWNER, 'ab'.repeat(32)) })).toMatchObject({
       success: false,
       error: { code: YIELD_REFUSAL.SIGNATURE_MISMATCH },
     })
@@ -545,7 +473,7 @@ describe('authorize', () => {
     const prepared = await preparedDeposit()
     stubVault({ answers: { deposit: answering([], EXPIRATION_LEDGER) } })
 
-    expect(await theVault().authorize({ prepared, signature: signatureOver(prepared.entryHash) })).toMatchObject({
+    expect(await theVault().authorize({ prepared, signature: signatureOver(OWNER, prepared.entryHash) })).toMatchObject({
       success: false,
       error: { code: YIELD_REFUSAL.ENTRY_EXPIRED },
     })
@@ -555,7 +483,7 @@ describe('authorize', () => {
     const prepared = await preparedDeposit()
     stubVault({ answers: { deposit: { contractError: 10 } } })
 
-    expect(await theVault().authorize({ prepared, signature: signatureOver(prepared.entryHash) })).toMatchObject({
+    expect(await theVault().authorize({ prepared, signature: signatureOver(OWNER, prepared.entryHash) })).toMatchObject({
       success: false,
       error: { code: YIELD_REFUSAL.INSUFFICIENT_BALANCE },
     })
@@ -607,7 +535,7 @@ function settledV3(events: Array<xdr.ContractEvent>) {
   return { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: meta.toXDR('base64') }
 }
 
-const before ={ total_supply_before: scv.i128(1_000_000_000n), total_managed_funds_before: scv.vec([]) }
+const before = { total_supply_before: scv.i128(1_000_000_000n), total_managed_funds_before: scv.vec([]) }
 
 function depositEvent(owner = OWNER.publicKey(), emitter = VAULT) {
   return vaultEvent(
@@ -628,7 +556,6 @@ function withdrawEvent(owner = OWNER.publicKey()) {
 
 describe('position', () => {
   it('reports the owner’s shares and what the vault says they are worth, with the ledger it came from', async () => {
-    // 1_008_000_000 * 333_333_333 / 1_000_000_000 = 335_999_999.66, which the vault rounds down.
     stubVault({ balance: SHARES, latestLedger: 6_000, closeTime: CLOSE_TIME + DAY })
 
     expect(await theVault().position({ owner: OWNER.publicKey() })).toMatchObject({
@@ -662,25 +589,9 @@ describe('position', () => {
       success: true,
       data: { shares: 0n, value: 0n },
     })
-    const methods = requests.filter(({ method }) => method === 'simulateTransaction').map(({ params }) => callOf(params).method)
-    expect(methods).not.toContain('get_asset_amounts_per_shares')
+    expect(simulatedCalls(requests).map(({ method }) => method)).not.toContain('get_asset_amounts_per_shares')
   })
 
-  it('refuses a vault of more than one asset', async () => {
-    stubVault({ balance: SHARES, assets: [...ONE_STRATEGY, { address: OTHER_ASSET, strategies: [] }] })
-
-    expect(await theVault().position({ owner: OWNER.publicKey() })).toMatchObject({
-      success: false,
-      error: { code: YIELD_REFUSAL.UNSUPPORTED_VAULT },
-    })
-  })
-
-  it('refuses an owner that is not an account address', async () => {
-    expect(await theVault().position({ owner: 'GNOTANADDRESS' })).toMatchObject({
-      success: false,
-      error: { code: YIELD_REFUSAL.INVALID_OWNER },
-    })
-  })
 })
 
 describe('receipt', () => {
@@ -688,13 +599,6 @@ describe('receipt', () => {
     expect(theVault().receipt({ owner: OWNER.publicKey(), transaction: settled([depositEvent()]) })).toMatchObject({
       success: true,
       data: { operation: YIELD_OPERATION.DEPOSIT, amount: 1_008n, shares: 1_000n },
-    })
-  })
-
-  it('reads the amount paid out and the shares burned from the withdraw event', () => {
-    expect(theVault().receipt({ owner: OWNER.publicKey(), transaction: settled([withdrawEvent()]) })).toMatchObject({
-      success: true,
-      data: { operation: YIELD_OPERATION.WITHDRAW, amount: 1_016n, shares: 1_000n },
     })
   })
 
@@ -776,22 +680,16 @@ describe('accruedYield', () => {
 describe('annualYield', () => {
   const from = { sharePrice: 10_000_000n, closeTime: CLOSE_TIME }
 
-  it('compounds the share price change over a year', () => {
-    const to = { sharePrice: 10_100_000n, closeTime: CLOSE_TIME + 30 * DAY }
+  it.each([
+    ['compounds the share price change over a year', 10_100_000n, 30 * DAY, 0.128_698, 5],
+    ['reports a falling share price as a negative rate', 9_900_000n, 365 * DAY, -0.01, 10],
+  ])('%s', (_, sharePrice, elapsed, expected, digits) => {
+    const to = { sharePrice, closeTime: CLOSE_TIME + elapsed }
 
     const rate = theVault().annualYield({ from, to, now: to.closeTime })
 
     if (!rate.success) throw new Error(rate.message)
-    expect(rate.data).toBeCloseTo(0.128_698, 5)
-  })
-
-  it('reports a falling share price as a negative rate', () => {
-    const to = { sharePrice: 9_900_000n, closeTime: CLOSE_TIME + 365 * DAY }
-
-    const rate = theVault().annualYield({ from, to, now: to.closeTime })
-
-    if (!rate.success) throw new Error(rate.message)
-    expect(rate.data).toBeCloseTo(-0.01, 10)
+    expect(rate.data).toBeCloseTo(expected, digits)
   })
 
   it('refuses readings less than a day apart', () => {

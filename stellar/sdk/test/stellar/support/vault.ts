@@ -1,13 +1,15 @@
-import { Address, Networks, scValToNative, SorobanDataBuilder, Transaction, xdr } from '@stellar/stellar-sdk/base'
+import { Address, Networks, scValToNative, Transaction, xdr } from '@stellar/stellar-sdk/base'
 
 import { scv } from '../../../src/stellar/soroban.js'
 import { stubJsonRpc } from './chain.js'
+import { LATEST_LEDGER, simulatedWith } from './soroban.js'
+
+export { LATEST_LEDGER }
 
 export const VAULT = 'CDN3QJI4KSAULT4I7TQ5PO5SBPDPW3VIUDOAGUFVHUHKLLEZZUYHV4AC'
 export const ASSET = 'CCTIP7NU7SLPRO3CL5FXW7BSPZGSTQUZFE44SNVSV6ZBRDPC5Z2JILBM'
 export const STRATEGY = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA'
 export const OTHER_ASSET = 'CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75'
-export const LATEST_LEDGER = 5_000
 export const CLOSE_TIME = 1_793_000_000
 
 export type ContractCall = { contract: string; method: string; args: Array<xdr.ScVal> }
@@ -28,23 +30,6 @@ export function callOf(params: unknown): ContractCall {
     contract: Address.fromScAddress(call.contractAddress).toString(),
     method: call.functionName.toString(),
     args: call.args,
-  }
-}
-
-export function simulatedWith(
-  retval: xdr.ScVal,
-  { auth = [], latestLedger = LATEST_LEDGER, resourceFee = '500' }: {
-    auth?: Array<xdr.SorobanAuthorizationEntry>
-    latestLedger?: number
-    resourceFee?: string
-  } = {},
-) {
-  return {
-    latestLedger,
-    minResourceFee: resourceFee,
-    transactionData: new SorobanDataBuilder().setResourceFee(resourceFee).build().toXDR('base64'),
-    results: [{ xdr: retval.toXDR('base64'), auth: auth.map((entry) => entry.toXDR('base64')) }],
-    events: [],
   }
 }
 
