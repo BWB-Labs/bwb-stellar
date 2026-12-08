@@ -5,6 +5,7 @@ import {
   Keypair,
   Networks,
   Operation,
+  scValToNative,
   StrKey,
   xdr,
 } from '@stellar/stellar-sdk/base'
@@ -83,7 +84,7 @@ function depositEntry({
 }
 
 const SHARES = 333_333_333n
-// 1_008_000_000 * 333_333_333 / 1_000_000_000, rounded down by the vault, then 0.5% off, rounded down.
+// WITHDRAWN, what the simulated withdraw pays for SHARES, then 0.5% off, rounded down.
 const MIN_AMOUNT_OUT = 334_319_999n
 
 function withdrawEntry({
@@ -99,6 +100,21 @@ function withdrawEntry({
 
 function answering(auth: Array<xdr.SorobanAuthorizationEntry>, latestLedger = LATEST_LEDGER) {
   return { raw: simulatedWith(xdr.ScVal.scvVoid(), { auth, latestLedger }) }
+}
+
+// 1_008_000_000 * 333_333_333 / 1_000_000_000 = 335_999_999.66, which the vault rounds down.
+const WITHDRAWN = 335_999_999n
+
+/**
+ * Answers a simulated withdraw like the vault: it returns the amount paid out and asks the owner
+ * for an entry covering the call as made (or `entry`, when given).
+ */
+function withdrawing({ withdrawn = WITHDRAWN, entry }: { withdrawn?: bigint; entry?: xdr.SorobanAuthorizationEntry } = {}) {
+  return ({ args: [shares, minAmountsOut] }: { args: Array<xdr.ScVal> }) => {
+    const [minAmountOut] = scValToNative(minAmountsOut as xdr.ScVal) as Array<bigint>
+    const asked = entry ?? withdrawEntry({ shares: scValToNative(shares as xdr.ScVal) as bigint, minAmountOut })
+    return { raw: simulatedWith(scv.vec([scv.i128(withdrawn)]), { auth: [asked] }) }
+  }
 }
 
 function theVault(vault = VAULT): Yield {
@@ -337,8 +353,8 @@ describe('deposit', () => {
 })
 
 describe('withdraw', () => {
-  it('burns every share the owner holds, asking for at least 0.5% below their simulated value', async () => {
-    const requests = stubVault({ balance: SHARES, answers: { withdraw: answering([withdrawEntry()]) } })
+  it('burns every share the owner holds, asking for at least 0.5% below what the simulated withdraw pays', async () => {
+    const requests = stubVault({ balance: SHARES, answers: { withdraw: withdrawing() } })
 
     const withdraw = await theVault().withdraw({ owner: OWNER.publicKey() })
 
@@ -356,14 +372,42 @@ describe('withdraw', () => {
     const call = requests
       .filter(({ method }) => method === 'simulateTransaction')
       .map(({ params }) => callOf(params))
-      .find(({ method }) => method === 'withdraw')
+      .filter(({ method }) => method === 'withdraw')
+      .at(-1)
     expect(call?.args.map((arg) => arg.toXDR('base64'))).toEqual(
       [scv.i128(SHARES), scv.vec([scv.i128(MIN_AMOUNT_OUT)]), scv.address(OWNER.publicKey())].map((arg) => arg.toXDR('base64')),
     )
   })
 
+  it('takes the minimum out from what the simulated withdraw pays, not from the share conversion', async () => {
+    // The vault would pay 400_000_000 for the shares; 0.5% off is 398_000_000.
+    const requests = stubVault({
+      balance: SHARES,
+      answers: { withdraw: withdrawing({ withdrawn: 400_000_000n }), get_asset_amounts_per_shares: { contractError: 999 } },
+    })
+
+    expect(await theVault().withdraw({ owner: OWNER.publicKey() })).toMatchObject({
+      success: true,
+      data: { shares: SHARES, minAmountOut: 398_000_000n },
+    })
+    const withdraws = requests
+      .filter(({ method }) => method === 'simulateTransaction')
+      .map(({ params }) => callOf(params))
+      .filter(({ method }) => method === 'withdraw')
+    expect(withdraws.at(-1)?.args[1]?.toXDR('base64')).toBe(scv.vec([scv.i128(398_000_000n)]).toXDR('base64'))
+  })
+
+  it('refuses a vault whose simulated withdraw does not say what it pays', async () => {
+    stubVault({ balance: SHARES, answers: { withdraw: answering([withdrawEntry()]) } })
+
+    expect(await theVault().withdraw({ owner: OWNER.publicKey() })).toMatchObject({
+      success: false,
+      error: { code: YIELD_REFUSAL.UNSUPPORTED_VAULT },
+    })
+  })
+
   it('refuses an owner with no shares, without simulating the withdraw', async () => {
-    const requests = stubVault({ balance: 0n, answers: { withdraw: answering([withdrawEntry()]) } })
+    const requests = stubVault({ balance: 0n, answers: { withdraw: withdrawing() } })
 
     expect(await theVault().withdraw({ owner: OWNER.publicKey() })).toMatchObject({
       success: false,
@@ -378,7 +422,7 @@ describe('withdraw', () => {
     ['accepts less out', withdrawEntry({ minAmountOut: 0n })],
     ['also authorizes another call', withdrawEntry({ extra: [contractCall(ASSET, 'transfer', [])] })],
   ])('refuses an entry that %s', async (_, entry) => {
-    stubVault({ balance: SHARES, answers: { withdraw: answering([entry]) } })
+    stubVault({ balance: SHARES, answers: { withdraw: withdrawing({ entry }) } })
 
     expect(await theVault().withdraw({ owner: OWNER.publicKey() })).toMatchObject({
       success: false,
@@ -390,7 +434,7 @@ describe('withdraw', () => {
     stubVault({
       balance: SHARES,
       assets: [{ address: ASSET, strategies: [{ address: STRATEGY, name: 'Fixed APR', paused: true }] }],
-      answers: { withdraw: answering([withdrawEntry()]) },
+      answers: { withdraw: withdrawing() },
     })
 
     expect(await theVault().withdraw({ owner: OWNER.publicKey() })).toMatchObject({ success: true })
@@ -428,7 +472,7 @@ async function preparedDeposit(): Promise<PreparedDeposit> {
 }
 
 async function preparedWithdraw(): Promise<PreparedWithdraw> {
-  stubVault({ balance: SHARES, answers: { withdraw: answering([withdrawEntry()]) } })
+  stubVault({ balance: SHARES, answers: { withdraw: withdrawing() } })
   const withdraw = await theVault().withdraw({ owner: OWNER.publicKey() })
   if (!withdraw.success) throw new Error(withdraw.message)
   return withdraw.data

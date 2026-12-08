@@ -113,7 +113,7 @@ const rate = vault.annualYield({ from: aDayOrMoreAgo, to: today }) // 0.08 is 8%
 const out = await vault.withdraw({ owner }) // always burns every share the owner holds
 ```
 
-- `deposit` asks for exactly the amount; `withdraw` has no amount and sets a minimum out 0.5% below the simulated value.
+- `deposit` asks for exactly the amount; `withdraw` has no amount and sets a minimum out 0.5% below what the withdraw pays when simulated (with no minimum) just before.
 - Amounts are integers in the asset's smallest unit. Shares have 7 decimals; `sharePrice` is asset units per whole share (10^7 share units), rounded down.
 - Every read carries the `ledger` and `closeTime` it came from.
 - `accruedYield` is the current value minus everything deposited since the last withdraw; the app keeps the receipts. `annualYield` compounds the change between two share-price readings and refuses readings less than a day apart (`historyTooShort`) or a newer one more than 48 hours old (`staleReading`), and a reading without a share price, from a vault with no shares (`noSharePrice`). Store the share price once a day to feed it.

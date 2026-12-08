@@ -190,11 +190,15 @@ export function stellarYield(chainId: StellarChainId, rpc: StellarRpc, vault: st
     })
   }
 
+  function withdrawArgs(owner: string, shares: bigint, minAmountOut: bigint) {
+    return [scv.i128(shares), scv.vec([scv.i128(minAmountOut)]), scv.address(owner)]
+  }
+
   function withdrawOperation(owner: string, shares: bigint, minAmountOut: bigint, auth: Array<xdr.SorobanAuthorizationEntry>) {
     return Operation.invokeContractFunction({
       contract: vault,
       function: 'withdraw',
-      args: [scv.i128(shares), scv.vec([scv.i128(minAmountOut)]), scv.address(owner)],
+      args: withdrawArgs(owner, shares, minAmountOut),
       auth,
     })
   }
@@ -268,7 +272,11 @@ export function stellarYield(chainId: StellarChainId, rpc: StellarRpc, vault: st
         await vaultAssets(server)
         const shares = await sharesOf(server, owner)
         if (shares <= 0n) return refused(YIELD_REFUSAL.NOTHING_TO_WITHDRAW, `${owner} holds no shares of ${vault}`)
-        const minAmountOut = ((await valueOf(server, shares)) * MIN_OUT_PER_MILLE) / 1_000n
+        // The withdraw itself, simulated with no minimum, says what it would pay now; the entry
+        // the owner signs then asks for at least 99.5% of that.
+        const paid = singleAmount(await view(server, 'withdraw', withdrawArgs(owner, shares, 0n)))
+        if (paid === undefined) unexpected('withdraw')
+        const minAmountOut = (paid * MIN_OUT_PER_MILLE) / 1_000n
         const prepared = await prepareEntry(server, owner, withdrawOperation(owner, shares, minAmountOut, []), (entry) =>
           coversWithdraw(entry, { vault, owner, shares, minAmountOut }),
         )
