@@ -10,6 +10,7 @@ import {
   YIELD_REFUSAL,
   type PreparedDeposit,
   type PreparedWithdraw,
+  type PreparedYieldOperation,
   type Reading,
   type VaultView,
   type Yield,
@@ -82,6 +83,12 @@ function coversWithdraw(
   )
 }
 
+/** The contract a deposit entry's transfer calls: the asset it moves. */
+function transferredAsset({ rootInvocation }: xdr.SorobanAuthorizationEntry): string | undefined {
+  const [payment] = rootInvocation.subInvocations
+  return payment === undefined ? undefined : contractCallOf(payment)?.contract
+}
+
 /** A deposit or withdraw as the vault emits it, with the vault's totals just before it. */
 export type VaultFlow = YieldReceipt & {
   account: string
@@ -139,6 +146,25 @@ export function stellarYield(chainId: StellarChainId, rpc: StellarRpc, vault: st
 
   function read(server: Server, method: string, args: Array<xdr.ScVal> = [], contract = vault): Promise<unknown> {
     return view(server, Operation.invokeContractFunction({ contract, function: method, args }))
+  }
+
+  /**
+   * Whether an entry covers the call `prepared` describes; undefined for an operation other than
+   * deposit and withdraw. A deposit entry's asset is checked against the vault separately.
+   */
+  function coversCall(prepared: PreparedYieldOperation): ((entry: xdr.SorobanAuthorizationEntry) => boolean) | undefined {
+    if (prepared.operation === YIELD_OPERATION.DEPOSIT) {
+      const { owner, amount } = prepared
+      return (entry) => {
+        const asset = transferredAsset(entry)
+        return asset !== undefined && coversDeposit(entry, { vault, asset, owner, amount })
+      }
+    }
+    if (prepared.operation === YIELD_OPERATION.WITHDRAW) {
+      const { owner, shares, minAmountOut } = prepared
+      return (entry) => coversWithdraw(entry, { vault, owner, shares, minAmountOut })
+    }
+    return undefined
   }
 
   /** The deposit or withdraw call, carrying `auth`. */
@@ -256,14 +282,31 @@ export function stellarYield(chainId: StellarChainId, rpc: StellarRpc, vault: st
       })
     },
 
-    authorize: ({ prepared, signature }) =>
-      authorize({
+    authorize: async ({ prepared, signature }) => {
+      const covers = coversCall(prepared)
+      if (covers === undefined) {
+        return refused(YIELD_REFUSAL.UNEXPECTED_AUTHORIZATION, `"${String(prepared.operation)}" is neither a deposit nor a withdraw`)
+      }
+      return authorize({
         prepared,
         signer: prepared.owner,
         signature,
+        covers,
+        // The asset a deposit's entry moves is taken from the entry (already checked to cover the
+        // call): it must be the vault's.
+        confirm: async (server) => {
+          if (prepared.operation !== YIELD_OPERATION.DEPOSIT) return undefined
+          const asset = transferredAsset(xdr.SorobanAuthorizationEntry.fromXDR(prepared.entry, 'base64'))
+          const assets = await vaultAssets(server)
+          if (!assets.success) return assets
+          return assets.data.asset === asset
+            ? undefined
+            : refused(YIELD_REFUSAL.UNEXPECTED_AUTHORIZATION, `The entry moves ${asset}, not the vault's asset ${assets.data.asset}`)
+        },
         call: (auth) => invoke(prepared, auth),
         message: `${prepared.operation} authorized`,
-      }),
+      })
+    },
 
     receipt({ owner, transaction }) {
       const events = eventsOf(transaction.resultMeta)

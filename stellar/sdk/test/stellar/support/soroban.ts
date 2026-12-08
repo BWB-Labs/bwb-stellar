@@ -1,4 +1,4 @@
-import { Address, SorobanDataBuilder, xdr, type Keypair } from '@stellar/stellar-sdk/base'
+import { Address, buildAuthorizationEntryPreimage, hash, Networks, SorobanDataBuilder, xdr, type Keypair } from '@stellar/stellar-sdk/base'
 
 import { fromHex, toHex } from '../../../src/stellar/signing.js'
 
@@ -50,4 +50,10 @@ export function simulatedWith(
     results: [{ xdr: retval.toXDR('base64'), auth: auth.map((entry) => entry.toXDR('base64')) }],
     events: [],
   }
+}
+
+/** `key`'s signature over the hash of `entry` (base64) expiring at `expirationLedger`, on testnet. */
+export function signatureOverEntry(key: Keypair, entry: string, expirationLedger: number): string {
+  const preimage = buildAuthorizationEntryPreimage(xdr.SorobanAuthorizationEntry.fromXDR(entry, 'base64'), expirationLedger, Networks.TESTNET)
+  return signatureOver(key, toHex(hash(preimage.toXDR())))
 }

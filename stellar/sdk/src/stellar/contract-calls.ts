@@ -71,6 +71,14 @@ export function eventsOf(resultMeta: string): Array<xdr.ContractEvent> | undefin
   }
 }
 
+function entryOf(entry: string): xdr.SorobanAuthorizationEntry | undefined {
+  try {
+    return xdr.SorobanAuthorizationEntry.fromXDR(entry, 'base64')
+  } catch {
+    return undefined
+  }
+}
+
 type ContractCallCodes<Code> = {
   CHAIN_MISMATCH: Code
   CHAIN_UNAVAILABLE: Code
@@ -173,26 +181,36 @@ export function contractCalls<Code extends string>({
   }
 
   /**
-   * Attaches `signer`'s signature to a prepared entry and simulates the call again with it,
-   * refusing a signature that is not of the entry, an expired entry and the contract's refusal.
+   * Attaches `signer`'s signature to a prepared entry and simulates the call again with it. Refuses
+   * an entry `signer` would not sign or that `covers` says does not cover the call, before
+   * signing; then a signature that is not of the entry, whatever `confirm` refuses on the chain
+   * (it runs before the simulation), an expired entry and the contract's refusal.
    */
   async function authorize({
     prepared: { entry, expirationLedger },
     signer,
     signature,
+    covers,
+    confirm,
     call,
     message,
   }: {
     prepared: PreparedEntry
     signer: string
     signature: string
+    covers: (entry: xdr.SorobanAuthorizationEntry) => boolean
+    confirm?: (server: Server) => Promise<ResultError<Refusal> | undefined>
     call: (auth: Array<xdr.SorobanAuthorizationEntry>) => xdr.Operation
     message: string
   }): Promise<Result<{ chainId: StellarChainId; invocation: string }, Refusal>> {
+    const unsigned = entryOf(entry)
+    if (unsigned === undefined || inspectAuthEntry(unsigned).address !== signer || !covers(unsigned)) {
+      return refused(codes.UNEXPECTED_AUTHORIZATION, 'The prepared entry does not cover the call')
+    }
     let signed: xdr.SorobanAuthorizationEntry
     try {
       signed = await authorizeEntry(
-        xdr.SorobanAuthorizationEntry.fromXDR(entry, 'base64'),
+        unsigned,
         async () => ({ signature: fromHex(signature), publicKey: signer }),
         expirationLedger,
         passphrase,
@@ -203,6 +221,8 @@ export function contractCalls<Code extends string>({
     }
     const operation = call([signed])
     return onChain(async (server) => {
+      const refusal = await confirm?.(server)
+      if (refusal !== undefined) return refusal
       const simulation = await simulate(server, operation)
       if (simulation.latestLedger >= expirationLedger) {
         return refused(codes.ENTRY_EXPIRED, `The entry expired at ledger ${expirationLedger}`)

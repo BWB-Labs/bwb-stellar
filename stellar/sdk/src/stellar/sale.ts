@@ -105,6 +105,7 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
         prepared,
         signer: prepared.buyer,
         signature,
+        covers: (entry) => coversPurchase(entry, { sale: address, buyer: prepared.buyer, amount: prepared.amount }),
         call: (auth) => buyOperation(prepared.buyer, prepared.amount, auth),
         message: 'Purchase authorized',
       }),

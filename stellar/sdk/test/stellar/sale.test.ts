@@ -19,7 +19,7 @@ import { createRelay } from '../../src/stellar/relay.js'
 import { keypairSigner, toHex } from '../../src/stellar/signing.js'
 import { scv } from '../../src/stellar/soroban.js'
 import { accountEntry, RPC_URL, stubChain, stubJsonRpc } from './support/chain.js'
-import { contractCall, entryFor, LATEST_LEDGER, signatureOver, simulatedWith } from './support/soroban.js'
+import { contractCall, entryFor, LATEST_LEDGER, signatureOver, signatureOverEntry, simulatedWith } from './support/soroban.js'
 
 const RECEIPT_BUYER = 'GBW4N3ZYILVVU3R7B4ONAEMZS7PN6FTGD4OIY2ROPTK4CKHAHPU6JEJM'
 const RECEIPT = readFileSync(join(import.meta.dirname, 'fixtures/purchase-meta.xdr'), 'utf8').trim()
@@ -262,6 +262,27 @@ describe('authorize', () => {
     expect(
       await theSale().authorize({ prepared: purchase, signature: signatureOver(BUYER, purchase.entryHash) }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.EXCEEDS_SUPPLY } })
+  })
+})
+
+describe('authorize, with a prepared purchase changed after buy returned it', () => {
+  const OTHER_BUYER = Keypair.random()
+
+  it.each([
+    ['another amount', { amount: AMOUNT * 2n }, BUYER],
+    ['another buyer', { buyer: OTHER_BUYER.publicKey() }, OTHER_BUYER],
+    ['the entry of another call', { entry: purchaseEntry({ recipient: USDC }).toXDR('base64') }, BUYER],
+  ] as const)('refuses %s, whose entry does not cover the purchase, without simulating it', async (_, tampering, signer) => {
+    const purchase = { ...(await prepared()), ...tampering }
+    const requests = stubSimulation(simulated([]))
+
+    const authorized = await theSale().authorize({
+      prepared: purchase,
+      signature: signatureOverEntry(signer, purchase.entry, purchase.expirationLedger),
+    })
+
+    expect(authorized).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION } })
+    expect(requests.filter(({ method }) => method === 'simulateTransaction')).toEqual([])
   })
 })
 

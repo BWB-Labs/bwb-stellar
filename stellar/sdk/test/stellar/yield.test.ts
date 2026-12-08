@@ -24,7 +24,7 @@ import { connect, NETWORK } from '../../src/stellar/network.js'
 import { toHex } from '../../src/stellar/signing.js'
 import { scv } from '../../src/stellar/soroban.js'
 import { RPC_URL } from './support/chain.js'
-import { contractCall, entryFor, signatureOver, simulatedWith } from './support/soroban.js'
+import { contractCall, entryFor, signatureOver, signatureOverEntry, simulatedWith } from './support/soroban.js'
 import { ASSET, callOf, CLOSE_TIME, LATEST_LEDGER, ONE_STRATEGY, OTHER_ASSET, STRATEGY, stubVault, VAULT } from './support/vault.js'
 
 const DAY = 86_400
@@ -449,7 +449,7 @@ describe('authorize', () => {
     const [entry] = call.auth
     expect(call).toMatchObject({ contract: VAULT, method })
     expect(expirationOf(entry)).toBe(EXPIRATION_LEDGER)
-    expect(simulatedCalls(requests)[0]?.method).toBe(method)
+    expect(simulatedCalls(requests).at(-1)?.method).toBe(method)
   })
 
   it('refuses a signature made by another key', async () => {
@@ -487,6 +487,56 @@ describe('authorize', () => {
       success: false,
       error: { code: YIELD_REFUSAL.INSUFFICIENT_BALANCE },
     })
+  })
+
+  it('refuses an operation other than deposit or withdraw, without asking the chain', async () => {
+    const deposit = await preparedDeposit()
+    const prepared = { ...deposit, operation: 'transfer' } as unknown as PreparedDeposit
+    const requests = stubVault({ answers: { transfer: answering([]) } })
+
+    expect(await theVault().authorize({ prepared, signature: signatureOver(OWNER, prepared.entryHash) })).toMatchObject({
+      success: false,
+      error: { code: YIELD_REFUSAL.UNEXPECTED_AUTHORIZATION },
+    })
+    expect(requests).toEqual([])
+  })
+
+  const OTHER_OWNER = Keypair.random()
+  const otherDepositEntry = depositEntry({ amount: AMOUNT + 1n }).toXDR('base64')
+
+  it.each([
+    ['a deposit of another amount', preparedDeposit, { amount: AMOUNT * 2n }, OWNER],
+    ['a deposit for another owner', preparedDeposit, { owner: OTHER_OWNER.publicKey() }, OTHER_OWNER],
+    ['a deposit carrying the entry of another deposit', preparedDeposit, { entry: otherDepositEntry }, OWNER],
+    ['a withdraw of other shares', preparedWithdraw, { shares: SHARES - 1n }, OWNER],
+    ['a withdraw with a lower minimum out', preparedWithdraw, { minAmountOut: 0n }, OWNER],
+    ['a withdraw for another owner', preparedWithdraw, { owner: OTHER_OWNER.publicKey() }, OTHER_OWNER],
+    ['a withdraw carrying the entry of a deposit', preparedWithdraw, { entry: depositEntry().toXDR('base64') }, OWNER],
+  ] as const)('refuses %s, whose entry does not cover the call', async (_, prepare, tampering, signer) => {
+    const prepared = { ...(await prepare()), ...tampering } as PreparedDeposit | PreparedWithdraw
+    const requests = stubVault({ balance: SHARES, answers: { deposit: answering([]), withdraw: answering([]) } })
+
+    const authorized = await theVault().authorize({
+      prepared,
+      signature: signatureOverEntry(signer, prepared.entry, prepared.expirationLedger),
+    })
+
+    expect(authorized).toMatchObject({ success: false, error: { code: YIELD_REFUSAL.UNEXPECTED_AUTHORIZATION } })
+    expect(simulatedCalls(requests).map(({ method }) => method)).not.toContain(prepared.operation)
+  })
+
+  it('refuses a deposit whose entry moves another token than the vault’s asset', async () => {
+    const deposit = await preparedDeposit()
+    const prepared = { ...deposit, entry: depositEntry({ token: OTHER_ASSET }).toXDR('base64') }
+    const requests = stubVault({ answers: { deposit: answering([]) } })
+
+    const authorized = await theVault().authorize({
+      prepared,
+      signature: signatureOverEntry(OWNER, prepared.entry, prepared.expirationLedger),
+    })
+
+    expect(authorized).toMatchObject({ success: false, error: { code: YIELD_REFUSAL.UNEXPECTED_AUTHORIZATION } })
+    expect(simulatedCalls(requests).map(({ method }) => method)).not.toContain('deposit')
   })
 })
 
