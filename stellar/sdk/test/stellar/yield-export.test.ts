@@ -6,7 +6,7 @@ import { connect, NETWORK } from '../../src/stellar/network.js'
 import { scv } from '../../src/stellar/soroban.js'
 import { exportVaultHistory } from '../../src/stellar/yield-export.js'
 import { RPC_URL, rpcError } from './support/chain.js'
-import { ASSET, CLOSE_TIME, LATEST_LEDGER, stubVault, VAULT } from './support/vault.js'
+import { ASSET, CLOSE_TIME, eventIdAt, LATEST_LEDGER, stubVault, VAULT, windowEndCursor } from './support/vault.js'
 
 const BWB = Keypair.random().publicKey()
 const ANA = Keypair.random().publicKey()
@@ -40,8 +40,6 @@ type Flow = {
   emitter?: string
 }
 
-let eventId = 0
-
 /** A vault event as the RPC's getEvents returns it. */
 function rpcEvent(operation: 'deposit' | 'withdraw', flow: Flow) {
   const { ledger, account, amount, shares, sharesBefore, fundsBefore, name = operation, emitter = VAULT } = flow
@@ -50,9 +48,8 @@ function rpcEvent(operation: 'deposit' | 'withdraw', flow: Flow) {
     operation === 'deposit'
       ? { depositor: scv.address(account), amounts: scv.vec([scv.i128(amount)]), df_tokens_minted: scv.i128(shares), ...before }
       : { withdrawer: scv.address(account), amounts_withdrawn: scv.vec([scv.i128(amount)]), df_tokens_burned: scv.i128(shares), ...before }
-  eventId += 1
   return {
-    id: `${String(ledger).padStart(19, '0')}-${String(eventId).padStart(10, '0')}`,
+    id: eventIdAt(ledger),
     type: 'contract',
     ledger,
     ledgerClosedAt: time(ledger),
@@ -140,15 +137,16 @@ describe('exportVaultHistory', () => {
     ])
   })
 
-  it('stops at the end ledger and writes no snapshot, since the RPC serves no past state', async () => {
+  it('stops after the end ledger, which it includes, and writes no snapshot, since the RPC serves no past state', async () => {
     const requests = stubVault({ eventPages: [[bwbDeposit(), anaDeposit(), anaWithdraw()]] })
 
-    const { csv, problems } = await theExport({ startLedger: 100, endLedger: 250 })
+    const { csv, problems } = await theExport({ startLedger: 100, endLedger: 200 })
 
     expect(problems).toEqual([])
     expect(csv.split('\n').map((line) => line.split(',')[3])).toEqual(['event', 'deposit', 'deposit', undefined])
     expect(requests.filter(({ method }) => method === 'getEvents').map(({ params }) => params)).toEqual([
-      expect.objectContaining({ startLedger: 100, endLedger: 250, filters: [{ type: 'contract', contractIds: [VAULT] }] }),
+      // getEvents' endLedger is exclusive.
+      expect.objectContaining({ startLedger: 100, endLedger: 201, filters: [{ type: 'contract', contractIds: [VAULT] }] }),
     ])
   })
 
@@ -172,12 +170,9 @@ describe('exportVaultHistory', () => {
     expect(problems).toEqual([])
   })
 
-  it('follows the cursor until a page comes back short', async () => {
-    const requests = stubVault({
-      eventPages: [[bwbDeposit(), anaDeposit()], [anaWithdraw()]],
-      totalShares: 10_000_000n,
-      totalFunds: 10_080_000n,
-    })
+  it('follows the cursor past a full page', async () => {
+    const full = [bwbDeposit(), anaDeposit()]
+    const requests = stubVault({ eventPages: [full, [anaWithdraw()]], totalShares: 10_000_000n, totalFunds: 10_080_000n })
 
     const { rows, problems } = await theExport({ startLedger: 100, pageSize: 2 })
 
@@ -185,8 +180,38 @@ describe('exportVaultHistory', () => {
     expect(problems).toEqual([])
     expect(requests.filter(({ method }) => method === 'getEvents').map(({ params }) => params)).toEqual([
       expect.objectContaining({ startLedger: 100, pagination: { limit: 2 } }),
-      expect.objectContaining({ pagination: { cursor: 'after-1', limit: 2 } }),
+      expect.objectContaining({ pagination: { cursor: full[1]?.id, limit: 2 } }),
     ])
+  })
+
+  it('follows the cursor past a short page whose scan window ended before the range', async () => {
+    const requests = stubVault({
+      eventPages: [{ events: [bwbDeposit()], windowEnd: 150 }, [anaDeposit(), anaWithdraw()]],
+      totalShares: 10_000_000n,
+      totalFunds: 10_080_000n,
+    })
+
+    const { rows, problems } = await theExport({ startLedger: 100 })
+
+    expect(rows.map(({ ledger }) => ledger)).toEqual([100, 200, 300, LATEST_LEDGER])
+    expect(problems).toEqual([])
+    expect(requests.filter(({ method }) => method === 'getEvents').map(({ params }) => params)).toEqual([
+      expect.objectContaining({ startLedger: 100 }),
+      expect.objectContaining({ pagination: { cursor: windowEndCursor(150), limit: 1_000 } }),
+    ])
+  })
+
+  it('follows the cursor past an empty window before the range ends', async () => {
+    stubVault({
+      eventPages: [{ events: [], windowEnd: 150 }, [bwbDeposit()]],
+      totalShares: 10_000_000n,
+      totalFunds: 10_000_000n,
+    })
+
+    const { rows, problems } = await theExport({ startLedger: 100 })
+
+    expect(rows.map(({ ledger }) => ledger)).toEqual([100, LATEST_LEDGER])
+    expect(problems).toEqual([])
   })
 
   it('says the events are gone when the start ledger is past the RPC’s retention', async () => {

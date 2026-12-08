@@ -54,8 +54,31 @@ export type VaultState = {
    * ledger. 0 (the default) keeps the chain at `latestLedger`.
    */
   ledgersPerSimulation?: number
-  /** Answers to `getEvents`, one page per call; the last page repeats. A function answers with an RPC error. */
-  eventPages?: Array<Array<Record<string, unknown>> | (() => unknown)>
+  /**
+   * Answers to `getEvents`, one page per call; the last page repeats. A function answers with an
+   * RPC error. A page given with `windowEnd` is one whose scan window ended at that ledger.
+   */
+  eventPages?: Array<EventPage | (() => unknown)>
+}
+
+type RpcEvent = Record<string, unknown> & { id: string }
+type EventPage = Array<RpcEvent> | { events: Array<RpcEvent>; windowEnd: number }
+
+/** An event id as stellar-rpc writes it: the toid (ledger << 32 | tx << 12 | op) and the event's order. */
+export function eventIdAt(ledger: number, { tx = 1, op = 0, order = 0 }: { tx?: number; op?: number; order?: number } = {}) {
+  const toid = (BigInt(ledger) << 32n) | (BigInt(tx) << 12n) | BigInt(op)
+  return `${toid.toString().padStart(19, '0')}-${String(order).padStart(10, '0')}`
+}
+
+/** The cursor stellar-rpc returns when a scan window ending at `ledger` held fewer events than the limit. */
+export function windowEndCursor(ledger: number): string {
+  return eventIdAt(ledger, { tx: 0xfffff, op: 0xfff, order: 0xffffffff })
+}
+
+function numberIn(params: unknown, ...path: Array<string>): number | undefined {
+  let value: unknown = params
+  for (const key of path) value = typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[key] : undefined
+  return typeof value === 'number' ? value : undefined
 }
 
 export const ONE_STRATEGY = [{ address: ASSET, strategies: [{ address: STRATEGY, name: 'Fixed APR', paused: false }] }]
@@ -149,9 +172,14 @@ export function stubVault({
     if (method === 'getEvents') {
       const page = pages.length > 1 ? pages.shift() : pages[0]
       if (typeof page === 'function') return page()
+      const { events, windowEnd } = Array.isArray(page) || page === undefined ? { events: page ?? [], windowEnd: undefined } : page
+      // As stellar-rpc does: the last event's id when the page is full, else the window's end.
+      const limit = numberIn(params, 'pagination', 'limit') ?? 100
+      const end = Math.min(latestLedger, (numberIn(params, 'endLedger') ?? latestLedger + 1) - 1)
+      const lastEvent = events.at(-1)
       return {
-        events: page,
-        cursor: `after-${pages.length}`,
+        events,
+        cursor: events.length >= limit && lastEvent !== undefined ? lastEvent.id : windowEndCursor(windowEnd ?? end),
         latestLedger,
         oldestLedger: 1,
         latestLedgerCloseTime: String(closeTime),

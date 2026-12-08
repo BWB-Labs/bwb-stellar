@@ -53,11 +53,34 @@ const COLUMNS: Array<[string, (row: HistoryRow) => unknown]> = [
   ['income', (row) => row.income],
 ]
 
+const TX_AND_OP_BITS = 0xffff_ffffn
+
+/**
+ * Where a getEvents cursor points: its ledger, and whether it marks the end of the scan window
+ * (stellar-rpc's MaxCursor with the window's last ledger, every transaction and operation bit
+ * set) rather than the last event of a full page. Undefined for a cursor in another format.
+ */
+function cursorPosition(cursor: string): { ledger: number; windowEnd: boolean } | undefined {
+  const [, toid] = /^(\d+)-\d+$/.exec(cursor) ?? []
+  if (toid === undefined) return undefined
+  const id = BigInt(toid)
+  return { ledger: Number(id >> 32n), windowEnd: (id & TX_AND_OP_BITS) === TX_AND_OP_BITS }
+}
+
+/**
+ * The vault's events from `startLedger` through `lastLedger` (the latest ledger when undefined).
+ * stellar-rpc scans at most 10,000 ledgers a request and returns a page shorter than the limit,
+ * or empty, when that window ends; its cursor then marks the window's last ledger. So paging
+ * goes on until an event or a window end passes the range or reaches the chain's tip, not until
+ * a short page.
+ */
 async function vaultEvents(
   rpc: StellarRpc,
-  { vault, startLedger, endLedger, pageSize }: { vault: string; startLedger: number; endLedger?: number; pageSize: number },
+  { vault, startLedger, lastLedger, pageSize }: { vault: string; startLedger: number; lastLedger?: number; pageSize: number },
 ): Promise<Array<Api.EventResponse>> {
   const filters: Array<Api.EventFilter> = [{ type: 'contract', contractIds: [vault] }]
+  // getEvents' endLedger is exclusive.
+  const endLedger = lastLedger === undefined ? undefined : lastLedger + 1
   try {
     return await rpc(async (server) => {
       const found: Array<Api.EventResponse> = []
@@ -66,9 +89,14 @@ async function vaultEvents(
         const page = await server.getEvents(
           cursor === undefined ? { filters, startLedger, endLedger, limit: pageSize } : { filters, cursor, limit: pageSize },
         )
-        const inRange = page.events.filter(({ ledger }) => endLedger === undefined || ledger <= endLedger)
+        const last = Math.min(lastLedger ?? page.latestLedger, page.latestLedger)
+        const inRange = page.events.filter(({ ledger }) => lastLedger === undefined || ledger <= lastLedger)
         found.push(...inRange)
-        if (page.events.length < pageSize || inRange.length < page.events.length) return found
+        if (inRange.length < page.events.length) return found
+        const position = cursorPosition(page.cursor)
+        if (position === undefined) throw new Error(`unreadable cursor "${page.cursor}"`)
+        if (position.windowEnd && position.ledger >= last) return found
+        if (page.cursor === cursor) throw new Error(`the cursor did not move past "${cursor}"`)
         cursor = page.cursor
       }
     })
@@ -107,7 +135,7 @@ export async function exportVaultHistory({
   const problems: Array<string> = []
   const previous = () => rows.at(-1)
 
-  for (const event of await vaultEvents(rpc, { vault, startLedger, endLedger, pageSize })) {
+  for (const event of await vaultEvents(rpc, { vault, startLedger, lastLedger: endLedger, pageSize })) {
     if (event.contractId?.contractId() !== vault) continue
     const flow = vaultFlowOf(event.topic, event.value)
     if (flow === undefined) continue
