@@ -137,6 +137,22 @@ describe('exportVaultHistory', () => {
     ])
   })
 
+  it('takes the snapshot first and leaves out events after its ledger, so a deposit landing meanwhile does not break it', async () => {
+    const landedAfter = rpcEvent('deposit', { ...flowOf(LATEST_LEDGER + 1), amount: 5_000_000n, shares: 5_000_000n })
+    const requests = stubVault({ eventPages: [[bwbDeposit(), landedAfter]], totalShares: 10_000_000n, totalFunds: 10_000_000n })
+
+    const { rows, problems } = await theExport()
+
+    expect(problems).toEqual([])
+    expect(rows.map(({ ledger, event }) => [ledger, event])).toEqual([
+      [100, 'deposit'],
+      [LATEST_LEDGER, 'snapshot'],
+    ])
+    const methods = requests.map(({ method }) => method)
+    expect(methods.indexOf('getLatestLedger')).toBeLessThan(methods.indexOf('getEvents'))
+    expect(requests.find(({ method }) => method === 'getEvents')?.params).toMatchObject({ endLedger: LATEST_LEDGER + 1 })
+  })
+
   it('stops after the end ledger, which it includes, and writes no snapshot, since the RPC serves no past state', async () => {
     const requests = stubVault({ eventPages: [[bwbDeposit(), anaDeposit(), anaWithdraw()]] })
 

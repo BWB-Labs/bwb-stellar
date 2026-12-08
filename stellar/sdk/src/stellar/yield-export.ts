@@ -68,7 +68,7 @@ function cursorPosition(cursor: string): { ledger: number; windowEnd: boolean } 
 }
 
 /**
- * The vault's events from `startLedger` through `lastLedger` (the latest ledger when undefined).
+ * The vault's events from `startLedger` through `lastLedger`.
  * stellar-rpc scans at most 10,000 ledgers a request and returns a page shorter than the limit,
  * or empty, when that window ends; its cursor then marks the window's last ledger. So paging
  * goes on until an event or a window end passes the range or reaches the chain's tip, not until
@@ -76,11 +76,11 @@ function cursorPosition(cursor: string): { ledger: number; windowEnd: boolean } 
  */
 async function vaultEvents(
   rpc: StellarRpc,
-  { vault, startLedger, lastLedger, pageSize }: { vault: string; startLedger: number; lastLedger?: number; pageSize: number },
+  { vault, startLedger, lastLedger, pageSize }: { vault: string; startLedger: number; lastLedger: number; pageSize: number },
 ): Promise<Array<Api.EventResponse>> {
   const filters: Array<Api.EventFilter> = [{ type: 'contract', contractIds: [vault] }]
   // getEvents' endLedger is exclusive.
-  const endLedger = lastLedger === undefined ? undefined : lastLedger + 1
+  const endLedger = lastLedger + 1
   try {
     return await rpc(async (server) => {
       const found: Array<Api.EventResponse> = []
@@ -89,13 +89,12 @@ async function vaultEvents(
         const page = await server.getEvents(
           cursor === undefined ? { filters, startLedger, endLedger, limit: pageSize } : { filters, cursor, limit: pageSize },
         )
-        const last = Math.min(lastLedger ?? page.latestLedger, page.latestLedger)
-        const inRange = page.events.filter(({ ledger }) => lastLedger === undefined || ledger <= lastLedger)
+        const inRange = page.events.filter(({ ledger }) => ledger <= lastLedger)
         found.push(...inRange)
         if (inRange.length < page.events.length) return found
         const position = cursorPosition(page.cursor)
         if (position === undefined) throw new Error(`unreadable cursor "${page.cursor}"`)
-        if (position.windowEnd && position.ledger >= last) return found
+        if (position.windowEnd && position.ledger >= Math.min(lastLedger, page.latestLedger)) return found
         if (page.cursor === cursor) throw new Error(`the cursor did not move past "${cursor}"`)
         cursor = page.cursor
       }
@@ -109,8 +108,9 @@ async function vaultEvents(
 
 /**
  * Reads the vault's deposit and withdraw events over a ledger range from the RPC and builds the
- * reconciling export. Without `endLedger` the range runs to the latest ledger and closes with a
- * snapshot of the vault's totals; with it there is no snapshot, since the RPC serves no past state.
+ * reconciling export. Without `endLedger` the vault's totals are read first, and the range runs
+ * to the ledger of that snapshot, which closes it: a deposit landing after the read is left out
+ * of both. With `endLedger` (included) there is no snapshot, since the RPC serves no past state.
  *
  * Checks that each event starts from the shares the previous one left (no event is missing) and
  * that the last one leaves the vault's current total supply. The RPC keeps events for about seven
@@ -135,7 +135,12 @@ export async function exportVaultHistory({
   const problems: Array<string> = []
   const previous = () => rows.at(-1)
 
-  for (const event of await vaultEvents(rpc, { vault, startLedger, lastLedger: endLedger, pageSize })) {
+  const snapshot = endLedger === undefined ? await stellarYield(chainId, rpc, vault).read() : undefined
+  if (snapshot?.success === false) throw new Error(`The vault could not be read for the closing snapshot: ${snapshot.message}`)
+  const lastLedger = snapshot?.data.ledger ?? endLedger
+  if (lastLedger === undefined) throw new Error('No end ledger and no snapshot')
+
+  for (const event of await vaultEvents(rpc, { vault, startLedger, lastLedger, pageSize })) {
     if (event.contractId?.contractId() !== vault) continue
     const flow = vaultFlowOf(event.topic, event.value)
     if (flow === undefined) continue
@@ -168,10 +173,8 @@ export async function exportVaultHistory({
     })
   }
 
-  if (endLedger === undefined) {
-    const read = await stellarYield(chainId, rpc, vault).read()
-    if (!read.success) throw new Error(`The vault could not be read for the closing snapshot: ${read.message}`)
-    const { ledger, closeTime, totalShares, totalFunds } = read.data
+  if (snapshot !== undefined) {
+    const { ledger, closeTime, totalShares, totalFunds } = snapshot.data
     const last = previous()
     if (last !== undefined && last.totalSharesAfter !== totalShares) {
       problems.push(
