@@ -1,15 +1,4 @@
-import {
-  Address,
-  authorizeEntry,
-  buildAuthorizationEntryPreimage,
-  hash,
-  inspectAuthEntry,
-  Operation,
-  scValToNative,
-  StrKey,
-  xdr,
-} from '@stellar/stellar-sdk/base'
-import { Api, type Server } from '@stellar/stellar-sdk/rpc'
+import { Operation, scValToNative, StrKey, xdr } from '@stellar/stellar-sdk/base'
 
 import { succeed } from '../result.js'
 import {
@@ -21,18 +10,9 @@ import {
   type SaleState,
   type SaleView,
 } from '../sale.js'
-import {
-  contractCallOf,
-  contractCalls,
-  ENTRY_LIFETIME_LEDGERS,
-  eventsOf,
-  isRecord,
-  SIMULATION_SOURCE,
-  TOKEN_CONTRACT_REFUSALS,
-} from './contract-calls.js'
-import { passphraseOf, STELLAR_NETWORK, type StellarChainId, type StellarRpc } from './network.js'
-import { fromHex, toHex } from './signing.js'
-import { scv, simulateOperation, simulateRead } from './soroban.js'
+import { contractCallOf, contractCalls, emittedBy, eventsOf, isRecord, TOKEN_CONTRACT_REFUSALS } from './contract-calls.js'
+import type { StellarChainId, StellarRpc } from './network.js'
+import { scv } from './soroban.js'
 
 const PURCHASED_EVENT = 'purchased'
 
@@ -76,8 +56,7 @@ function coversPurchase(
 }
 
 function purchaseIn(event: xdr.ContractEvent, sale: string, buyer: string): PurchaseReceipt | undefined {
-  if (event.contractId === null) return undefined
-  if (Address.fromScAddress(xdr.ScAddress.scAddressTypeContract(event.contractId)).toString() !== sale) return undefined
+  if (!emittedBy(event, sale)) return undefined
   const { topics, data } = event.body.v0
   const [name, investor] = topics.map((topic) => scValToNative(topic))
   if (name !== PURCHASED_EVENT || investor !== buyer) return undefined
@@ -86,18 +65,13 @@ function purchaseIn(event: xdr.ContractEvent, sale: string, buyer: string): Purc
 }
 
 export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: string): Sale {
-  const passphrase = passphraseOf(STELLAR_NETWORK[chainId])
-  const { refused, contractRefusal, onChain } = contractCalls({
+  const { refused, onChain, view, prepareEntry, authorize } = contractCalls({
     chainId,
     rpc,
     contract: 'sale',
     codes: SALE_REFUSAL,
     contractRefusals: CONTRACT_REFUSALS,
   })
-
-  function simulate(server: Server, operation: xdr.Operation) {
-    return simulateOperation(server, passphrase, { source: SIMULATION_SOURCE, operation })
-  }
 
   function buyOperation(buyer: string, amount: bigint, auth: Array<xdr.SorobanAuthorizationEntry>) {
     return Operation.invokeContractFunction({
@@ -114,56 +88,26 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
         return refused(SALE_REFUSAL.INVALID_BUYER, `${buyer} is not an account address`)
       }
       return onChain(async (server) => {
-        const simulation = await simulate(server, buyOperation(buyer, amount, []))
-        if (!Api.isSimulationSuccess(simulation)) return contractRefusal(simulation.error)
-        const entries = simulation.result?.auth ?? []
-        const [entry] = entries
-        if (
-          entry === undefined ||
-          entries.length !== 1 ||
-          inspectAuthEntry(entry).address !== buyer ||
-          !coversPurchase(entry, { sale: address, buyer, amount })
-        ) {
-          return refused(SALE_REFUSAL.UNEXPECTED_AUTHORIZATION, 'The purchase did not ask the buyer for one entry covering it')
-        }
-        const expirationLedger = simulation.latestLedger + ENTRY_LIFETIME_LEDGERS
-        return succeed(
-          {
-            chainId,
-            buyer,
-            amount,
-            entry: entry.toXDR('base64'),
-            entryHash: toHex(hash(buildAuthorizationEntryPreimage(entry, expirationLedger, passphrase).toXDR())),
-            expirationLedger,
-          },
-          'Purchase prepared for the buyer to sign',
-        )
+        const prepared = await prepareEntry(server, {
+          operation: buyOperation(buyer, amount, []),
+          signer: buyer,
+          covers: (entry) => coversPurchase(entry, { sale: address, buyer, amount }),
+          unexpected: 'The purchase did not ask the buyer for one entry covering it',
+        })
+        return prepared.success
+          ? succeed({ ...prepared.data, buyer, amount }, 'Purchase prepared for the buyer to sign')
+          : prepared
       })
     },
 
-    async authorize({ prepared: { buyer, amount, entry, expirationLedger }, signature }) {
-      let signed: xdr.SorobanAuthorizationEntry
-      try {
-        signed = await authorizeEntry(
-          xdr.SorobanAuthorizationEntry.fromXDR(entry, 'base64'),
-          async () => ({ signature: fromHex(signature), publicKey: buyer }),
-          expirationLedger,
-          passphrase,
-          buyer,
-        )
-      } catch (error) {
-        return refused(SALE_REFUSAL.SIGNATURE_MISMATCH, `The signature is not of the entry: ${String(error)}`)
-      }
-      const operation = buyOperation(buyer, amount, [signed])
-      return onChain(async (server) => {
-        const simulation = await simulate(server, operation)
-        if (simulation.latestLedger >= expirationLedger) {
-          return refused(SALE_REFUSAL.ENTRY_EXPIRED, `The entry expired at ledger ${expirationLedger}`)
-        }
-        if (!Api.isSimulationSuccess(simulation)) return contractRefusal(simulation.error)
-        return succeed({ chainId, invocation: operation.toXDR('base64') }, 'Purchase authorized')
-      })
-    },
+    authorize: ({ prepared, signature }) =>
+      authorize({
+        prepared,
+        signer: prepared.buyer,
+        signature,
+        call: (auth) => buyOperation(prepared.buyer, prepared.amount, auth),
+        message: 'Purchase authorized',
+      }),
 
     purchaseReceipt({ buyer, transaction }) {
       const events = eventsOf(transaction.resultMeta)
@@ -176,17 +120,11 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
 
     read: () =>
       onChain(async (server) => {
-        const view = (method: string) =>
-          simulateRead(server, passphrase, {
-            source: SIMULATION_SOURCE,
-            operation: Operation.invokeContractFunction({ contract: address, function: method, args: [] }),
-          })
-        const [state, config, accounting, contracts] = await Promise.all([
-          view('state'),
-          view('config'),
-          view('accounting'),
-          view('contracts'),
-        ])
+        const [state, config, accounting, contracts] = await Promise.all(
+          ['state', 'config', 'accounting', 'contracts'].map((method) =>
+            view(server, Operation.invokeContractFunction({ contract: address, function: method, args: [] })),
+          ),
+        )
         const sale = saleViewOf(state, config, accounting, contracts)
         return sale === undefined
           ? refused(SALE_REFUSAL.UNEXPECTED_RESPONSE, `${address} did not answer like a sale`)

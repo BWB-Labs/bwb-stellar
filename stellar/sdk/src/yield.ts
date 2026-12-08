@@ -1,17 +1,14 @@
+import { CHAIN_REFUSAL, TOKEN_REFUSAL, type PreparedEntry, type SettledTransaction } from './contract.js'
 import { refuse, succeed, type Result } from './result.js'
-import type { PreparedEntry, SettledTransaction } from './sale.js'
 import type { StellarChainId } from './stellar/network.js'
 
 export const YIELD_REFUSAL = {
-  CHAIN_MISMATCH: 'chainMismatch',
-  CHAIN_UNAVAILABLE: 'chainUnavailable',
+  ...CHAIN_REFUSAL,
+  ...TOKEN_REFUSAL,
   INVALID_OWNER: 'invalidOwner',
   INVALID_AMOUNT: 'invalidAmount',
   UNSUPPORTED_VAULT: 'unsupportedVault',
   NOTHING_TO_WITHDRAW: 'nothingToWithdraw',
-  INSUFFICIENT_BALANCE: 'insufficientBalance',
-  BALANCE_FROZEN: 'balanceFrozen',
-  TRUSTLINE_MISSING: 'trustlineMissing',
   ENTRY_EXPIRED: 'entryExpired',
   SIGNATURE_MISMATCH: 'signatureMismatch',
   UNEXPECTED_AUTHORIZATION: 'unexpectedAuthorization',

@@ -1,5 +1,6 @@
 export * from './chains.js'
 export * from './client.js'
+export * from './contract.js'
 export * from './result.js'
 export * from './sale.js'
 export * from './stellar/network.js'

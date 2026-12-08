@@ -1,49 +1,30 @@
-import {
-  Address,
-  authorizeEntry,
-  buildAuthorizationEntryPreimage,
-  hash,
-  inspectAuthEntry,
-  Operation,
-  scValToNative,
-  StrKey,
-  xdr,
-} from '@stellar/stellar-sdk/base'
-import { Api, type Server } from '@stellar/stellar-sdk/rpc'
+import { Operation, scValToNative, StrKey, xdr } from '@stellar/stellar-sdk/base'
+import type { Server } from '@stellar/stellar-sdk/rpc'
 
-import { succeed } from '../result.js'
+import { succeed, type Result } from '../result.js'
 import {
   accruedYield,
   annualYield,
   sharePriceOf,
   YIELD_OPERATION,
   YIELD_REFUSAL,
+  type PreparedDeposit,
+  type PreparedWithdraw,
   type Reading,
   type VaultView,
   type Yield,
   type YieldReceipt,
+  type YieldRefusal,
   type YieldRefusalCode,
   type YieldStrategy,
 } from '../yield.js'
-import {
-  contractCallOf,
-  contractCalls,
-  ENTRY_LIFETIME_LEDGERS,
-  eventsOf,
-  isRecord,
-  Refused,
-  SIMULATION_SOURCE,
-  TOKEN_CONTRACT_REFUSALS,
-} from './contract-calls.js'
-import { passphraseOf, STELLAR_NETWORK, type StellarChainId, type StellarRpc } from './network.js'
-import { fromHex, toHex } from './signing.js'
-import { scv, simulateOperation, simulateRead, SorobanSimulationError } from './soroban.js'
+import { contractCallOf, contractCalls, emittedBy, eventsOf, isRecord, TOKEN_CONTRACT_REFUSALS } from './contract-calls.js'
+import type { StellarChainId, StellarRpc } from './network.js'
+import { scv, SorobanSimulationError } from './soroban.js'
 
 const VAULT_EVENT_TOPIC = 'DeFindexVault'
 /** Withdraw asks for at least 99.5% of the simulated value. */
 const MIN_OUT_PER_MILLE = 995n
-
-const CONTRACT_REFUSALS: Record<string, YieldRefusalCode> = TOKEN_CONTRACT_REFUSALS
 
 type VaultAssets = { asset: string; strategies: Array<YieldStrategy> }
 
@@ -62,10 +43,6 @@ function assetsOf(answer: unknown): VaultAssets | undefined {
   return strategies.every((strategy) => strategy !== undefined) ? { asset: set.address, strategies } : undefined
 }
 
-function isAmounts(value: unknown, amount: bigint): boolean {
-  return Array.isArray(value) && value.length === 1 && value[0] === amount
-}
-
 function coversDeposit(
   { rootInvocation }: xdr.SorobanAuthorizationEntry,
   { vault, asset, owner, amount }: { vault: string; asset: string; owner: string; amount: bigint },
@@ -78,8 +55,8 @@ function coversDeposit(
     payment?.subInvocations.length === 0 &&
     root?.contract === vault &&
     root.method === 'deposit' &&
-    isAmounts(root.args[0], amount) &&
-    isAmounts(root.args[1], amount) &&
+    singleAmount(root.args[0]) === amount &&
+    singleAmount(root.args[1]) === amount &&
     root.args[2] === owner &&
     root.args[3] === true &&
     transfer?.contract === asset &&
@@ -100,7 +77,7 @@ function coversWithdraw(
     root?.contract === vault &&
     root.method === 'withdraw' &&
     root.args[0] === shares &&
-    isAmounts(root.args[1], minAmountOut) &&
+    singleAmount(root.args[1]) === minAmountOut &&
     root.args[2] === owner
   )
 }
@@ -136,8 +113,7 @@ export function vaultFlowOf(topics: Array<xdr.ScVal>, data: xdr.ScVal): VaultFlo
 }
 
 function receiptIn(event: xdr.ContractEvent, vault: string, owner: string): YieldReceipt | undefined {
-  if (event.contractId === null) return undefined
-  if (Address.fromScAddress(xdr.ScAddress.scAddressTypeContract(event.contractId)).toString() !== vault) return undefined
+  if (!emittedBy(event, vault)) return undefined
   const { topics, data } = event.body.v0
   const flow = vaultFlowOf(topics, data)
   return flow?.account === owner ? { operation: flow.operation, amount: flow.amount, shares: flow.shares } : undefined
@@ -147,101 +123,84 @@ function singleAmount(answer: unknown): bigint | undefined {
   return Array.isArray(answer) && answer.length === 1 && typeof answer[0] === 'bigint' ? answer[0] : undefined
 }
 
+/** The vault call a deposit or a withdraw makes. */
+type VaultCall =
+  | Pick<PreparedDeposit, 'operation' | 'owner' | 'amount'>
+  | Pick<PreparedWithdraw, 'operation' | 'owner' | 'shares' | 'minAmountOut'>
+
 export function stellarYield(chainId: StellarChainId, rpc: StellarRpc, vault: string): Yield {
-  const passphrase = passphraseOf(STELLAR_NETWORK[chainId])
-  const { refused, contractRefusal, onChain } = contractCalls({
+  const { refused, onChain, view, prepareEntry, authorize } = contractCalls<YieldRefusalCode>({
     chainId,
     rpc,
     contract: 'vault',
     codes: YIELD_REFUSAL,
-    contractRefusals: CONTRACT_REFUSALS,
+    contractRefusals: TOKEN_CONTRACT_REFUSALS,
   })
 
-  function view(server: Server, method: string, args: Array<xdr.ScVal> = [], contract = vault): Promise<unknown> {
-    return simulateRead(server, passphrase, {
-      source: SIMULATION_SOURCE,
-      operation: Operation.invokeContractFunction({ contract, function: method, args }),
-    })
+  function read(server: Server, method: string, args: Array<xdr.ScVal> = [], contract = vault): Promise<unknown> {
+    return view(server, Operation.invokeContractFunction({ contract, function: method, args }))
   }
 
-  async function vaultAssets(server: Server): Promise<VaultAssets> {
+  /** The deposit or withdraw call, carrying `auth`. */
+  function invoke(call: VaultCall, auth: Array<xdr.SorobanAuthorizationEntry> = []): xdr.Operation {
+    const args =
+      call.operation === YIELD_OPERATION.DEPOSIT
+        ? [scv.vec([scv.i128(call.amount)]), scv.vec([scv.i128(call.amount)]), scv.address(call.owner), scv.bool(true)]
+        : [scv.i128(call.shares), scv.vec([scv.i128(call.minAmountOut)]), scv.address(call.owner)]
+    return Operation.invokeContractFunction({ contract: vault, function: call.operation, args, auth })
+  }
+
+  function invalidOwner(owner: string) {
+    return StrKey.isValidEd25519PublicKey(owner)
+      ? undefined
+      : refused(YIELD_REFUSAL.INVALID_OWNER, `${owner} is not an account address`)
+  }
+
+  function unexpected(method: string) {
+    return refused(YIELD_REFUSAL.UNSUPPORTED_VAULT, `${vault} did not answer ${method} like a vault`)
+  }
+
+  async function vaultAssets(server: Server): Promise<Result<VaultAssets, YieldRefusal>> {
     let answer: unknown
     try {
-      answer = await view(server, 'get_assets')
+      answer = await read(server, 'get_assets')
     } catch (error) {
       if (error instanceof SorobanSimulationError) {
-        throw new Refused(refused(YIELD_REFUSAL.UNSUPPORTED_VAULT, `${vault} did not answer like a vault: ${error.message}`))
+        return refused(YIELD_REFUSAL.UNSUPPORTED_VAULT, `${vault} did not answer like a vault: ${error.message}`)
       }
       throw error
     }
     const assets = assetsOf(answer)
-    if (assets === undefined) {
-      throw new Refused(refused(YIELD_REFUSAL.UNSUPPORTED_VAULT, `${vault} is not a vault of exactly one asset`))
-    }
-    return assets
+    return assets === undefined
+      ? refused(YIELD_REFUSAL.UNSUPPORTED_VAULT, `${vault} is not a vault of exactly one asset`)
+      : succeed(assets, 'Vault of one asset')
   }
 
-  function depositOperation(owner: string, amount: bigint, auth: Array<xdr.SorobanAuthorizationEntry>) {
-    return Operation.invokeContractFunction({
-      contract: vault,
-      function: 'deposit',
-      args: [scv.vec([scv.i128(amount)]), scv.vec([scv.i128(amount)]), scv.address(owner), scv.bool(true)],
-      auth,
-    })
+  /**
+   * Checks the vault while `reads` run. A refused check wins over whatever the reads answered or
+   * threw, as if the check had run first.
+   */
+  async function checked<T>(server: Server, reads: Promise<T>): Promise<Result<[VaultAssets, T], YieldRefusal>> {
+    reads.catch(() => undefined) // awaited below, once the check passed
+    const assets = await vaultAssets(server)
+    return assets.success ? succeed([assets.data, await reads], assets.message) : assets
   }
 
-  function withdrawArgs(owner: string, shares: bigint, minAmountOut: bigint) {
-    return [scv.i128(shares), scv.vec([scv.i128(minAmountOut)]), scv.address(owner)]
+  async function sharesOf(server: Server, owner: string): Promise<Result<bigint, YieldRefusal>> {
+    const shares = await read(server, 'balance', [scv.address(owner)])
+    return typeof shares === 'bigint' ? succeed(shares, 'Shares read') : unexpected('balance')
   }
 
-  function withdrawOperation(owner: string, shares: bigint, minAmountOut: bigint, auth: Array<xdr.SorobanAuthorizationEntry>) {
-    return Operation.invokeContractFunction({
-      contract: vault,
-      function: 'withdraw',
-      args: withdrawArgs(owner, shares, minAmountOut),
-      auth,
-    })
+  /** The owner's shares, once the vault is checked. */
+  async function checkedShares(server: Server, owner: string): Promise<Result<bigint, YieldRefusal>> {
+    const shares = await checked(server, sharesOf(server, owner))
+    return shares.success ? shares.data[1] : shares
   }
 
-  function unexpected(method: string): never {
-    throw new Refused(refused(YIELD_REFUSAL.UNSUPPORTED_VAULT, `${vault} did not answer ${method} like a vault`))
-  }
-
-  async function sharesOf(server: Server, owner: string): Promise<bigint> {
-    const shares = await view(server, 'balance', [scv.address(owner)])
-    return typeof shares === 'bigint' ? shares : unexpected('balance')
-  }
-
-  async function valueOf(server: Server, shares: bigint): Promise<bigint> {
-    if (shares === 0n) return 0n
-    const value = singleAmount(await view(server, 'get_asset_amounts_per_shares', [scv.i128(shares)]))
-    return value ?? unexpected('get_asset_amounts_per_shares')
-  }
-
-  /** Simulates the call and returns the one entry the owner signs, if it is the one `covers` expects. */
-  async function prepareEntry(
-    server: Server,
-    owner: string,
-    operation: xdr.Operation,
-    covers: (entry: xdr.SorobanAuthorizationEntry) => boolean,
-  ) {
-    const simulation = await simulateOperation(server, passphrase, { source: SIMULATION_SOURCE, operation })
-    if (!Api.isSimulationSuccess(simulation)) throw new Refused(contractRefusal(simulation.error))
-    const entries = simulation.result?.auth ?? []
-    const [entry] = entries
-    if (entry === undefined || entries.length !== 1 || inspectAuthEntry(entry).address !== owner || !covers(entry)) {
-      throw new Refused(
-        refused(YIELD_REFUSAL.UNEXPECTED_AUTHORIZATION, 'The vault did not ask the owner for one entry covering the call'),
-      )
-    }
-    const expirationLedger = simulation.latestLedger + ENTRY_LIFETIME_LEDGERS
-    return {
-      chainId,
-      owner,
-      entry: entry.toXDR('base64'),
-      entryHash: toHex(hash(buildAuthorizationEntryPreimage(entry, expirationLedger, passphrase).toXDR())),
-      expirationLedger,
-    }
+  async function valueOf(server: Server, shares: bigint): Promise<Result<bigint, YieldRefusal>> {
+    if (shares === 0n) return succeed(0n, 'No shares')
+    const value = singleAmount(await read(server, 'get_asset_amounts_per_shares', [scv.i128(shares)]))
+    return value === undefined ? unexpected('get_asset_amounts_per_shares') : succeed(value, 'Value read')
   }
 
   /**
@@ -257,69 +216,55 @@ export function stellarYield(chainId: StellarChainId, rpc: StellarRpc, vault: st
 
   return {
     deposit: async ({ owner, amount }) => {
-      if (!StrKey.isValidEd25519PublicKey(owner)) {
-        return refused(YIELD_REFUSAL.INVALID_OWNER, `${owner} is not an account address`)
-      }
+      const invalid = invalidOwner(owner)
+      if (invalid !== undefined) return invalid
       if (amount <= 0n) return refused(YIELD_REFUSAL.INVALID_AMOUNT, 'The amount must be positive')
       return onChain(async (server) => {
-        const { asset } = await vaultAssets(server)
-        const prepared = await prepareEntry(server, owner, depositOperation(owner, amount, []), (entry) =>
-          coversDeposit(entry, { vault, asset, owner, amount }),
-        )
-        return succeed({ ...prepared, operation: YIELD_OPERATION.DEPOSIT, amount }, 'Deposit prepared for the owner to sign')
+        const assets = await vaultAssets(server)
+        if (!assets.success) return assets
+        const call = { operation: YIELD_OPERATION.DEPOSIT, owner, amount }
+        const prepared = await prepareEntry(server, {
+          operation: invoke(call),
+          signer: owner,
+          covers: (entry) => coversDeposit(entry, { vault, asset: assets.data.asset, owner, amount }),
+          unexpected: 'The vault did not ask the owner for one entry covering the call',
+        })
+        return prepared.success ? succeed({ ...prepared.data, ...call }, 'Deposit prepared for the owner to sign') : prepared
       })
     },
 
     withdraw: async ({ owner }) => {
-      if (!StrKey.isValidEd25519PublicKey(owner)) {
-        return refused(YIELD_REFUSAL.INVALID_OWNER, `${owner} is not an account address`)
-      }
+      const invalid = invalidOwner(owner)
+      if (invalid !== undefined) return invalid
       return onChain(async (server) => {
-        await vaultAssets(server)
-        const shares = await sharesOf(server, owner)
-        if (shares <= 0n) return refused(YIELD_REFUSAL.NOTHING_TO_WITHDRAW, `${owner} holds no shares of ${vault}`)
+        const shares = await checkedShares(server, owner)
+        if (!shares.success) return shares
+        if (shares.data <= 0n) return refused(YIELD_REFUSAL.NOTHING_TO_WITHDRAW, `${owner} holds no shares of ${vault}`)
         // The withdraw itself, simulated with no minimum, says what it would pay now; the entry
         // the owner signs then asks for at least 99.5% of that.
-        const paid = singleAmount(await view(server, 'withdraw', withdrawArgs(owner, shares, 0n)))
-        if (paid === undefined) unexpected('withdraw')
-        const minAmountOut = (paid * MIN_OUT_PER_MILLE) / 1_000n
-        const prepared = await prepareEntry(server, owner, withdrawOperation(owner, shares, minAmountOut, []), (entry) =>
-          coversWithdraw(entry, { vault, owner, shares, minAmountOut }),
-        )
-        return succeed(
-          { ...prepared, operation: YIELD_OPERATION.WITHDRAW, shares, minAmountOut },
-          'Withdraw prepared for the owner to sign',
-        )
+        const dryRun = { operation: YIELD_OPERATION.WITHDRAW, owner, shares: shares.data, minAmountOut: 0n }
+        const paid = singleAmount(await view(server, invoke(dryRun)))
+        if (paid === undefined) return unexpected('withdraw')
+        const call = { ...dryRun, minAmountOut: (paid * MIN_OUT_PER_MILLE) / 1_000n }
+        const prepared = await prepareEntry(server, {
+          operation: invoke(call),
+          signer: owner,
+          covers: (entry) => coversWithdraw(entry, { vault, ...call }),
+          unexpected: 'The vault did not ask the owner for one entry covering the call',
+        })
+        return prepared.success ? succeed({ ...prepared.data, ...call }, 'Withdraw prepared for the owner to sign') : prepared
       })
     },
 
-    async authorize({ prepared, signature }) {
-      const { owner, entry, expirationLedger } = prepared
-      let signed: xdr.SorobanAuthorizationEntry
-      try {
-        signed = await authorizeEntry(
-          xdr.SorobanAuthorizationEntry.fromXDR(entry, 'base64'),
-          async () => ({ signature: fromHex(signature), publicKey: owner }),
-          expirationLedger,
-          passphrase,
-          owner,
-        )
-      } catch (error) {
-        return refused(YIELD_REFUSAL.SIGNATURE_MISMATCH, `The signature is not of the entry: ${String(error)}`)
-      }
-      const operation =
-        prepared.operation === YIELD_OPERATION.DEPOSIT
-          ? depositOperation(owner, prepared.amount, [signed])
-          : withdrawOperation(owner, prepared.shares, prepared.minAmountOut, [signed])
-      return onChain(async (server) => {
-        const simulation = await simulateOperation(server, passphrase, { source: SIMULATION_SOURCE, operation })
-        if (simulation.latestLedger >= expirationLedger) {
-          return refused(YIELD_REFUSAL.ENTRY_EXPIRED, `The entry expired at ledger ${expirationLedger}`)
-        }
-        if (!Api.isSimulationSuccess(simulation)) return contractRefusal(simulation.error)
-        return succeed({ chainId, invocation: operation.toXDR('base64') }, `${prepared.operation} authorized`)
-      })
-    },
+    authorize: ({ prepared, signature }) =>
+      authorize({
+        prepared,
+        signer: prepared.owner,
+        signature,
+        call: (auth) => invoke(prepared, auth),
+        message: `${prepared.operation} authorized`,
+      }),
+
     receipt({ owner, transaction }) {
       const events = eventsOf(transaction.resultMeta)
       if (events === undefined) return refused(YIELD_REFUSAL.UNREADABLE_TRANSACTION, 'The settled transaction could not be read')
@@ -328,28 +273,31 @@ export function stellarYield(chainId: StellarChainId, rpc: StellarRpc, vault: st
         ? refused(YIELD_REFUSAL.RECEIPT_NOT_FOUND, `No deposit or withdraw by ${owner} in this transaction`)
         : succeed(receipt, 'Receipt read from the vault event')
     },
+
     position: async ({ owner }) => {
-      if (!StrKey.isValidEd25519PublicKey(owner)) {
-        return refused(YIELD_REFUSAL.INVALID_OWNER, `${owner} is not an account address`)
-      }
+      const invalid = invalidOwner(owner)
+      if (invalid !== undefined) return invalid
       return onChain(async (server) => {
         const at = await reading(server)
-        await vaultAssets(server)
-        const shares = await sharesOf(server, owner)
-        return succeed({ shares, value: await valueOf(server, shares), ...at }, 'Position read from the chain')
+        const shares = await checkedShares(server, owner)
+        if (!shares.success) return shares
+        const value = await valueOf(server, shares.data)
+        return value.success
+          ? succeed({ shares: shares.data, value: value.data, ...at }, 'Position read from the chain')
+          : value
       })
     },
 
     read: () =>
       onChain(async (server) => {
         const at = await reading(server)
-        const { asset, strategies } = await vaultAssets(server)
-        const [funds, totalShares, fees, decimals] = await Promise.all([
-          view(server, 'fetch_total_managed_funds'),
-          view(server, 'total_supply'),
-          view(server, 'get_fees'),
-          view(server, 'decimals', [], asset),
-        ])
+        const reads = await checked(
+          server,
+          Promise.all(['fetch_total_managed_funds', 'total_supply', 'get_fees'].map((method) => read(server, method))),
+        )
+        if (!reads.success) return reads
+        const [{ asset, strategies }, [funds, totalShares, fees]] = reads.data
+        const decimals = await read(server, 'decimals', [], asset)
         const vaultView = vaultViewOf({ asset, strategies, funds, totalShares, fees, decimals, at })
         return vaultView === undefined
           ? refused(YIELD_REFUSAL.UNSUPPORTED_VAULT, `${vault} did not answer like a vault`)
