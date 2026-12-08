@@ -62,6 +62,11 @@ export type VaultState = {
   answers?: Record<string, Answer | ((call: ContractCall) => Answer)>
   latestLedger?: number
   closeTime?: number
+  /**
+   * Ledgers that close after each simulation, 5 seconds apart, so a later request sees a newer
+   * ledger. 0 (the default) keeps the chain at `latestLedger`.
+   */
+  ledgersPerSimulation?: number
   /** Answers to `getEvents`, one page per call; the last page repeats. A function answers with an RPC error. */
   eventPages?: Array<Array<Record<string, unknown>> | (() => unknown)>
 }
@@ -98,11 +103,14 @@ export function stubVault({
   fees = [1_000, 2_000],
   sharesValue = (shares) => (totalFunds * shares) / totalShares,
   answers = {},
-  latestLedger = LATEST_LEDGER,
-  closeTime = CLOSE_TIME,
+  latestLedger: firstLedger = LATEST_LEDGER,
+  closeTime: firstCloseTime = CLOSE_TIME,
+  ledgersPerSimulation = 0,
   eventPages = [[]],
 }: VaultState = {}) {
   const pages = [...eventPages]
+  let latestLedger = firstLedger
+  let closeTime = firstCloseTime
   const defaults: Record<string, (call: ContractCall) => Answer> = {
     get_assets: () => assetsScVal(assets),
     fetch_total_managed_funds: () =>
@@ -132,6 +140,18 @@ export function stubVault({
     get_asset_amounts_per_shares: ({ args: [shares] }) =>
       scv.vec([scv.i128(sharesValue(BigInt(scValToNative(shares as xdr.ScVal))))]),
   }
+  function simulate(params: unknown) {
+    const call = callOf(params)
+    const override = answers[call.method]
+    const answer = typeof override === 'function' ? override(call) : (override ?? defaults[call.method]?.(call))
+    if (answer === undefined) return { latestLedger, error: 'HostError: Error(WasmVm, MissingValue)', events: [] }
+    if ('contractError' in answer) {
+      return { latestLedger, error: `HostError: Error(Contract, #${answer.contractError})`, events: [] }
+    }
+    if ('raw' in answer) return { latestLedger, ...answer.raw }
+    return simulatedWith(answer, { latestLedger })
+  }
+
   return stubJsonRpc(({ method, params }) => {
     if (method === 'getNetwork') return { passphrase: Networks.TESTNET, protocolVersion: 23 }
     if (method === 'getLatestLedger') {
@@ -150,14 +170,9 @@ export function stubVault({
       }
     }
     if (method !== 'simulateTransaction') throw new Error(`Unexpected ${method}`)
-    const call = callOf(params)
-    const override = answers[call.method]
-    const answer = typeof override === 'function' ? override(call) : (override ?? defaults[call.method]?.(call))
-    if (answer === undefined) return { latestLedger, error: 'HostError: Error(WasmVm, MissingValue)', events: [] }
-    if ('contractError' in answer) {
-      return { latestLedger, error: `HostError: Error(Contract, #${answer.contractError})`, events: [] }
-    }
-    if ('raw' in answer) return { latestLedger, ...answer.raw }
-    return simulatedWith(answer, { latestLedger })
+    const simulated = simulate(params)
+    latestLedger += ledgersPerSimulation
+    closeTime += 5 * ledgersPerSimulation
+    return simulated
   })
 }

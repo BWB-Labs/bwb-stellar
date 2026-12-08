@@ -34,7 +34,10 @@ export const YIELD_OPERATION = {
 
 export type YieldOperation = (typeof YIELD_OPERATION)[keyof typeof YIELD_OPERATION]
 
-/** The ledger a read came from, and that ledger's close time in Unix seconds. */
+/**
+ * The latest ledger when a read began, and its close time in Unix seconds. The values read come
+ * from this ledger or a newer one, so the data is at least this fresh.
+ */
 export type Reading = { ledger: number; closeTime: number }
 
 type Prepared = PreparedEntry & { owner: string }

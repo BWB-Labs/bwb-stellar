@@ -150,6 +150,15 @@ describe('read', () => {
 })
 
 describe('read, continued', () => {
+  it('reports a ledger no newer than the reads it reports, while ledgers close between them', async () => {
+    stubVault({ ledgersPerSimulation: 1 })
+
+    expect(await theVault().read()).toMatchObject({
+      success: true,
+      data: { ledger: LATEST_LEDGER, closeTime: CLOSE_TIME },
+    })
+  })
+
   it('rounds the share price down', async () => {
     // 2 * 10^7 / 3 = 6_666_666.67 asset units per whole share.
     stubVault({ totalFunds: 2n, investedFunds: 0n, totalShares: 3n })
@@ -625,6 +634,15 @@ describe('position', () => {
     expect(await theVault().position({ owner: OWNER.publicKey() })).toMatchObject({
       success: true,
       data: { shares: SHARES, value: 335_999_999n, ledger: 6_000, closeTime: CLOSE_TIME + DAY },
+    })
+  })
+
+  it('reports a ledger no newer than the reads it reports, while ledgers close between them', async () => {
+    stubVault({ balance: SHARES, ledgersPerSimulation: 1 })
+
+    expect(await theVault().position({ owner: OWNER.publicKey() })).toMatchObject({
+      success: true,
+      data: { shares: SHARES, ledger: LATEST_LEDGER, closeTime: CLOSE_TIME },
     })
   })
 

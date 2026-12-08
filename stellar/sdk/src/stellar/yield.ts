@@ -244,6 +244,12 @@ export function stellarYield(chainId: StellarChainId, rpc: StellarRpc, vault: st
     }
   }
 
+  /**
+   * The latest closed ledger and its close time. Called before the reads it stamps: each read is
+   * a simulation against the ledger that is latest when it runs, which is this one or a newer
+   * one, so the stamp never claims fresher data than was read. A simulation answer carries its
+   * ledger but not that ledger's close time, so the stamp cannot be taken from the reads.
+   */
   async function reading(server: Server): Promise<Reading> {
     const { sequence, closeTime } = await server._getLatestLedger()
     return { ledger: sequence, closeTime: Number(closeTime) }
@@ -327,21 +333,22 @@ export function stellarYield(chainId: StellarChainId, rpc: StellarRpc, vault: st
         return refused(YIELD_REFUSAL.INVALID_OWNER, `${owner} is not an account address`)
       }
       return onChain(async (server) => {
+        const at = await reading(server)
         await vaultAssets(server)
-        const [shares, at] = await Promise.all([sharesOf(server, owner), reading(server)])
+        const shares = await sharesOf(server, owner)
         return succeed({ shares, value: await valueOf(server, shares), ...at }, 'Position read from the chain')
       })
     },
 
     read: () =>
       onChain(async (server) => {
+        const at = await reading(server)
         const { asset, strategies } = await vaultAssets(server)
-        const [funds, totalShares, fees, decimals, at] = await Promise.all([
+        const [funds, totalShares, fees, decimals] = await Promise.all([
           view(server, 'fetch_total_managed_funds'),
           view(server, 'total_supply'),
           view(server, 'get_fees'),
           view(server, 'decimals', [], asset),
-          reading(server),
         ])
         const vaultView = vaultViewOf({ asset, strategies, funds, totalShares, fees, decimals, at })
         return vaultView === undefined
