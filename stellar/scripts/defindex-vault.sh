@@ -33,7 +33,7 @@
 #   APR_BPS              yearly rate of the strategy in basis points (800 = 8%) (required)
 #   FIXED_APR_WASM_HASH  installed fixed_apr wasm hash, or
 #   FIXED_APR_WASM       path to a fixed_apr wasm to upload
-#                        [contracts/defindex-flow/wasm/fixed_apr_strategy.wasm, built from source]
+#                        [defindex/wasm/fixed_apr_strategy.wasm, built from source]
 #   TOKEN                existing token contract (C...), or
 #   TOKEN_CODE           asset code to issue as the test token (one is required)
 #   ISSUER               identity that issues TOKEN_CODE [bwb-testnet-issuer]
@@ -90,7 +90,7 @@ VAULT_FEE_BPS="${VAULT_FEE_BPS:-0}"
 TOKEN="${TOKEN:-}"
 TOKEN_CODE="${TOKEN_CODE:-}"
 FIXED_APR_WASM_HASH="${FIXED_APR_WASM_HASH:-}"
-FIXED_APR_WASM="${FIXED_APR_WASM:-$ROOT/contracts/defindex-flow/wasm/fixed_apr_strategy.wasm}"
+FIXED_APR_WASM="${FIXED_APR_WASM:-$ROOT/defindex/wasm/fixed_apr_strategy.wasm}"
 
 is_uint() { [[ "$1" =~ ^[0-9]+$ ]]; }
 is_contract() { [[ "$1" =~ ^C[A-Z2-7]{55}$ ]]; }
