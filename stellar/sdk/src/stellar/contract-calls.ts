@@ -37,11 +37,17 @@ export function contractCallOf(invocation: xdr.SorobanAuthorizedInvocation): Con
   }
 }
 
-/** The contract events of a settled transaction's result meta; undefined when it cannot be read. */
+/**
+ * The contract events of a settled transaction's result meta: v4 since protocol 23, v3 before
+ * it (where they sit in the Soroban meta, absent from a classic transaction). Undefined when it
+ * cannot be read.
+ */
 export function eventsOf(resultMeta: string): Array<xdr.ContractEvent> | undefined {
   try {
     const meta = xdr.TransactionMeta.fromXDR(resultMeta, 'base64')
-    return meta.type === 'v4' ? meta.v4.operations.flatMap(({ events }) => events) : undefined
+    if (meta.type === 'v4') return meta.v4.operations.flatMap(({ events }) => events)
+    if (meta.type === 'v3') return meta.v3.sorobanMeta?.events ?? []
+    return undefined
   } catch {
     return undefined
   }

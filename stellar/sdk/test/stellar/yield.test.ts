@@ -535,7 +535,26 @@ function settled(events: Array<xdr.ContractEvent>) {
   return { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: meta.toXDR('base64') }
 }
 
-const before = { total_supply_before: scv.i128(1_000_000_000n), total_managed_funds_before: scv.vec([]) }
+/** The same, in the result meta an RPC returns for a transaction settled before protocol 23. */
+function settledV3(events: Array<xdr.ContractEvent>) {
+  const meta = xdr.TransactionMeta.v3(
+    new xdr.TransactionMetaV3({
+      ext: xdr.ExtensionPoint.v0(),
+      txChangesBefore: [],
+      operations: [new xdr.OperationMeta({ changes: [] })],
+      txChangesAfter: [],
+      sorobanMeta: new xdr.SorobanTransactionMeta({
+        ext: xdr.SorobanTransactionMetaExt.v0(),
+        events,
+        returnValue: xdr.ScVal.scvVoid(),
+        diagnosticEvents: [],
+      }),
+    }),
+  )
+  return { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: meta.toXDR('base64') }
+}
+
+const before ={ total_supply_before: scv.i128(1_000_000_000n), total_managed_funds_before: scv.vec([]) }
 
 function depositEvent(owner = OWNER.publicKey(), emitter = VAULT) {
   return vaultEvent(
@@ -615,6 +634,35 @@ describe('receipt', () => {
       success: true,
       data: { operation: YIELD_OPERATION.WITHDRAW, amount: 1_016n, shares: 1_000n },
     })
+  })
+
+  it.each([
+    ['v3', settledV3],
+    ['v4', settled],
+  ])('reads the receipt from %s result meta', (_, settle) => {
+    expect(theVault().receipt({ owner: OWNER.publicKey(), transaction: settle([withdrawEvent()]) })).toMatchObject({
+      success: true,
+      data: { operation: YIELD_OPERATION.WITHDRAW, amount: 1_016n, shares: 1_000n },
+    })
+  })
+
+  it('finds no receipt in v3 result meta of a transaction without Soroban meta', () => {
+    const meta = xdr.TransactionMeta.v3(
+      new xdr.TransactionMetaV3({
+        ext: xdr.ExtensionPoint.v0(),
+        txChangesBefore: [],
+        operations: [],
+        txChangesAfter: [],
+        sorobanMeta: null,
+      }),
+    )
+
+    expect(
+      theVault().receipt({
+        owner: OWNER.publicKey(),
+        transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: meta.toXDR('base64') },
+      }),
+    ).toMatchObject({ success: false, error: { code: YIELD_REFUSAL.RECEIPT_NOT_FOUND } })
   })
 
   it('finds no receipt for another owner', () => {
