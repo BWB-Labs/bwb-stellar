@@ -50,20 +50,12 @@ fn setup() -> Setup {
     );
     mint.mint(&strategy, &(1_000_000 * UNIT)); // reward tokens the yield is paid from
 
-    let strategy_hash: BytesN<32> = env
-        .crypto()
-        .sha256(&Bytes::from_slice(&env, fixed_apr::WASM))
-        .into();
-    assert_eq!(hex(&strategy_hash), FIXED_APR_WASM_HASH);
+    assert_eq!(wasm_hash(&env, fixed_apr::WASM), FIXED_APR_WASM_HASH);
 
     // The pinned vault and factory binaries are the ones deployed on testnet.
+    assert_eq!(wasm_hash(&env, vault::WASM), VAULT_WASM_HASH);
+    assert_eq!(wasm_hash(&env, factory::WASM), FACTORY_WASM_HASH);
     let vault_hash = env.deployer().upload_contract_wasm(vault::WASM);
-    assert_eq!(hex(&vault_hash), VAULT_WASM_HASH);
-    let factory_hash: BytesN<32> = env
-        .crypto()
-        .sha256(&Bytes::from_slice(&env, factory::WASM))
-        .into();
-    assert_eq!(hex(&factory_hash), FACTORY_WASM_HASH);
 
     let factory = factory::Client::new(
         &env,
@@ -143,7 +135,8 @@ fn setup() -> Setup {
     }
 }
 
-fn hex(hash: &BytesN<32>) -> std::string::String {
+fn wasm_hash(env: &Env, wasm: &[u8]) -> std::string::String {
+    let hash: BytesN<32> = env.crypto().sha256(&Bytes::from_slice(env, wasm)).into();
     hash.to_array().iter().map(|b| format!("{b:02x}")).collect()
 }
 
