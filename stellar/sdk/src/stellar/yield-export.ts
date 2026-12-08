@@ -1,6 +1,6 @@
 import type { Api } from '@stellar/stellar-sdk/rpc'
 
-import { SHARE_UNIT, YIELD_OPERATION, type YieldOperation } from '../yield.js'
+import { sharePriceOf, YIELD_OPERATION, type YieldOperation } from '../yield.js'
 import type { StellarChainId, StellarRpc } from './network.js'
 import { stellarYield, vaultFlowOf } from './yield.js'
 
@@ -50,10 +50,6 @@ const COLUMNS = [
   'total_funds_after',
   'income',
 ] as const
-
-function priceOf(funds: bigint, shares: bigint): bigint | undefined {
-  return shares > 0n ? (funds * SHARE_UNIT) / shares : undefined
-}
 
 async function vaultEvents(
   rpc: StellarRpc,
@@ -134,7 +130,7 @@ export async function exportVaultHistory({
       address: account,
       amount,
       shares,
-      sharePrice: priceOf(totalFundsBefore, totalSharesBefore),
+      sharePrice: sharePriceOf(totalFundsBefore, totalSharesBefore),
       totalSharesBefore,
       totalFundsBefore,
       totalSharesAfter: totalSharesBefore + sign * shares,
@@ -161,7 +157,7 @@ export async function exportVaultHistory({
       address: undefined,
       amount: undefined,
       shares: undefined,
-      sharePrice: priceOf(totalFunds, totalShares),
+      sharePrice: sharePriceOf(totalFunds, totalShares),
       totalSharesBefore: totalShares,
       totalFundsBefore: totalFunds,
       totalSharesAfter: totalShares,

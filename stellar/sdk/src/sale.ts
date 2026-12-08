@@ -40,13 +40,20 @@ export const SALE_STATE = {
 
 export type SaleState = (typeof SALE_STATE)[keyof typeof SALE_STATE]
 
-export type PreparedPurchase = {
+/**
+ * An authorization entry prepared for its signer: they sign `entryHash`, which commits to
+ * `entry` and `expirationLedger` on `chainId`.
+ */
+export type PreparedEntry = {
   chainId: StellarChainId
-  buyer: string
-  amount: bigint
   entry: string
   entryHash: string
   expirationLedger: number
+}
+
+export type PreparedPurchase = PreparedEntry & {
+  buyer: string
+  amount: bigint
 }
 
 export type AuthorizedPurchase = {

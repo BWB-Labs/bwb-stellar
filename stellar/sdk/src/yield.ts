@@ -1,10 +1,8 @@
 import { refuse, succeed, type Result } from './result.js'
-import type { SettledTransaction } from './sale.js'
+import type { PreparedEntry, SettledTransaction } from './sale.js'
 import type { StellarChainId } from './stellar/network.js'
 
 export const YIELD_REFUSAL = {
-  CHAIN_NOT_CONFIGURED: 'chainNotConfigured',
-  CHAIN_NOT_SUPPORTED: 'chainNotSupported',
   CHAIN_MISMATCH: 'chainMismatch',
   CHAIN_UNAVAILABLE: 'chainUnavailable',
   INVALID_OWNER: 'invalidOwner',
@@ -38,13 +36,7 @@ export type YieldOperation = (typeof YIELD_OPERATION)[keyof typeof YIELD_OPERATI
 /** The ledger a read came from, and that ledger's close time in Unix seconds. */
 export type Reading = { ledger: number; closeTime: number }
 
-type Prepared = {
-  chainId: StellarChainId
-  owner: string
-  entry: string
-  entryHash: string
-  expirationLedger: number
-}
+type Prepared = PreparedEntry & { owner: string }
 
 export type PreparedDeposit = Prepared & { operation: typeof YIELD_OPERATION.DEPOSIT; amount: bigint }
 
@@ -114,6 +106,11 @@ export const SHARE_UNIT = 10_000_000n
 const DAY_SECONDS = 86_400
 const YEAR_SECONDS = 365 * DAY_SECONDS
 const MAX_READING_AGE_SECONDS = 2 * DAY_SECONDS
+
+/** Asset units per whole share (10^7 share units), rounded down; undefined while no share exists. */
+export function sharePriceOf(totalFunds: bigint, totalShares: bigint): bigint | undefined {
+  return totalShares > 0n ? (totalFunds * SHARE_UNIT) / totalShares : undefined
+}
 
 /**
  * Current value minus everything deposited since the last withdraw. Receipts are in the order

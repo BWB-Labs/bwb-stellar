@@ -11,57 +11,39 @@ import {
 } from '@stellar/stellar-sdk/base'
 import { Api, type Server } from '@stellar/stellar-sdk/rpc'
 
-import { refuse, succeed, type Result, type ResultError } from '../result.js'
+import { succeed } from '../result.js'
 import {
   accruedYield,
   annualYield,
-  SHARE_UNIT,
+  sharePriceOf,
   YIELD_OPERATION,
   YIELD_REFUSAL,
   type Reading,
   type VaultView,
   type Yield,
-  type YieldRefusal,
   type YieldReceipt,
   type YieldRefusalCode,
   type YieldStrategy,
 } from '../yield.js'
-import { passphraseOf, STELLAR_NETWORK, StellarChainMismatchError, type StellarChainId, type StellarRpc } from './network.js'
+import {
+  contractCallOf,
+  contractCalls,
+  ENTRY_LIFETIME_LEDGERS,
+  eventsOf,
+  isRecord,
+  Refused,
+  SIMULATION_SOURCE,
+  TOKEN_CONTRACT_REFUSALS,
+} from './contract-calls.js'
+import { passphraseOf, STELLAR_NETWORK, type StellarChainId, type StellarRpc } from './network.js'
 import { fromHex, toHex } from './signing.js'
 import { scv, simulateOperation, simulateRead, SorobanSimulationError } from './soroban.js'
 
 const VAULT_EVENT_TOPIC = 'DeFindexVault'
-const SIMULATION_SOURCE = StrKey.encodeEd25519PublicKey(new Uint8Array(32))
-const ENTRY_LIFETIME_LEDGERS = 360
 /** Withdraw asks for at least 99.5% of the simulated value. */
 const MIN_OUT_PER_MILLE = 995n
 
-const CONTRACT_REFUSALS: Record<string, YieldRefusalCode> = {
-  10: YIELD_REFUSAL.INSUFFICIENT_BALANCE,
-  11: YIELD_REFUSAL.BALANCE_FROZEN,
-  13: YIELD_REFUSAL.TRUSTLINE_MISSING,
-}
-
-function refused(code: YieldRefusalCode, message: string): ResultError<YieldRefusal> {
-  return refuse({ code }, message)
-}
-
-function contractRefusal(simulationError: string): ResultError<YieldRefusal> {
-  const [, contractCode] = simulationError.match(/Error\(Contract, #(\d+)\)/) ?? []
-  const code = contractCode === undefined ? undefined : CONTRACT_REFUSALS[contractCode]
-  return refused(code ?? YIELD_REFUSAL.CONTRACT_REFUSED, `The vault refused the call: ${simulationError}`)
-}
-
-/** Thrown inside a chain call to return a refusal from it. */
-class Refused extends Error {
-  constructor(readonly refusal: ResultError<YieldRefusal>) {
-    super(refusal.message)
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
+const CONTRACT_REFUSALS: Record<string, YieldRefusalCode> = TOKEN_CONTRACT_REFUSALS
 
 type VaultAssets = { asset: string; strategies: Array<YieldStrategy> }
 
@@ -78,19 +60,6 @@ function assetsOf(answer: unknown): VaultAssets | undefined {
       : undefined,
   )
   return strategies.every((strategy) => strategy !== undefined) ? { asset: set.address, strategies } : undefined
-}
-
-type ContractCall = { contract: string; method: string; args: Array<unknown> }
-
-function contractCallOf(invocation: xdr.SorobanAuthorizedInvocation): ContractCall | undefined {
-  const authorized = invocation.function
-  if (authorized.type !== 'sorobanAuthorizedFunctionTypeContractFn') return undefined
-  const { contractAddress, functionName, args } = authorized.contractFn
-  return {
-    contract: Address.fromScAddress(contractAddress).toString(),
-    method: functionName.toString(),
-    args: args.map((arg) => scValToNative(arg)),
-  }
 }
 
 function isAmounts(value: unknown, amount: bigint): boolean {
@@ -134,15 +103,6 @@ function coversWithdraw(
     isAmounts(root.args[1], minAmountOut) &&
     root.args[2] === owner
   )
-}
-
-function eventsOf(resultMeta: string): Array<xdr.ContractEvent> | undefined {
-  try {
-    const meta = xdr.TransactionMeta.fromXDR(resultMeta, 'base64')
-    return meta.type === 'v4' ? meta.v4.operations.flatMap(({ events }) => events) : undefined
-  } catch {
-    return undefined
-  }
 }
 
 /** A deposit or withdraw as the vault emits it, with the vault's totals just before it. */
@@ -189,6 +149,13 @@ function singleAmount(answer: unknown): bigint | undefined {
 
 export function stellarYield(chainId: StellarChainId, rpc: StellarRpc, vault: string): Yield {
   const passphrase = passphraseOf(STELLAR_NETWORK[chainId])
+  const { refused, contractRefusal, onChain } = contractCalls({
+    chainId,
+    rpc,
+    contract: 'vault',
+    codes: YIELD_REFUSAL,
+    contractRefusals: CONTRACT_REFUSALS,
+  })
 
   function view(server: Server, method: string, args: Array<xdr.ScVal> = [], contract = vault): Promise<unknown> {
     return simulateRead(server, passphrase, {
@@ -276,21 +243,6 @@ export function stellarYield(chainId: StellarChainId, rpc: StellarRpc, vault: st
   async function reading(server: Server): Promise<Reading> {
     const { sequence, closeTime } = await server._getLatestLedger()
     return { ledger: sequence, closeTime: Number(closeTime) }
-  }
-
-  async function onChain<T>(call: (server: Server) => Promise<Result<T, YieldRefusal>>): Promise<Result<T, YieldRefusal>> {
-    try {
-      return await rpc((server, served) =>
-        toHex(hash(served)) === chainId
-          ? call(server)
-          : Promise.resolve(refused(YIELD_REFUSAL.CHAIN_MISMATCH, `The client serves network "${served}", not chain ${chainId}`)),
-      )
-    } catch (error) {
-      if (error instanceof Refused) return error.refusal
-      if (error instanceof SorobanSimulationError) return contractRefusal(error.message)
-      if (error instanceof StellarChainMismatchError) return refused(YIELD_REFUSAL.CHAIN_MISMATCH, error.message)
-      return refused(YIELD_REFUSAL.CHAIN_UNAVAILABLE, `The chain did not answer: ${String(error)}`)
-    }
   }
 
   return {
@@ -420,7 +372,7 @@ function vaultViewOf({
   return {
     asset,
     assetDecimals: decimals,
-    sharePrice: totalShares > 0n ? (totalFunds * SHARE_UNIT) / totalShares : undefined,
+    sharePrice: sharePriceOf(totalFunds, totalShares),
     totalShares,
     totalFunds,
     investedFunds,
