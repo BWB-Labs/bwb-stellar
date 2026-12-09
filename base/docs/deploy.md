@@ -44,12 +44,12 @@ TOKEN_SALE_FACTORY_ADDRESS=<fábrica> forge script script/UpgradeOfferTokenSaleI
 
 O script para com erro se a nova implementação não reportar a `version()` esperada ou, quando executa a atualização, se o beacon não passar a apontar para ela.
 
-`--verify` publica o código da implementação no explorador logo depois do broadcast, como o `deploy-wizard.sh` faz. O `<chain id>` é `84532` na Base Sepolia e `8453` na Base mainnet. `ETHERSCAN_API_KEY` é a chave da API multichain da Etherscan, que serve as duas redes; uma chave antiga, só do BaseScan, é recusada. Uma implementação publicada sem verificação, ou cuja verificação falhou, é verificada à mão, sem repetir o broadcast:
+`--verify` publica o código da implementação no explorador logo depois do broadcast, com o mesmo verificador e a mesma chave do `deploy-wizard.sh`. O `<chain id>` é `84532` na Base Sepolia e `8453` na Base mainnet. `ETHERSCAN_API_KEY` é a chave da API multichain da Etherscan, que serve as duas redes; uma chave antiga, só do BaseScan, é recusada. Uma implementação publicada sem verificação, ou cuja verificação falhou, é verificada à mão, sem repetir o broadcast:
 
 ```bash
 forge verify-contract <implementação> src/OfferTokenSale.sol:OfferTokenSale \
   --chain <chain id> --rpc-url $RPC_URL --verifier etherscan \
-  --etherscan-api-key $ETHERSCAN_API_KEY --guess-constructor-args --retries 2 --watch
+  --etherscan-api-key $ETHERSCAN_API_KEY --guess-constructor-args --watch
 ```
 
 A fila do explorador pode demorar mais que o `--watch`. O comando então termina mostrando o GUID do envio, e o envio continua na fila; acompanhe-o com:
