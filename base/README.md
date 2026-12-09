@@ -44,7 +44,7 @@ graph TD
   AL[OfferSaleAllowlist]
   OTSF[OfferTokenSaleFactory]
   Sale[OfferTokenSale]
-  BRLA[(BRLA Token)]
+  Pay[(Payment Token)]
 
   Owner -->|createOfferToken| OTF
   OTF -->|deploys| Token
@@ -52,12 +52,18 @@ graph TD
   Admin -->|createOfferTokenSale| OTSF
   OTSF -->|deploys| Sale
   Sale -->|escrows| Token
-  Sale -->|requires| BRLA
-  Buyer -->|buyWithBrla| Sale
+  Sale -->|requires| Pay
+  Buyer -->|buy| Sale
   Sale -->|consumeAllocation| AL
   Sale -->|sends Offer tokens| Buyer
-  Sale -->|holds BRLA for owner| Admin
+  Sale -->|holds payment token for owner| Admin
 ```
+
+#### Payment terms of an OfferTokenSale
+
+`OfferTokenSale` accepts any ERC20 as payment token (`paymentToken`), priced in that token's base units (`pricePerToken`), with `hardCap` in the same units. While the sale is `Preparing` or `Active` and nothing has been sold (`soldTokens == 0` and `totalRaised == 0`), the owner can change all three with `updatePaymentTerms(newPaymentToken, newPricePerToken, newHardCap)`. It emits `PaymentTermsUpdated` and reverts with "Fundraising started" once a purchase is outstanding (it opens again if every buyer takes a cooling-off refund) and with "Sale not open" in `Successful` or `Failed`. The contract does not read `decimals()`; the price and hard cap must already be in the new token's base units.
+
+The allowlist stores caps as raw amounts, so every sale sharing an allowlist must use payment tokens with the same number of decimals.
 
 #### Token Distribution Flow
 ```mermaid
@@ -215,7 +221,7 @@ Run every step from `contracts/`.
      RPC_URL=https://sepolia.base.org \
      CHAIN_ID=84532 \
      DEPLOYER_ADDRESS=0xe3066D77C49efa83af1CEfDCcc9882f10B70B700 \
-     BRLA_ADDRESS=0xA8AA3b44Afb4aA219ee12Ca4CE93C2081767BfDb \
+     PAYMENT_TOKEN_ADDRESS=0xA8AA3b44Afb4aA219ee12Ca4CE93C2081767BfDb \
      CONTROLLER_ADDRESS=0x13262dD815DDF6baf0558f9d20dc3d2F879e7902 \
      ETHERSCAN_API_KEY=REPLACE_WITH_ETHERSCAN_IO_KEY \
      > .env.base-sepolia
@@ -317,7 +323,7 @@ O fluxo completo ficou assim:
 
 Na primeira parte, os endereços de contrato da BASE Testnet (Base Sepolia) estão em `configs/deployment-base-sepolia.json`.
 
-> NOTE QUE: na Base Sepolia, o `brlaToken` é o BRLA de sandbox da Avenia, e não um mock. Em mainnet ele é o BRLA real e funciona igual.
+> NOTE QUE: na Base Sepolia, o `paymentToken` é o BRLA de sandbox da Avenia, e não um mock. Em mainnet ele é o BRLA real e funciona igual.
 
 Allocations precisam ser configuradas para permitir que carteiras possam interagir com os contratos. É por isso que o `full-deplo.sh` tem essa parte:
 
@@ -440,14 +446,14 @@ Esse script acima vai usar os endereços previamente configurados sempre.
 Using deployment summary: base/configs/deployment-base-sepolia.json
 Resolved OfferTokenSaleFactory from config: <endereço OfferTokenSaleFactory>
 Resolved OfferSaleAllowlist from config: <endereço OfferSaleAllowlist>
-Resolved BRLA token from config: <endereço BRLA>
+Resolved Payment token from config: <endereço BRLA>
 Defaulting sale owner to DEPLOYER_ADDRESS: 0xe248874BD1f07F9B732c9970bF1BF51bd8AE5963
 
 ==> Preparing OfferTokenSale deployment
 Offer token:   0x38F7C324078527af3bbDa1c287fb42501B088Ec0
-BRLA token:    <endereço BRLA>
+Payment token: <endereço BRLA>
 Allowlist:     <endereço OfferSaleAllowlist>
-Price (wei):   1000000000000000000
+Price (base units): 1000000000000000000
 Sale owner:    0xe248874BD1f07F9B732c9970bF1BF51bd8AE5963
 Inventory provider: resolving after deployment
 Inventory approval signer: deployer
@@ -467,8 +473,8 @@ sale: contract OfferTokenSale 0x315B3f89D9D755cB02B348CC5AB320de088b3b9f
   OfferTokenSale deployed at: 0x315B3f89D9D755cB02B348CC5AB320de088b3b9f
   Factory used: <endereço OfferTokenSaleFactory>
   Offer token: 0x38F7C324078527af3bbDa1c287fb42501B088Ec0
-  BRLA token: <endereço BRLA>
-  BRLA per token (1e18): 1000000000000000000
+  Payment token: <endereço BRLA>
+  Price per token: 1000000000000000000
   Allowlist: <endereço OfferSaleAllowlist>
   Sale owner: 0xe248874BD1f07F9B732c9970bF1BF51bd8AE5963
 
@@ -651,14 +657,14 @@ tokensBought: uint256 40
 
 == Logs ==
   Preparing purchase via OfferTokenSale: 0xEEB9c4347C2829234F09e7536960b25d97fe01BD
-  BRLA token address: <endereço BRLA>
+  Payment token address: <endereço BRLA>
   Offer token address: 0xd0E0549087849d020Fd28E141478F0E7b7804F02
-  Requested BRLA amount: 40000000000000000000
+  Requested payment amount: 40000000000000000000
   Preview offer tokens (before slippage checks): 40
   Buyer address: 0xD7003f68C413E05F75DbC29b04DE913AF9ba88aB
-  Buyer BRLA balance: 200000000000000000000
+  Buyer payment balance: 200000000000000000000
   OfferTokenSale: 0xEEB9c4347C2829234F09e7536960b25d97fe01BD
-  BRLA spent: 40000000000000000000
+  Payment spent: 40000000000000000000
   Offer tokens received: 40
   Offer token address: 0xd0E0549087849d020Fd28E141478F0E7b7804F02
 
@@ -710,14 +716,14 @@ tokensBought: uint256 40
 
 == Logs ==
   Preparing purchase via OfferTokenSale: 0xEEB9c4347C2829234F09e7536960b25d97fe01BD
-  BRLA token address: <endereço BRLA>
+  Payment token address: <endereço BRLA>
   Offer token address: 0xd0E0549087849d020Fd28E141478F0E7b7804F02
-  Requested BRLA amount: 40000000000000000000
+  Requested payment amount: 40000000000000000000
   Preview offer tokens (before slippage checks): 40
   Buyer address: 0x22a4995ff565A2758Dbec9897FE1B664AfAD8B1c
-  Buyer BRLA balance: 200000000000000000000
+  Buyer payment balance: 200000000000000000000
   OfferTokenSale: 0xEEB9c4347C2829234F09e7536960b25d97fe01BD
-  BRLA spent: 40000000000000000000
+  Payment spent: 40000000000000000000
   Offer tokens received: 40
   Offer token address: 0xd0E0549087849d020Fd28E141478F0E7b7804F02
 
@@ -769,14 +775,14 @@ tokensBought: uint256 40
 
 == Logs ==
   Preparing purchase via OfferTokenSale: 0xEEB9c4347C2829234F09e7536960b25d97fe01BD
-  BRLA token address: <endereço BRLA>
+  Payment token address: <endereço BRLA>
   Offer token address: 0xd0E0549087849d020Fd28E141478F0E7b7804F02
-  Requested BRLA amount: 40000000000000000000
+  Requested payment amount: 40000000000000000000
   Preview offer tokens (before slippage checks): 40
   Buyer address: 0x2eaBaC745Cfe29986CeB0C8acfa9407900cA5376
-  Buyer BRLA balance: 200000000000000000000
+  Buyer payment balance: 200000000000000000000
   OfferTokenSale: 0xEEB9c4347C2829234F09e7536960b25d97fe01BD
-  BRLA spent: 40000000000000000000
+  Payment spent: 40000000000000000000
   Offer tokens received: 40
   Offer token address: 0xd0E0549087849d020Fd28E141478F0E7b7804F02
 
@@ -908,10 +914,10 @@ Enter keystore password:
 Script ran successfully.
 
 == Logs ==
-  Withdrawing BRLA from sale 0xEEB9c4347C2829234F09e7536960b25d97fe01BD
+  Withdrawing payment token from sale 0xEEB9c4347C2829234F09e7536960b25d97fe01BD
   Advisor recipient 0xD952aF32b9a85872cBA2207129dAe6d3aE43F0d5
   Amount 120000000000000000000
-  BRLA withdrawal completed
+  Payment withdrawal completed
 
 ## Setting up 1 EVM.
 
@@ -939,9 +945,9 @@ Paid: 0.0000000666492 ETH (55541 gas * 0.0012 gwei)
 
 ONCHAIN EXECUTION COMPLETE & SUCCESSFUL.
 
-Transactions saved to: base/broadcast/WithdrawOfferSaleBrla.s.sol/84532/run-latest.json
+Transactions saved to: base/broadcast/WithdrawOfferSalePayment.s.sol/84532/run-latest.json
 
-Sensitive values saved to: base/cache/WithdrawOfferSaleBrla.s.sol/84532/run-latest.json
+Sensitive values saved to: base/cache/WithdrawOfferSalePayment.s.sol/84532/run-latest.json
 
 
 ==> Releasing offer tokens to investors
@@ -996,11 +1002,11 @@ Mas em caso de haver distribuição, usa-se no lugar do endereço do recebedor, 
 [nix-shell:base/shells]$ ./create-token-distribution.sh --total-brla 120
 Using deployment summary: base/configs/deployment-base-sepolia.json
 Resolved TokenDistributorFactory from config: <endereço TokenDistributorFactory>
-Resolved BRLA token from config: <endereço BRLA>
+Resolved Payment token from config: <endereço BRLA>
 
 ==> Token distribution configuration
 Factory:      <endereço TokenDistributorFactory>
-BRLA token:   <endereço BRLA>
+Payment token: <endereço BRLA>
 Deployer:     0xe248874BD1f07F9B732c9970bF1BF51bd8AE5963
 Advisor:      0xD952aF32b9a85872cBA2207129dAe6d3aE43F0d5
 Total BRLA:   120 (120000000000000000000 wei)
@@ -1014,7 +1020,7 @@ Script ran successfully.
 == Logs ==
   TokenDistributor deployed at 0x18Eb067750AC758A6a391ddE18377078F711d522
   Funded distributor with 120000000000000000000
-  Distributed BRLA to advisor and deployer
+  Distributed payment token to advisor and deployer
   Token distribution complete
 
 ## Setting up 1 EVM.
@@ -1072,7 +1078,7 @@ Using deployment summary: base/configs/deployment-base-sepolia.json
 ==> TokenDistributorByHoldings configuration
 Factory:      <endereço TokenDistributorByHoldingsFactory>
 Offer token:  0xd0E0549087849d020Fd28E141478F0E7b7804F02
-BRLA token:   <endereço BRLA>
+Payment token: <endereço BRLA>
 Deployer:     0xe248874BD1f07F9B732c9970bF1BF51bd8AE5963
 Holders:      0xD7003f68C413E05F75DbC29b04DE913AF9ba88aB 0x22a4995ff565A2758Dbec9897FE1B664AfAD8B1c 0x2eaBaC745Cfe29986CeB0C8acfa9407900cA5376
 Total BRLA:   120 (120000000000000000000 wei)
@@ -1085,13 +1091,13 @@ Script ran successfully.
 
 == Logs ==
   TokenDistributorByHoldings deployed at: 0x2B6c4f76BA639c6D4d7996bcee02c667B8dA436A
-  Funded distributor with 120000000000000000000 wei BRLA
+  Funded distributor with 120000000000000000000 base units
   Holder 0xD7003f68C413E05F75DbC29b04DE913AF9ba88aB
-  Distributed BRLA (wei) 40000000000000000000
+  Distributed payment token (base units) 40000000000000000000
   Holder 0x22a4995ff565A2758Dbec9897FE1B664AfAD8B1c
-  Distributed BRLA (wei) 40000000000000000000
+  Distributed payment token (base units) 40000000000000000000
   Holder 0x2eaBaC745Cfe29986CeB0C8acfa9407900cA5376
-  Distributed BRLA (wei) 40000000000000000000
+  Distributed payment token (base units) 40000000000000000000
   Equal distribution across holders: true
 
 ## Setting up 1 EVM.
