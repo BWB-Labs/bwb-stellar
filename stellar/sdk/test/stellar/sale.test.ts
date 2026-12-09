@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import {
-  Address,
   buildAuthorizationEntryPreimage,
   hash,
   Keypair,
@@ -17,9 +16,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CHAIN_ID, createBwbSdk, SALE_REFUSAL, SALE_STATE, type PreparedPurchase, type Sale, type StellarChainId } from '../../src/index.js'
 import { connect, NETWORK, type Network } from '../../src/stellar/network.js'
 import { createRelay } from '../../src/stellar/relay.js'
-import { fromHex, keypairSigner, toHex } from '../../src/stellar/signing.js'
+import { keypairSigner, toHex } from '../../src/stellar/signing.js'
 import { scv } from '../../src/stellar/soroban.js'
 import { accountEntry, RPC_URL, stubChain, stubJsonRpc } from './support/chain.js'
+import { contractCall, entryFor, LATEST_LEDGER, signatureOver, signatureOverEntry, simulatedWith } from './support/soroban.js'
 
 const RECEIPT_BUYER = 'GBW4N3ZYILVVU3R7B4ONAEMZS7PN6FTGD4OIY2ROPTK4CKHAHPU6JEJM'
 const RECEIPT = readFileSync(join(import.meta.dirname, 'fixtures/purchase-meta.xdr'), 'utf8').trim()
@@ -28,53 +28,22 @@ const SALE = 'CDN3QJI4KSAULT4I7TQ5PO5SBPDPW3VIUDOAGUFVHUHKLLEZZUYHV4AC'
 const USDC = 'CCTIP7NU7SLPRO3CL5FXW7BSPZGSTQUZFE44SNVSV6ZBRDPC5Z2JILBM'
 const BUYER = Keypair.random()
 const AMOUNT = 300_000_000n
-const LATEST_LEDGER = 5_000
 const EXPIRATION_LEDGER = 5_360
-
-function contractCall(contract: string, method: string, args: Array<xdr.ScVal>) {
-  return xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
-    new xdr.InvokeContractArgs({
-      contractAddress: Address.fromString(contract).toScAddress(),
-      functionName: method,
-      args,
-    }),
-  )
-}
 
 function purchaseEntry({
   recipient = SALE,
   buyer = BUYER.publicKey(),
   signer = BUYER.publicKey(),
 }: { recipient?: string; buyer?: string; signer?: string } = {}) {
-  return new xdr.SorobanAuthorizationEntry({
-    credentials: xdr.SorobanCredentials.sorobanCredentialsAddressV2(
-      new xdr.SorobanAddressCredentials({
-        address: Address.fromString(signer).toScAddress(),
-        nonce: 7n,
-        signatureExpirationLedger: 0,
-        signature: xdr.ScVal.scvVoid(),
-      }),
-    ),
-    rootInvocation: new xdr.SorobanAuthorizedInvocation({
-      function: contractCall(SALE, 'buy', [scv.address(buyer), scv.i128(AMOUNT)]),
-      subInvocations: [
-        new xdr.SorobanAuthorizedInvocation({
-          function: contractCall(USDC, 'transfer', [scv.address(buyer), scv.address(recipient), scv.i128(AMOUNT)]),
-          subInvocations: [],
-        }),
-      ],
-    }),
-  })
+  return entryFor(
+    contractCall(SALE, 'buy', [scv.address(buyer), scv.i128(AMOUNT)]),
+    [contractCall(USDC, 'transfer', [scv.address(buyer), scv.address(recipient), scv.i128(AMOUNT)])],
+    signer,
+  )
 }
 
-function simulated(auth: Array<xdr.SorobanAuthorizationEntry>, latestLedger = LATEST_LEDGER, resourceFee = '500') {
-  return {
-    latestLedger,
-    minResourceFee: resourceFee,
-    transactionData: new SorobanDataBuilder().setResourceFee(resourceFee).build().toXDR('base64'),
-    results: [{ xdr: xdr.ScVal.scvVoid().toXDR('base64'), auth: auth.map((entry) => entry.toXDR('base64')) }],
-    events: [],
-  }
+function simulated(auth: Array<xdr.SorobanAuthorizationEntry>, latestLedger?: number, resourceFee?: string) {
+  return simulatedWith(xdr.ScVal.scvVoid(), { auth, latestLedger, resourceFee })
 }
 
 function stubSimulation(answer: Record<string, unknown>, passphrase: string = Networks.TESTNET) {
@@ -89,10 +58,6 @@ function theSale(address = SALE, chainId: StellarChainId = CHAIN_ID.STELLAR_TEST
   const client = createBwbSdk({ chains: { [chainId]: { rpc: rpc(network) } } }).select(chainId)
   if (!client.success) throw new Error(client.message)
   return client.data.sale({ address })
-}
-
-function signatureOver(entryHash: string, key = BUYER): string {
-  return `0x${toHex(key.sign(fromHex(entryHash)))}`
 }
 
 async function prepared(): Promise<PreparedPurchase> {
@@ -233,7 +198,7 @@ describe('authorize', () => {
     const purchase = await prepared()
 
     expect(
-      await theSale().authorize({ prepared: purchase, signature: signatureOver(purchase.entryHash, Keypair.random()) }),
+      await theSale().authorize({ prepared: purchase, signature: signatureOver(Keypair.random(), purchase.entryHash) }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.SIGNATURE_MISMATCH } })
   })
 
@@ -241,7 +206,7 @@ describe('authorize', () => {
     const purchase = await prepared()
 
     expect(
-      await theSale().authorize({ prepared: purchase, signature: signatureOver('ab'.repeat(32)) }),
+      await theSale().authorize({ prepared: purchase, signature: signatureOver(BUYER, 'ab'.repeat(32)) }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.SIGNATURE_MISMATCH } })
   })
 
@@ -249,7 +214,7 @@ describe('authorize', () => {
     const purchase = await prepared()
     const requests = stubSimulation(simulated([]))
 
-    const authorized = await theSale().authorize({ prepared: purchase, signature: signatureOver(purchase.entryHash) })
+    const authorized = await theSale().authorize({ prepared: purchase, signature: signatureOver(BUYER, purchase.entryHash) })
 
     const simulation = requests.find(({ method }) => method === 'simulateTransaction')
     const [entry] = simulatedEntries(simulation?.params)
@@ -261,7 +226,7 @@ describe('authorize', () => {
   it('assembles the transaction with the resources the signed simulation reports', async () => {
     const purchase = await prepared()
     stubSimulation(simulated([]))
-    const authorized = await theSale().authorize({ prepared: purchase, signature: signatureOver(purchase.entryHash) })
+    const authorized = await theSale().authorize({ prepared: purchase, signature: signatureOver(BUYER, purchase.entryHash) })
     if (!authorized.success) throw new Error(authorized.message)
     const channel = Keypair.random()
     stubChain({ accounts: [accountEntry(channel.publicKey(), 7n)], simulated: simulated([], LATEST_LEDGER, '91234') })
@@ -286,7 +251,7 @@ describe('authorize', () => {
     stubSimulation(simulated([], EXPIRATION_LEDGER))
 
     expect(
-      await theSale().authorize({ prepared: purchase, signature: signatureOver(purchase.entryHash) }),
+      await theSale().authorize({ prepared: purchase, signature: signatureOver(BUYER, purchase.entryHash) }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.ENTRY_EXPIRED } })
   })
 
@@ -295,8 +260,29 @@ describe('authorize', () => {
     stubSimulation({ latestLedger: LATEST_LEDGER, error: 'HostError: Error(Contract, #6207)', events: [] })
 
     expect(
-      await theSale().authorize({ prepared: purchase, signature: signatureOver(purchase.entryHash) }),
+      await theSale().authorize({ prepared: purchase, signature: signatureOver(BUYER, purchase.entryHash) }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.EXCEEDS_SUPPLY } })
+  })
+})
+
+describe('authorize, with a prepared purchase changed after buy returned it', () => {
+  const OTHER_BUYER = Keypair.random()
+
+  it.each([
+    ['another amount', { amount: AMOUNT * 2n }, BUYER],
+    ['another buyer', { buyer: OTHER_BUYER.publicKey() }, OTHER_BUYER],
+    ['the entry of another call', { entry: purchaseEntry({ recipient: USDC }).toXDR('base64') }, BUYER],
+  ] as const)('refuses %s, whose entry does not cover the purchase, without simulating it', async (_, tampering, signer) => {
+    const purchase = { ...(await prepared()), ...tampering }
+    const requests = stubSimulation(simulated([]))
+
+    const authorized = await theSale().authorize({
+      prepared: purchase,
+      signature: signatureOverEntry(signer, purchase.entry, purchase.expirationLedger),
+    })
+
+    expect(authorized).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION } })
+    expect(requests.filter(({ method }) => method === 'simulateTransaction')).toEqual([])
   })
 })
 

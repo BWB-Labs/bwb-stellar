@@ -1,6 +1,6 @@
 {
   "name": "@bwb-labs/sdk",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "BWB's integrations SDK: one sale interface with a strategy per chain, plus the Stellar transaction layer for wallets, sponsored reserves, relayed envelopes, treasury multisigs and offering deployment",
   "license": "Apache-2.0",
   "repository": {
@@ -25,7 +25,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "yield-export": "bun scripts/yield-export.ts",
+    "yield-demo": "bun scripts/yield-demo.ts"
   },
   "peerDependencies": {
     "@stellar/stellar-sdk": "^17.4.0"

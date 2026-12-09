@@ -34,20 +34,15 @@ CTOR_ARGS=("$@")
 
 NETWORK="${NETWORK:-testnet}"
 case "$NETWORK" in
-  testnet)
-    EXPLORER="https://stellar.expert/explorer/testnet"
-    HORIZON="https://horizon-testnet.stellar.org"
-    ;;
-  mainnet|public)
-    EXPLORER="https://stellar.expert/explorer/public"
-    HORIZON="https://horizon.stellar.org"
-    ;;
+  testnet) HORIZON="https://horizon-testnet.stellar.org" ;;
+  mainnet|public) HORIZON="https://horizon.stellar.org" ;;
   *) echo "unknown network: $NETWORK" >&2; exit 1 ;;
 esac
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=lib/offering.sh
 source "$ROOT/scripts/lib/offering.sh"
+EXPLORER="$(network_explorer "$NETWORK")"
 resolve_source "$NETWORK"
 
 OFFERING="${OFFERING:-}"
@@ -73,17 +68,6 @@ MANIFEST="$ROOT/deployments/$NETWORK.json"
 WASM="$ROOT/target/wasm32v1-none/release/${CRATE//-/_}.wasm"
 ERR="$(mktemp)"
 trap 'rm -f "$ERR"' EXIT
-
-# Run a CLI command, keeping stdout; on failure, show what the CLI said.
-cli() {
-  local out
-  if ! out="$("$@" 2>"$ERR")"; then
-    echo "command failed: $*" >&2
-    cat "$ERR" >&2
-    exit 1
-  fi
-  printf '%s\n' "$out"
-}
 
 cd "$ROOT"
 
@@ -227,7 +211,7 @@ DEPLOYED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 RUSTC="$(rustc --version | awk '{print $2}')"
 CLI="$(stellar --version | head -n1 | awk '{print $2}')"
 SDK="$(grep -A1 '^name = "soroban-sdk"$' Cargo.lock | awk -F'"' '/version/{print $2}')"
-PASSPHRASE="$(stellar network ls --long 2>/dev/null | awk -v n="$NETWORK" '/^Name: /{found=($2==n)} found && /^Network passphrase: /{sub(/^Network passphrase: /,"");print;exit}')"
+PASSPHRASE="$(network_passphrase "$NETWORK")"
 
 echo ">> writing $MANIFEST"
 mkdir -p "$(dirname "$MANIFEST")"

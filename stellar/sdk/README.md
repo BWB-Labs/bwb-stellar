@@ -14,6 +14,7 @@ Balance and payment reads are not part of this release.
 | [`relay`](src/stellar/relay.ts) | `createRelay`, `RELAY_FAILURE` | `submitAsPlatform` for envelopes only platform keys sign; `prepareForSigners` and `submitSigned` for envelopes users or officers sign. Every envelope is sourced from a channel and fee-bumped by the sponsor. |
 | [`treasury`](src/stellar/treasury.ts) | `treasuryCreationOperations`, `signerChangeOperations`, `readSignerSet` | An organization's treasury is a native multisig: its officers are its signers, at one threshold, with the master key disabled. |
 | [`offering`](src/stellar/offering.ts) | `offeringTerms`, `deploymentDigest`, `deploymentOperation`, `isStepApplied`, `DEPLOYMENT_STEPS` | Derives an offering's contract addresses, the digest its officers sign, and the four deployment steps: token, sale, allowlist grant and activation. |
+| [`yield`](src/yield.ts) | `client.yield({ vault })`, `accruedYield`, `annualYield`, `YIELD_REFUSAL` | Deposits into and withdraws all from a yield vault with one signature each, and reads position, share price and rate. See [Earning yield](#earning-yield). |
 | [`soroban`](src/stellar/soroban.ts) | `createContractOperation`, `invokeContractOperation`, `prepareSorobanTransaction`, `simulateRead`, `contractExists`, `scv` | Contract calls: simulation, resource assembly and read-only views. |
 
 Every function that can fail for an expected reason returns a `Result`: `{ success: true, data }` or `{ success: false, error: { code } }`. The relay's codes are:
@@ -86,6 +87,62 @@ const receipt = sale.purchaseReceipt({ buyer, transaction: { chainId: CHAIN_ID.S
 | `unexpectedAuthorization` | The simulation asked for something other than one entry covering this purchase |
 | `purchaseNotFound` | The settled transaction holds no purchase by this buyer in this sale |
 | `contractRefused` | The contract refused for another reason; the message carries its error |
+
+## Earning yield
+
+The yield module puts an amount from the investor's wallet into a yield vault and takes it all back out, each time with one signature from the investor. The interface names no provider; the Stellar implementation talks to a [DeFindex](https://docs.defindex.io) vault of one asset by calling the vault contract directly. It follows the sale's steps: prepare, the owner signs the entry hash, authorize, relay.
+
+```ts
+const client = bwb.select(CHAIN_ID.STELLAR_TESTNET)
+if (!client.success) return client
+const vault = client.data.yield({ vault: vaultAddress })
+
+const view = await vault.read() // asset, sharePrice, totalFunds, fees, strategies, paused, ledger, closeTime
+const prepared = await vault.deposit({ owner, amount }) // the app chooses the amount
+if (!prepared.success) return prepared
+// The owner signs prepared.data.entryHash with their wallet.
+const authorized = await vault.authorize({ prepared: prepared.data, signature })
+if (!authorized.success) return authorized
+// Relay authorized.data.invocation from a channel under the sponsor's fee-bump, then:
+const receipt = vault.receipt({ owner, transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta } })
+
+const position = await vault.position({ owner }) // shares and their value now
+const earned = vault.accruedYield({ value: position.data.value, receipts }) // may be negative
+const rate = vault.annualYield({ from: aDayOrMoreAgo, to: today }) // 0.08 is 8% a year
+
+const out = await vault.withdraw({ owner }) // always burns every share the owner holds
+```
+
+- `deposit` asks for exactly the amount; `withdraw` has no amount and sets a minimum out 0.5% below what the withdraw pays when simulated (with no minimum) just before.
+- Amounts are integers in the asset's smallest unit. Shares have 7 decimals; `sharePrice` is asset units per whole share (10^7 share units), rounded down.
+- Every read carries a `ledger` and its `closeTime`: the latest ledger when the read began. Its values come from that ledger or one a few seconds newer, never older, so the stamp never makes data look fresher than it is.
+- `accruedYield` is the current value minus everything deposited since the last withdraw; the app keeps the receipts. `annualYield` compounds the change between two share-price readings and refuses readings less than a day apart (`historyTooShort`) or a newer one more than 48 hours old, or with a close time or `now` that is not a finite number (`staleReading`), and a reading without a share price, from a vault with no shares (`noSharePrice`). Store the share price once a day to feed it.
+- DeFindex pauses strategies, not vaults. The SDK applies no rule for a paused strategy: deposits and withdrawals go through, and `paused` is true in `read()` when any strategy is paused. A deposit made then stays idle in the vault.
+
+Refusals are the sale's chain, signature, balance and `contractRefused` codes, plus `invalidOwner`, `invalidAmount`, `unsupportedVault` (not a vault, more than one asset, or an asset whose decimals cannot be read), `nothingToWithdraw`, `receiptNotFound`, `historyTooShort`, `staleReading` and `noSharePrice`.
+
+### Testnet vault
+
+[`scripts/defindex-vault.sh`](../scripts/defindex-vault.sh) creates the vault the module points at and records it as `defindex-vault` in `deployments/<network>.json`; `--help` lists its settings and `--dry-run` prints every command without sending one. Three things to know before running it:
+
+- DeFindex's `fixed_apr` strategy is not installed on testnet. A build from `strategies/fixed_apr` in [defindex-io/stellar-contracts](https://github.com/defindex-io/stellar-contracts) is committed in `stellar/defindex/wasm/` (how it was built is in that crate's `src/lib.rs`); the script uploads it by default, or another file given as `FIXED_APR_WASM`.
+- A vault's first deposit stays idle even with `invest: true`, because the vault invests new deposits in the ratio already invested, which is zero. The script's last step has the manager `rebalance` the first deposit into the strategy, so later deposits go straight in.
+- The strategy credits yield only when someone calls its `harvest(from)`, which needs no authorization. The share price rises after each harvest, not continuously.
+
+### Reconciliation export
+
+`bun run yield-export` reads the vault's `deposit` and `withdraw` events from the RPC over a ledger range and writes a CSV that reconciles shares, underlying value, deposits, withdrawals and income (SCF D6, criterion 2):
+
+```bash
+bun run yield-export --start-ledger 1234567 --out yield-export.csv   # vault from deployments/testnet.json
+bun run yield-export --start-ledger 1234567 --end-ledger 1240000 --vault C... --rpc https://...
+```
+
+Each event carries the vault's total shares and total funds just before it, so each row has the share price the event ran at and the totals before and after it. Without `--end-ledger` the vault's totals are read first and the range runs to the ledger of that read, ending with a `snapshot` row of those totals (a flow landing after the read is left out of both); the RPC serves no past state, so a closed range (`--end-ledger` included) has no snapshot. `income` is the change in total funds since the previous row that no deposit or withdraw explains: the yield harvested in between, net of fees.
+
+The export checks that every event starts from the shares the previous one left and that the last one leaves the vault's current total supply, so shares minted minus shares burned equals the supply. It prints the summary and any break to stderr and exits 1 when the rows do not reconcile. The vault's first deposit mints 1,000 shares to the vault itself (DeFindex's minimum liquidity); the event counts them, so they reconcile. Rows hold ledger, time, transaction, account address and amounts, nothing else.
+
+The RPC keeps events for about seven days. Run the export within a week of the flow and commit the CSV with the evidence.
 
 ## Usage
 

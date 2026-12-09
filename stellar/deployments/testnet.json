@@ -496,6 +496,66 @@
       "explorer": {
         "contract": "https://stellar.expert/explorer/testnet/contract/CCW4PRV5CXNVX3NBPXL5GJ4AEGRNCGQAE3TYBXXK3E6E3HPR3DTXNJGY"
       }
+    },
+    "yield-token": {
+      "what": "Test token of the DeFindex yield vault (X2): a Stellar Asset Contract issued by us. Not a real asset.",
+      "contract_id": "CB2Q525HQYXLZZNF2P6FCFASGVUTY26PS6VSDVZGVB6ZKQSKR2SUOP5N",
+      "asset": "tBRL:GCNVKLDVCW2UIVIOZVDB26E4SH4VP4KPKTQV4QY3WHIBBY4ROCLSJDIZ",
+      "issue_txs": [
+        "122484202bab5765ea4c61e92608561faea418afaac50d0ae6f7800fa89a906e",
+        "93fee36185b5e88fe99b26f674fa6261068cfe0ac6582c97bc7ff661ade48cf5"
+      ],
+      "explorer": {
+        "contract": "https://stellar.expert/explorer/testnet/contract/CB2Q525HQYXLZZNF2P6FCFASGVUTY26PS6VSDVZGVB6ZKQSKR2SUOP5N"
+      }
+    },
+    "defindex-fixed-apr-strategy": {
+      "what": "DeFindex fixed_apr strategy (defindex-io/stellar-contracts, strategies/fixed_apr); pays yield from tokens we fund.",
+      "contract_id": "CA7OPDLT2WOJLO6CPKFPRVUIVXPSXSOJXUTDQKMXQFLXTF7LIT4CJXQV",
+      "wasm_hash": "043ac0956bb877d21b63fe3c2c3bc2a2c7e471780c578dc75a1cd090dffa9e3e",
+      "deploy_tx": "8a4c48df5670d71099cc43fc6565a5bdb85faf7884ae80c060684c4f060f5021",
+      "deployer": "GABDEXIHWESSJFO64VR2GUVZ25JDTTNWEMF3EFPC7Z5I5QMVOFQDYENI",
+      "deployed_at": "2026-12-08T19:03:30Z",
+      "constructor_args": [
+        "--asset",
+        "CB2Q525HQYXLZZNF2P6FCFASGVUTY26PS6VSDVZGVB6ZKQSKR2SUOP5N",
+        "--init_args",
+        "[{\"u32\":1440}]"
+      ],
+      "apr_bps": 1440,
+      "reward_funded": {
+        "amount": "1000000000",
+        "from": "GABDEXIHWESSJFO64VR2GUVZ25JDTTNWEMF3EFPC7Z5I5QMVOFQDYENI",
+        "tx": "25992ec29d424ff8ca102326568709df2715c8ad4b69190ebd8c686b22208add"
+      },
+      "explorer": {
+        "contract": "https://stellar.expert/explorer/testnet/contract/CA7OPDLT2WOJLO6CPKFPRVUIVXPSXSOJXUTDQKMXQFLXTF7LIT4CJXQV",
+        "tx": "https://stellar.expert/explorer/testnet/tx/8a4c48df5670d71099cc43fc6565a5bdb85faf7884ae80c060684c4f060f5021"
+      }
+    },
+    "defindex-vault": {
+      "what": "DeFindex vault over the yield token with the fixed_apr strategy, created through the DeFindex factory.",
+      "contract_id": "CAMV4L46ANKA256OT55JWQISH63OYEY2FUO5DA3VV7U3X57HAH642WTN",
+      "factory": "CDSCWE4GLNBYYTES2OCYDFQA2LLY4RBIAX6ZI32VSUXD7GO6HRPO4A32",
+      "create_tx": "01e5f080a8bdb5f698aafbbc54a6e145c4a72635c84fa8d4ea1709a1313aaae0",
+      "created_at": "2026-12-08T19:03:30Z",
+      "roles": {
+        "0": "GABDEXIHWESSJFO64VR2GUVZ25JDTTNWEMF3EFPC7Z5I5QMVOFQDYENI",
+        "1": "GABDEXIHWESSJFO64VR2GUVZ25JDTTNWEMF3EFPC7Z5I5QMVOFQDYENI",
+        "2": "GABDEXIHWESSJFO64VR2GUVZ25JDTTNWEMF3EFPC7Z5I5QMVOFQDYENI",
+        "3": "GABDEXIHWESSJFO64VR2GUVZ25JDTTNWEMF3EFPC7Z5I5QMVOFQDYENI"
+      },
+      "vault_fee_bps": 0,
+      "upgradable": false,
+      "first_deposit": {
+        "amount": "10000000",
+        "from": "GABDEXIHWESSJFO64VR2GUVZ25JDTTNWEMF3EFPC7Z5I5QMVOFQDYENI"
+      },
+      "invest_tx": "c3a11e697355231101e6d31b2424c2d43428719184123b44b3cb5fb0a2b507b2",
+      "explorer": {
+        "contract": "https://stellar.expert/explorer/testnet/contract/CAMV4L46ANKA256OT55JWQISH63OYEY2FUO5DA3VV7U3X57HAH642WTN",
+        "tx": "https://stellar.expert/explorer/testnet/tx/01e5f080a8bdb5f698aafbbc54a6e145c4a72635c84fa8d4ea1709a1313aaae0"
+      }
     }
   }
 }
