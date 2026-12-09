@@ -1,0 +1,4 @@
+# Safe batches and buyer lists are generated from on-chain reads and stay local: this repository is public.
+safe-batch-*.json
+!safe-batch-set-controllers.json
+allowlist-buyers-*.json
