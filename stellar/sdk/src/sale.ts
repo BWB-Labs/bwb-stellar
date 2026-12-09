@@ -1,4 +1,4 @@
-import { CHAIN_REFUSAL, TOKEN_REFUSAL, type PreparedEntry, type SettledTransaction } from './contract.js'
+import { CHAIN_REFUSAL, TOKEN_REFUSAL, type PreparedEntry, type SettledTransaction } from './chain-call.js'
 import type { Result } from './result.js'
 import type { StellarChainId } from './stellar/network.js'
 

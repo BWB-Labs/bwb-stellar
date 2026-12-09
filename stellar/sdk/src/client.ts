@@ -1,5 +1,5 @@
 import type { ChainId } from './chains.js'
-import { CHAIN_REFUSAL, type ChainRefusal } from './contract.js'
+import { CHAIN_REFUSAL, type ChainRefusal } from './chain-call.js'
 import { refuse, succeed, type Result } from './result.js'
 import type { Sale, SaleRefusal } from './sale.js'
 import { isStellarChainId, type StellarChainId, type StellarRpc } from './stellar/network.js'

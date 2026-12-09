@@ -10,7 +10,7 @@ import {
 } from '@stellar/stellar-sdk/base'
 import { Api, type Server } from '@stellar/stellar-sdk/rpc'
 
-import { TOKEN_REFUSAL, type PreparedEntry } from '../contract.js'
+import { TOKEN_REFUSAL, type PreparedEntry } from '../chain-call.js'
 import { refuse, succeed, type Result, type ResultError } from '../result.js'
 import { passphraseOf, STELLAR_NETWORK, StellarChainMismatchError, type StellarChainId, type StellarRpc } from './network.js'
 import { fromHex, toHex } from './signing.js'
