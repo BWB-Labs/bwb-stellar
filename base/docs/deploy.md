@@ -37,10 +37,26 @@ Endereços de produção:
 `script/UpgradeOfferTokenSaleImplementation.s.sol` publica uma nova implementação de `OfferTokenSale` e prepara a atualização do beacon da `OfferTokenSaleFactory`, o que atualiza todas as vendas já criadas. Exige `TOKEN_SALE_FACTORY_ADDRESS`. Sempre imprime o endereço da nova implementação e o calldata de `upgradeImplementation(impl)`, para enviar de um Safe que seja dono da fábrica. Com `EXECUTE_UPGRADE=true` o script também chama `upgradeImplementation`; use isso só em sandbox/staging, onde quem faz o broadcast é o dono da fábrica.
 
 ```
-TOKEN_SALE_FACTORY_ADDRESS=<fábrica> forge script script/UpgradeOfferTokenSaleImplementation.s.sol:UpgradeOfferTokenSaleImplementation --rpc-url $RPC_URL --broadcast
+TOKEN_SALE_FACTORY_ADDRESS=<fábrica> forge script script/UpgradeOfferTokenSaleImplementation.s.sol:UpgradeOfferTokenSaleImplementation \
+  --rpc-url $RPC_URL --chain <chain id> --broadcast \
+  --verify --verifier etherscan --etherscan-api-key $ETHERSCAN_API_KEY --retries 2
 ```
 
 O script para com erro se a nova implementação não reportar a `version()` esperada ou, quando executa a atualização, se o beacon não passar a apontar para ela.
+
+`--verify` publica o código da implementação no explorador logo depois do broadcast, como o `deploy-wizard.sh` faz. O `<chain id>` é `84532` na Base Sepolia e `8453` na Base mainnet. `ETHERSCAN_API_KEY` é a chave da API multichain da Etherscan, que serve as duas redes; uma chave antiga, só do BaseScan, é recusada. Uma implementação publicada sem verificação, ou cuja verificação falhou, é verificada à mão, sem repetir o broadcast:
+
+```bash
+forge verify-contract <implementação> src/OfferTokenSale.sol:OfferTokenSale \
+  --chain <chain id> --rpc-url $RPC_URL --verifier etherscan \
+  --etherscan-api-key $ETHERSCAN_API_KEY --guess-constructor-args --retries 2 --watch
+```
+
+A fila do explorador pode demorar mais que o `--watch`. O comando então termina mostrando o GUID do envio, e o envio continua na fila; acompanhe-o com:
+
+```bash
+forge verify-check <guid> --chain <chain id> --etherscan-api-key $ETHERSCAN_API_KEY
+```
 
 ### Janela da versão 1.1.0
 
