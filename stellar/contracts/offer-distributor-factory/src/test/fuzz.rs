@@ -12,7 +12,7 @@ use soroban_sdk::{
     Address, BytesN, Env,
 };
 
-use super::{err, setup_in, Setup};
+use super::{code, deployment_failed, err, setup_in, Setup};
 use crate::FactoryError;
 
 /// A factory in an environment that writes no snapshot when dropped, which
@@ -26,25 +26,41 @@ fn fuzz_setup<'a>() -> Setup<'a> {
 /// An account passed to or calling `create`: a fresh one or one of the
 /// parties the factory already knows.
 #[derive(Clone, Copy, Debug)]
-pub enum Party {
+enum Party {
     Fresh,
     Owner,
     Platform,
     HotKey,
     Factory,
-    /// The hot key after the owner removed it as deployer.
-    RemovedDeployer,
 }
 
 impl Party {
-    pub fn address(self, s: &Setup) -> Address {
+    fn address(self, s: &Setup) -> Address {
         match self {
             Party::Fresh => Address::generate(&s.e),
             Party::Owner => s.owner.clone(),
             Party::Platform => s.platform.clone(),
             Party::HotKey => s.hot_key.clone(),
             Party::Factory => s.id.clone(),
-            Party::RemovedDeployer => {
+        }
+    }
+}
+
+/// Who calls `create` without being a deployer.
+#[derive(Clone, Copy, Debug)]
+enum Outsider {
+    Party(Party),
+    /// The hot key after the owner removed it.
+    RemovedDeployer,
+}
+
+impl Outsider {
+    /// Makes the outsider one, removing the hot key as deployer for
+    /// `RemovedDeployer`, and returns its address.
+    fn set_up(self, s: &Setup) -> Address {
+        match self {
+            Outsider::Party(p) => p.address(s),
+            Outsider::RemovedDeployer => {
                 s.client.set_deployer(&s.hot_key, &false);
                 s.hot_key.clone()
             }
@@ -64,20 +80,20 @@ fn owner() -> impl Strategy<Value = Party> {
 }
 
 /// Who is not a deployer.
-fn outsider() -> impl Strategy<Value = Party> {
+fn outsider() -> impl Strategy<Value = Outsider> {
     prop_oneof![
-        Just(Party::Fresh),
-        Just(Party::Owner),
-        Just(Party::Platform),
-        Just(Party::Factory),
-        Just(Party::RemovedDeployer),
+        Just(Outsider::Party(Party::Fresh)),
+        Just(Outsider::Party(Party::Owner)),
+        Just(Outsider::Party(Party::Platform)),
+        Just(Outsider::Party(Party::Factory)),
+        Just(Outsider::RemovedDeployer),
     ]
 }
 
 /// The distributor at `id` is where `salt` says, both by the factory's
 /// prediction and by the host's derivation from the factory's address, and
 /// is owned by `owner` with the stored platform as pauser and upgrader.
-pub fn check_created(s: &Setup, salt: &BytesN<32>, owner: &Address, id: &Address) {
+fn check_created(s: &Setup, salt: &BytesN<32>, owner: &Address, id: &Address) {
     assert_eq!(*id, s.client.distributor_address(salt));
     let derived =
         s.e.deployer()
@@ -91,14 +107,14 @@ pub fn check_created(s: &Setup, salt: &BytesN<32>, owner: &Address, id: &Address
 }
 
 /// No contract exists at the address `salt` gives.
-pub fn check_nothing_at(s: &Setup, salt: &BytesN<32>) {
+fn check_nothing_at(s: &Setup, salt: &BytesN<32>) {
     assert!(!s.exists(&s.client.distributor_address(salt)));
 }
 
 proptest! {
     /// A creation lands at the address the salt predicts, owned as asked;
-    /// sending the same salt again, whatever the owner, is refused and
-    /// leaves the first distributor as it was.
+    /// sending the same salt again, whatever the owner, is refused as a
+    /// failed deployment and leaves the first distributor as it was.
     #[test]
     fn a_distributor_lands_where_its_salt_says_and_only_once(
         salt in any::<[u8; 32]>(),
@@ -118,7 +134,10 @@ proptest! {
         check_created(&s, &salt, &owner, &id);
 
         let other = again.address(&s);
-        prop_assert!(s.client.try_create(&salt, &other, &s.hot_key).is_err());
+        prop_assert_eq!(
+            err(s.client.try_create(&salt, &other, &s.hot_key)),
+            deployment_failed()
+        );
         check_created(&s, &salt, &owner, &id);
     }
 
@@ -133,10 +152,10 @@ proptest! {
         let s = fuzz_setup();
         let salt = BytesN::from_array(&s.e, &salt);
         let owner = owner.address(&s);
-        let caller = who.address(&s);
+        let caller = who.set_up(&s);
         prop_assert_eq!(
             err(s.client.try_create(&salt, &owner, &caller)),
-            soroban_sdk::Error::from_contract_error(FactoryError::NotDeployer as u32)
+            code(FactoryError::NotDeployer as u32)
         );
         check_nothing_at(&s, &salt);
     }
