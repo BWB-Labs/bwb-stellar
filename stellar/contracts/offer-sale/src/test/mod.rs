@@ -12,6 +12,7 @@ mod boundary;
 mod cooling_off;
 mod events;
 mod failure;
+mod fuzz;
 mod idempotency;
 mod pause;
 mod state;
@@ -72,7 +73,12 @@ pub struct Setup<'a> {
 /// address before the sale exists, so the address is fixed first and the
 /// sale is registered at it afterwards. Left in Preparing.
 pub fn setup_preparing<'a>() -> Setup<'a> {
-    let e = Env::default();
+    setup_preparing_in(Env::default())
+}
+
+/// `setup_preparing` in a given environment, for a test that configures
+/// its own (the fuzz tests turn off the snapshot written at drop).
+pub fn setup_preparing_in<'a>(e: Env) -> Setup<'a> {
     e.mock_all_auths();
     e.ledger().set_timestamp(T0);
     let owner = Address::generate(&e);
@@ -149,7 +155,12 @@ pub fn setup_preparing<'a>() -> Setup<'a> {
 
 /// Activated, with alice and bob allowed and funded for the whole supply.
 pub fn setup<'a>() -> Setup<'a> {
-    let s = setup_preparing();
+    setup_in(Env::default())
+}
+
+/// `setup` in a given environment.
+pub fn setup_in<'a>(e: Env) -> Setup<'a> {
+    let s = setup_preparing_in(e);
     s.client.activate();
     for who in [&s.alice, &s.bob] {
         s.allow(who, SUPPLY * PRICE);
