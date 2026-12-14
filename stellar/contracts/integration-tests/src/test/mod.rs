@@ -86,7 +86,7 @@ mod with_wasm {
         /// The platform hot key: deployer on the three factories,
         /// allocator on the allowlist.
         pub hot_key: Address,
-        /// The issuer's treasury: owner of the sale and both distributors,
+        /// The tokenizer's treasury: owner of the sale and both distributors,
         /// admin of the token.
         pub treasury: Address,
         pub alice: Address,

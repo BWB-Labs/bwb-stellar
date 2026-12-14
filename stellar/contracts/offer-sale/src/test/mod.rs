@@ -76,8 +76,8 @@ pub fn setup_preparing<'a>() -> Setup<'a> {
     setup_preparing_in(Env::default())
 }
 
-/// `setup_preparing` in a given environment, for a test that configures
-/// its own (the fuzz tests turn off the snapshot written at drop).
+/// `setup_preparing()` in a given environment, e.g. one that writes no
+/// test snapshot.
 pub fn setup_preparing_in<'a>(e: Env) -> Setup<'a> {
     e.mock_all_auths();
     e.ledger().set_timestamp(T0);
@@ -158,7 +158,7 @@ pub fn setup<'a>() -> Setup<'a> {
     setup_in(Env::default())
 }
 
-/// `setup` in a given environment.
+/// `setup()` in a given environment, e.g. one that writes no test snapshot.
 pub fn setup_in<'a>(e: Env) -> Setup<'a> {
     let s = setup_preparing_in(e);
     s.client.activate();
