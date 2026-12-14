@@ -12,6 +12,7 @@ mod authorization;
 mod boundary;
 mod events;
 mod failure;
+mod fuzz;
 mod idempotency;
 mod period;
 mod ttl;
