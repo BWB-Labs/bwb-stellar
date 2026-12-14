@@ -1,7 +1,17 @@
 //! Stateful fuzzing: random sequences of calls by random actors against one
-//! offering, beside a plain model of what the sale should hold. After every
-//! step the contract must agree with the model and with its own accounting,
-//! and a call the model expects to fail must fail and change nothing.
+//! offering, beside a plain model of what the sale should hold. The model
+//! predicts each call's outcome, success or the exact error code (the
+//! sale's own, the allowlist's, the pause's or an asset's), and the call
+//! must return it. After every random step the contract must agree with the
+//! model and with its own accounting, so a refused call is shown to change
+//! nothing.
+//!
+//! A sequence starts with a fixed prefix that sets the sale up: nothing,
+//! two large purchases taken to Closing, Successful or Failed, or a crowd
+//! of one-token purchases (alice up to `MAX_PURCHASES`, bob and dave enough
+//! that a refund of all three exceeds `REFUND_UNITS`). Prefix steps go
+//! through `apply` like the rest, with the invariants checked once at its
+//! end to keep the crowd affordable.
 //!
 //! `apply` and `check_invariants` are plain functions so another driver
 //! (cargo-fuzz) could call them too.
@@ -11,24 +21,38 @@ extern crate std;
 use proptest::prelude::*;
 use std::{vec, vec::Vec as StdVec};
 
+use offer_allowlist::OfferAllowlistError;
 use soroban_sdk::{
     testutils::{Address as _, EnvTestConfig},
     Address, Env,
 };
 
-use super::{setup_in, Setup, COOLING_OFF, MIN_PERCENT, PRICE, SUPPLY};
-use crate::SaleState;
+use super::{code, err, setup_in, Setup, COOLING_OFF, MIN_PERCENT, PRICE, SUPPLY};
+use crate::{OfferSaleError, SaleState, MAX_PURCHASES, MAX_REFUND, MAX_RELEASE, REFUND_UNITS};
 
-/// What each investor holds in payment asset at the start: enough for the
-/// whole supply, so a balance never limits a purchase.
+/// What each investor holds in payment asset at the start: the whole
+/// supply's worth, so only a payment with change on top of the last tokens
+/// can run past a balance.
 const FUNDS: i128 = SUPPLY * PRICE;
-/// alice and bob are on the allowlist; carol is funded but never allowed.
-const INVESTORS: usize = 3;
+/// alice, bob and dave are on the allowlist; carol is funded but never
+/// allowed.
+const INVESTORS: usize = 4;
+const ALICE: usize = 0;
+const BOB: usize = 1;
 const CAROL: usize = 2;
+const DAVE: usize = 3;
+
+/// OpenZeppelin's pause errors.
+const ENFORCED_PAUSE: u32 = 1000;
+const EXPECTED_PAUSE: u32 = 1001;
+/// The Stellar Asset Contract's error for a balance too low to pay.
+const ASSET_BALANCE: u32 = 10;
+/// The offering token's error for a balance too low to transfer.
+const TOKEN_BALANCE: u32 = 100;
 
 /// Who signs an owner- or pauser-gated call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Actor {
+enum Actor {
     Owner,
     Platform,
     Investor(usize),
@@ -38,7 +62,7 @@ pub enum Actor {
 /// taken of what the model says is available when the step runs, so they
 /// land on both sides of the limit.
 #[derive(Clone, Debug)]
-pub enum Op {
+enum Op {
     /// `tokens * PRICE + extra` of payment asset.
     Buy {
         investor: usize,
@@ -81,7 +105,7 @@ struct Bought {
 
 /// The sale as it should be.
 #[derive(Clone, Debug)]
-pub struct Model {
+struct Model {
     state: SaleState,
     paused: bool,
     now: u64,
@@ -145,24 +169,27 @@ impl Model {
 }
 
 /// One offering under test, with the model beside it.
-pub struct Fuzz<'a> {
-    pub s: Setup<'a>,
-    pub investors: [Address; INVESTORS],
+struct Fuzz<'a> {
+    s: Setup<'a>,
+    investors: [Address; INVESTORS],
     /// Where payouts go.
-    pub treasury: Address,
-    pub model: Model,
+    treasury: Address,
+    model: Model,
 }
 
 impl Fuzz<'_> {
-    pub fn new() -> Self {
-        // Hundreds of cases: no ledger snapshot written per case.
+    fn new() -> Self {
+        // One environment per case: no ledger snapshot written at drop.
         let s = setup_in(Env::new_with_config(EnvTestConfig {
             capture_snapshot_at_drop: false,
         }));
         let carol = Address::generate(&s.e);
         s.fund(&carol, FUNDS);
+        let dave = Address::generate(&s.e);
+        s.allow(&dave, FUNDS);
+        s.fund(&dave, FUNDS);
         let treasury = Address::generate(&s.e);
-        let investors = [s.alice.clone(), s.bob.clone(), carol];
+        let investors = [s.alice.clone(), s.bob.clone(), carol, dave];
         let model = Model::new(s.e.ledger().timestamp());
         Fuzz {
             s,
@@ -173,7 +200,7 @@ impl Fuzz<'_> {
     }
 
     fn period(&self) -> u32 {
-        self.s.allowlist.allocation(&self.investors[0]).period
+        self.s.allowlist.allocation(&self.investors[ALICE]).period
     }
 }
 
@@ -186,9 +213,13 @@ impl Model {
         self.held() * percent / 100
     }
 
-    /// The model after `op`, or `None` when the contract must refuse it.
-    /// `period` is the allowlist's current period.
-    fn step(&self, op: &Op, period: u32) -> Option<Model> {
+    /// The model after `op`, or the code of the error the contract must
+    /// refuse it with. `period` is the allowlist's current period. The
+    /// checks run in the contract's order, since the first that fails
+    /// names the error.
+    fn step(&self, op: &Op, period: u32) -> Result<Model, u32> {
+        use OfferSaleError as E;
+        let fail = |e: E| Err(e as u32);
         let mut next = self.clone();
         let open = matches!(self.state, SaleState::Active | SaleState::Closing);
         match op {
@@ -199,16 +230,32 @@ impl Model {
             } => {
                 let (i, tokens) = (*investor, *tokens);
                 let amount = tokens * PRICE + extra;
-                let ok = !self.paused
-                    && self.state == SaleState::Active
-                    && amount > 0
-                    && amount / PRICE <= SUPPLY - self.sold
-                    && self.live[i].len() < crate::MAX_PURCHASES as usize
-                    && i != CAROL
-                    && *extra == 0
-                    && self.charged(i, period) + amount <= FUNDS;
-                if !ok {
-                    return None;
+                if self.paused {
+                    return Err(ENFORCED_PAUSE);
+                }
+                if self.state != SaleState::Active {
+                    return fail(E::NotActive);
+                }
+                if amount <= 0 {
+                    return fail(E::NonPositiveAmount);
+                }
+                if amount / PRICE > SUPPLY - self.sold {
+                    return fail(E::ExceedsSupply);
+                }
+                if self.live[i].len() >= MAX_PURCHASES as usize {
+                    return fail(E::TooManyPurchases);
+                }
+                if amount > FUNDS - self.spent(i) {
+                    return Err(ASSET_BALANCE);
+                }
+                if *extra != 0 {
+                    return fail(E::NotWholeTokens);
+                }
+                if i == CAROL {
+                    return Err(OfferAllowlistError::InvestorNotEnabled as u32);
+                }
+                if self.charged(i, period) + amount > FUNDS {
+                    return Err(OfferAllowlistError::AllocationExceeded as u32);
                 }
                 next.live[i].push(Bought {
                     tokens,
@@ -225,8 +272,14 @@ impl Model {
             }
             Op::CoolingOffRefund(i) => {
                 let still_open = |b: &Bought| self.now <= b.at + COOLING_OFF;
-                if !open || !self.live[*i].iter().any(still_open) {
-                    return None;
+                if !open {
+                    return fail(E::NotOpen);
+                }
+                if self.live[*i].is_empty() {
+                    return fail(E::NothingReserved);
+                }
+                if !self.live[*i].iter().any(still_open) {
+                    return fail(E::CoolingOffClosed);
                 }
                 let (undone, kept) = self.live[*i].iter().cloned().partition(still_open);
                 let undone: StdVec<Bought> = undone;
@@ -238,46 +291,63 @@ impl Model {
                 }
             }
             Op::Close(caller) => {
-                if *caller != Actor::Owner
-                    || self.state != SaleState::Active
-                    || !self.meets_minimum()
-                {
-                    return None;
+                if *caller != Actor::Owner {
+                    return fail(E::NotOwner);
+                }
+                if self.state != SaleState::Active {
+                    return fail(E::NotActive);
+                }
+                if !self.meets_minimum() {
+                    return fail(E::BelowMinimum);
                 }
                 next.state = SaleState::Closing;
             }
             Op::Reopen(caller) => {
-                if *caller != Actor::Owner
-                    || self.state != SaleState::Closing
-                    || self.sold == SUPPLY
-                {
-                    return None;
+                if *caller != Actor::Owner {
+                    return fail(E::NotOwner);
+                }
+                if self.state != SaleState::Closing {
+                    return fail(E::NotClosing);
+                }
+                if self.sold == SUPPLY {
+                    return fail(E::ExceedsSupply);
                 }
                 next.state = SaleState::Active;
             }
             Op::Cancel(caller) => {
-                if *caller != Actor::Owner || !open {
-                    return None;
+                if *caller != Actor::Owner {
+                    return fail(E::NotOwner);
+                }
+                if !open {
+                    return fail(E::NotOpen);
                 }
                 next.state = SaleState::Failed;
             }
             Op::Finalize => {
-                if self.state != SaleState::Closing
-                    || self.now <= self.last_purchase_at + COOLING_OFF
-                    || !self.meets_minimum()
-                    || self.held() < self.sold
-                {
-                    return None;
+                if self.state != SaleState::Closing {
+                    return fail(E::NotClosing);
+                }
+                if self.now <= self.last_purchase_at + COOLING_OFF {
+                    return fail(E::CoolingOffOpen);
+                }
+                if !self.meets_minimum() {
+                    return fail(E::BelowMinimum);
+                }
+                if self.held() < self.sold {
+                    return fail(E::TokensMissing);
                 }
                 next.burned += self.held() - self.sold;
                 next.state = SaleState::Successful;
             }
             Op::Release(list) => {
-                if self.paused
-                    || self.state != SaleState::Successful
-                    || list.len() > crate::MAX_RELEASE as usize
-                {
-                    return None;
+                if self.paused {
+                    return Err(ENFORCED_PAUSE);
+                }
+                if self.state != SaleState::Successful {
+                    return fail(E::NotSuccessful);
+                }
+                if list.len() > MAX_RELEASE as usize {
+                    return fail(E::BatchTooLarge);
                 }
                 for &i in list {
                     let live = core::mem::take(&mut next.live[i]);
@@ -286,6 +356,12 @@ impl Model {
                 }
             }
             Op::Refund(list) => {
+                if self.state != SaleState::Failed {
+                    return fail(E::NotFailed);
+                }
+                if list.len() > MAX_REFUND as usize {
+                    return fail(E::BatchTooLarge);
+                }
                 let mut seen = StdVec::new();
                 let mut units = 0;
                 for &i in list {
@@ -296,11 +372,8 @@ impl Model {
                         }
                     }
                 }
-                if self.state != SaleState::Failed
-                    || list.len() > crate::MAX_REFUND as usize
-                    || units > crate::REFUND_UNITS as usize
-                {
-                    return None;
+                if units > REFUND_UNITS as usize {
+                    return fail(E::BatchTooLarge);
                 }
                 for i in seen {
                     let live = core::mem::take(&mut next.live[i]);
@@ -314,44 +387,66 @@ impl Model {
                 percent,
             } => {
                 let amount = self.payout(*percent);
-                if *caller != Actor::Owner
-                    || self.paused
-                    || self.state != SaleState::Successful
-                    || amount <= 0
-                    || *to_sale
-                    || amount > self.raised - self.withdrawn
-                {
-                    return None;
+                if self.paused {
+                    return Err(ENFORCED_PAUSE);
+                }
+                if *caller != Actor::Owner {
+                    return fail(E::NotOwner);
+                }
+                if self.state != SaleState::Successful {
+                    return fail(E::NotSuccessful);
+                }
+                if amount <= 0 {
+                    return fail(E::NonPositiveAmount);
+                }
+                if *to_sale {
+                    return fail(E::InvalidRecipient);
+                }
+                if amount > self.raised - self.withdrawn {
+                    return fail(E::ExceedsWithdrawable);
                 }
                 next.withdrawn += amount;
             }
             Op::WithdrawTokens { caller, percent } => {
                 let amount = self.token_withdrawal(*percent);
-                if *caller != Actor::Owner
-                    || self.paused
-                    || self.state != SaleState::Failed
-                    || amount <= 0
-                    || amount > self.held()
-                {
-                    return None;
+                if self.paused {
+                    return Err(ENFORCED_PAUSE);
+                }
+                if *caller != Actor::Owner {
+                    return fail(E::NotOwner);
+                }
+                if self.state != SaleState::Failed {
+                    return fail(E::NotFailed);
+                }
+                if amount <= 0 {
+                    return fail(E::NonPositiveAmount);
+                }
+                if amount > self.held() {
+                    return Err(TOKEN_BALANCE);
                 }
                 next.tokens_withdrawn += amount;
             }
             Op::Pause(caller) => {
-                if matches!(caller, Actor::Investor(_)) || self.paused {
-                    return None;
+                if matches!(caller, Actor::Investor(_)) {
+                    return fail(E::NotPauser);
+                }
+                if self.paused {
+                    return Err(ENFORCED_PAUSE);
                 }
                 next.paused = true;
             }
             Op::Unpause(caller) => {
-                if *caller != Actor::Owner || !self.paused {
-                    return None;
+                if *caller != Actor::Owner {
+                    return fail(E::NotOwner);
+                }
+                if !self.paused {
+                    return Err(EXPECTED_PAUSE);
                 }
                 next.paused = false;
             }
             Op::Advance(secs) => next.now += secs,
         }
-        Some(next)
+        Ok(next)
     }
 }
 
@@ -372,14 +467,17 @@ impl Fuzz<'_> {
         v
     }
 
-    /// Makes the call `op` names and says whether it passed. Amounts come
+    /// Makes the call `op` names and returns its outcome. Amounts come
     /// from the model as it stands before the step.
-    fn call(&self, op: &Op) -> bool {
+    fn call(&self, op: &Op) -> Result<(), soroban_sdk::Error> {
         let c = &self.s.client;
         let m = &self.model;
         macro_rules! passed {
             ($r:expr) => {
-                matches!($r, Ok(Ok(_)))
+                match $r {
+                    Ok(Ok(_)) => Ok(()),
+                    failed => Err(err(failed)),
+                }
             };
         }
         match op {
@@ -416,26 +514,26 @@ impl Fuzz<'_> {
             Op::Unpause(a) => passed!(c.try_unpause(&self.address(*a))),
             Op::Advance(secs) => {
                 self.s.advance(*secs);
-                true
+                Ok(())
             }
         }
     }
 }
 
-/// Runs `op` on the contract and asks the model whether it should have
-/// passed. A pass moves the model on; a refusal leaves it as it was, so the
-/// next `check_invariants` proves the refused call changed nothing.
-pub fn apply(f: &mut Fuzz, op: &Op) {
+/// Runs `op` on the contract and checks the outcome is the one the model
+/// predicts: success, or the exact error. A pass moves the model on; a
+/// refusal leaves it as it was, so the next `check_invariants` proves the
+/// refused call changed nothing.
+fn apply(f: &mut Fuzz, op: &Op) {
     let next = f.model.step(op, f.period());
-    let passed = f.call(op);
+    let outcome = f.call(op);
     assert_eq!(
-        passed,
-        next.is_some(),
-        "{op:?} {} on {:?}",
-        if passed { "passed" } else { "failed" },
+        outcome,
+        next.as_ref().map(|_| ()).map_err(|n| code(*n)),
+        "{op:?} on {:?}",
         f.model
     );
-    if let Some(m) = next {
+    if let Ok(m) = next {
         assert!(
             allowed(f.model.state, m.state),
             "{op:?} moved {:?} to {:?}",
@@ -461,7 +559,7 @@ fn allowed(from: SaleState, to: SaleState) -> bool {
 }
 
 /// The contract agrees with the model, and with itself.
-pub fn check_invariants(f: &Fuzz) {
+fn check_invariants(f: &Fuzz) {
     let s = &f.s;
     let m = &f.model;
     let a = s.client.accounting();
@@ -518,7 +616,7 @@ pub fn check_invariants(f: &Fuzz) {
                 assert_eq!(r.tokens, purchases.iter().map(|p| p.tokens).sum::<i128>());
                 assert_eq!(r.paid, purchases.iter().map(|p| p.paid).sum::<i128>());
                 assert_eq!(r.paid, r.tokens * PRICE);
-                assert!(r.purchases.len() <= crate::MAX_PURCHASES);
+                assert!(r.purchases.len() <= MAX_PURCHASES);
                 let mut got: StdVec<_> =
                     purchases.iter().map(|p| (p.at, p.tokens, p.paid)).collect();
                 let mut want: StdVec<_> = live.iter().map(|b| (b.at, b.tokens, b.paid)).collect();
@@ -618,8 +716,8 @@ fn op() -> impl Strategy<Value = Op> {
         1 => actor().prop_map(Op::Reopen),
         1 => actor().prop_map(Op::Cancel),
         2 => Just(Op::Finalize),
-        3 => investors(crate::MAX_RELEASE as usize).prop_map(Op::Release),
-        3 => investors(crate::MAX_REFUND as usize).prop_map(Op::Refund),
+        3 => investors(MAX_RELEASE as usize).prop_map(Op::Release),
+        3 => investors(MAX_REFUND as usize).prop_map(Op::Refund),
         3 => withdraw_payment,
         3 => withdraw_tokens,
         1 => actor().prop_map(Op::Pause),
@@ -627,19 +725,32 @@ fn op() -> impl Strategy<Value = Op> {
     ]
 }
 
-/// A start for the random tail: nothing, or alice and bob holding at least
-/// the minimum and the sale left Active, Closing, Successful or Failed. It
-/// runs through `apply` like any other step, so it is checked too.
+/// `count` one-token purchases by `investor`.
+fn one_token_buys(investor: usize, count: u32) -> impl Iterator<Item = Op> {
+    (0..count).map(move |_| Op::Buy {
+        investor,
+        tokens: 1,
+        extra: 0,
+    })
+}
+
+/// A start for the random tail. Mostly alice and bob holding at least the
+/// minimum with the sale left Active, Closing, Successful or Failed;
+/// sometimes nothing; rarely, as it costs 43 purchases, the crowd: alice
+/// at `MAX_PURCHASES`, bob at 12 and dave at 11, so refunding all three
+/// costs 22 + 14 + 13 = 49 units, one more than `REFUND_UNITS`. The crowd
+/// then tries alice's 21st purchase, or is cancelled and refunded in one
+/// call; both must be refused.
 fn prefix() -> impl Strategy<Value = StdVec<Op>> {
     let buys = (400i128..=500, 350i128..=500).prop_map(|(a, b)| {
         vec![
             Op::Buy {
-                investor: 0,
+                investor: ALICE,
                 tokens: a,
                 extra: 0,
             },
             Op::Buy {
-                investor: 1,
+                investor: BOB,
                 tokens: b,
                 extra: 0,
             },
@@ -655,29 +766,52 @@ fn prefix() -> impl Strategy<Value = StdVec<Op>> {
         ]),
         Just(vec![Op::Cancel(Actor::Owner)]),
     ];
+    let crowd = || {
+        one_token_buys(ALICE, MAX_PURCHASES)
+            .chain(one_token_buys(BOB, 12))
+            .chain(one_token_buys(DAVE, 11))
+            .collect::<StdVec<_>>()
+    };
+    let crowd_then = prop_oneof![
+        Just(vec![Op::Buy {
+            investor: ALICE,
+            tokens: 1,
+            extra: 0,
+        }]),
+        Just(vec![
+            Op::Cancel(Actor::Owner),
+            Op::Refund(vec![ALICE, BOB, DAVE]),
+        ]),
+    ];
     prop_oneof![
-        1 => Just(vec![]),
-        4 => (buys, then).prop_map(|(mut ops, then)| {
+        6 => Just(vec![]),
+        23 => (buys, then).prop_map(|(mut ops, then)| {
+            ops.extend(then);
+            ops
+        }),
+        1 => crowd_then.prop_map(move |then| {
+            let mut ops = crowd();
             ops.extend(then);
             ops
         }),
     ]
 }
 
-/// A prefix, then up to 11 random steps.
-fn sequence() -> impl Strategy<Value = StdVec<Op>> {
-    (prefix(), prop::collection::vec(op(), 1..12)).prop_map(|(mut ops, tail)| {
-        ops.extend(tail);
-        ops
-    })
+/// Up to 6 random steps.
+fn tail() -> impl Strategy<Value = StdVec<Op>> {
+    prop::collection::vec(op(), 1..=6)
 }
 
 proptest! {
     #[test]
-    fn random_sequences_keep_the_sale_consistent(ops in sequence()) {
+    fn random_sequences_keep_the_sale_consistent(prefix in prefix(), tail in tail()) {
         let mut f = Fuzz::new();
         check_invariants(&f);
-        for op in &ops {
+        for op in &prefix {
+            apply(&mut f, op);
+        }
+        check_invariants(&f);
+        for op in &tail {
             apply(&mut f, op);
             check_invariants(&f);
         }
