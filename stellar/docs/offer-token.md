@@ -171,3 +171,4 @@ Every state-changing call tops the instance, and every whitelist entry and balan
 | `events` | Each call's exact events; a burn emits only the standard `burn` |
 | `ttl` | The expiry policy on the instance, balances (transfer, transfer_from, forced transfer, burn) and whitelist entries |
 | `transfers` | The whitelist rule (muxed recipients included), whitelist and URI management, forced transfer, the supply that only a burn changes |
+| `fuzz` | Random sequences of transfers, `transfer_from`, approvals, forced transfers, burns, whitelist changes and pauses by random actors, beside a model that predicts each outcome down to the error code; after each step the balances add up to the supply, only a burn lowers it, only a forced transfer moves tokens while paused, a refused call changes nothing, and every balance, allowance and whitelist entry matches the model at the end. At proptest's default 256 cases |
