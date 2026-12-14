@@ -19,4 +19,5 @@ factory-core = { path = "../factory-core" }
 # theirs. The real allowlist is here for the tests only.
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+proptest = { workspace = true }
 offer-allowlist = { path = "../offer-allowlist" }
