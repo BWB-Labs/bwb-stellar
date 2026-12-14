@@ -72,12 +72,12 @@ pub fn setup<'a>() -> Setup<'a> {
 }
 
 pub fn setup_with_supply<'a>(supply: i128) -> Setup<'a> {
-    setup_in(Env::default(), supply)
+    setup_with_supply_in(Env::default(), supply)
 }
 
-/// `setup_with_supply` on an environment the caller configured, such as
-/// one that writes no test snapshot when dropped.
-pub fn setup_in<'a>(e: Env, supply: i128) -> Setup<'a> {
+/// `setup_with_supply()` in a given environment, e.g. one that writes no
+/// test snapshot.
+pub fn setup_with_supply_in<'a>(e: Env, supply: i128) -> Setup<'a> {
     e.mock_all_auths();
     let owner = Address::generate(&e);
     let pauser = Address::generate(&e);

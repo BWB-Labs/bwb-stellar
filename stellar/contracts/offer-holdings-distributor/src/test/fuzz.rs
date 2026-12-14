@@ -1,7 +1,9 @@
 //! Stateful fuzzing: random sequences of deposits, claims sent by a third
 //! party, withdrawals, quota moves and pauses, by random actors, with the
-//! invariants checked after every step. A call the model expects to fail
-//! must fail and leave every observable balance and record as it was.
+//! invariants checked after every step. The model predicts each call's
+//! outcome, success or the exact error code (the distributor's own, the
+//! pause's, the token's or the payment asset's), and a refused call must
+//! leave every observable balance and record as it was.
 //!
 //! The operation model (`apply`) and the checks (`check_invariants`) are
 //! plain functions over a `Fuzz` value, so another driver (a cargo-fuzz
@@ -11,7 +13,10 @@
 //! distributor document's operating rule forbids after the first deposit;
 //! it checks only what must hold whatever the token does. The second keeps
 //! the rule and also checks each holder's pay against an exact share worked
-//! out deposit by deposit, independent of the contract's counter.
+//! out deposit by deposit, independent of the contract's counter. That check
+//! stays under the rule because, outside it, a holder can be paid again on
+//! quotas that reach it after a claim, which the distributor document
+//! accepts.
 extern crate std;
 
 use proptest::prelude::*;
@@ -20,8 +25,19 @@ use soroban_sdk::{
     Address, Env, Vec,
 };
 
-use super::{setup_in, Setup, FUNDS};
-use crate::{MAGNITUDE, MAX_HOLDERS};
+use super::{code, err, setup_with_supply_in, Setup, FUNDS};
+use crate::{OfferHoldingsDistributorError as E, MAGNITUDE, MAX_HOLDERS};
+
+/// OpenZeppelin's pause errors.
+const ENFORCED_PAUSE: u32 = 1000;
+const EXPECTED_PAUSE: u32 = 1001;
+/// The Stellar Asset Contract's error for a balance too low to pay.
+const ASSET_BALANCE: u32 = 10;
+/// The offering token's error for a balance too low to transfer.
+const TOKEN_BALANCE: u32 = 100;
+/// The offering token's error for a transfer between two accounts off its
+/// whitelist.
+const NOT_WHITELISTED: u32 = 6000;
 
 /// The holders the fuzzer moves quotas to and claims for. The last one is a
 /// classic account created without a USDC trustline, so its claims are
@@ -32,17 +48,18 @@ const NO_TRUSTLINE: u32 = 1;
 
 /// Who sends a privileged call.
 #[derive(Clone, Copy, Debug)]
-pub enum Actor {
+enum Actor {
     Owner,
     Pauser,
     Upgrader,
     Stranger,
-    Holder,
+    /// A holder: alice.
+    Alice,
     Desk,
 }
 
 #[derive(Clone, Debug)]
-pub enum Op {
+enum Op {
     Deposit {
         actor: Actor,
         amount: i128,
@@ -86,7 +103,7 @@ pub enum Op {
 }
 
 /// What the test knows independently of the contract's own records.
-pub struct Model {
+struct Model {
     supply: i128,
     /// Whether quotas may leave the desk only before the first deposit.
     operating_rule: bool,
@@ -104,7 +121,7 @@ pub struct Model {
 
 /// Every balance and record a call could change.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Snapshot {
+struct Snapshot {
     pot: i128,
     per_quota: i128,
     paused: bool,
@@ -116,21 +133,21 @@ pub struct Snapshot {
     usdc: [i128; HOLDERS],
 }
 
-pub struct Fuzz<'a> {
-    pub s: Setup<'a>,
-    pub holders: [Address; HOLDERS],
-    pub model: Model,
+struct Fuzz<'a> {
+    s: Setup<'a>,
+    holders: [Address; HOLDERS],
+    model: Model,
     /// The state after the last step: nothing changes between steps.
-    pub last: Snapshot,
+    last: Snapshot,
 }
 
 impl Fuzz<'_> {
-    pub fn new(supply: i128, operating_rule: bool) -> Self {
-        // Thousands of environments per run: none writes a test snapshot.
+    fn new(supply: i128, operating_rule: bool) -> Self {
+        // One environment per case: none writes a test snapshot.
         let e = Env::new_with_config(EnvTestConfig {
             capture_snapshot_at_drop: false,
         });
-        let s = setup_in(e, supply);
+        let s = setup_with_supply_in(e, supply);
         let carol = Address::generate(&s.e);
         let dave = s.create_account(NO_TRUSTLINE);
         let holders = [s.alice.clone(), s.bob.clone(), carol, dave];
@@ -160,7 +177,7 @@ impl Fuzz<'_> {
             Actor::Pauser => self.s.pauser.clone(),
             Actor::Upgrader => self.s.upgrader.clone(),
             Actor::Stranger => self.s.stranger.clone(),
-            Actor::Holder => self.s.alice.clone(),
+            Actor::Alice => self.s.alice.clone(),
             Actor::Desk => self.s.desk.clone(),
         }
     }
@@ -173,7 +190,7 @@ impl Fuzz<'_> {
         }
     }
 
-    pub fn snapshot(&self) -> Snapshot {
+    fn snapshot(&self) -> Snapshot {
         let s = &self.s;
         Snapshot {
             pot: s.pot(),
@@ -189,31 +206,84 @@ impl Fuzz<'_> {
     }
 }
 
-/// Runs `op`, checks it succeeded exactly when the model says it should,
-/// and that a refused call changed nothing. Updates the model.
-pub fn apply(f: &mut Fuzz, op: &Op) {
+/// Fails with `error` when `refused` holds.
+fn unless(refused: bool, error: u32) -> Result<(), u32> {
+    if refused {
+        Err(error)
+    } else {
+        Ok(())
+    }
+}
+
+/// The outcome the model predicts for `op` from the state `before`:
+/// success, or the code of the first check that fails, in the contract's
+/// order.
+fn expected(m: &Model, op: &Op, before: &Snapshot) -> Result<(), u32> {
+    let owner_only = |actor: &Actor| unless(!matches!(actor, Actor::Owner), E::NotOwner as u32);
+    match op {
+        Op::Deposit { actor, amount } => {
+            unless(m.paused, ENFORCED_PAUSE)?;
+            owner_only(actor)?;
+            unless(*amount <= 0, E::NonPositiveAmount as u32)?;
+            unless(*amount > before.owner_usdc, ASSET_BALANCE)
+        }
+        Op::Claim { .. } => unless(m.paused, ENFORCED_PAUSE),
+        Op::ClaimBadLength { empty } => {
+            unless(m.paused, ENFORCED_PAUSE)?;
+            Err(if *empty {
+                E::EmptyBatch as u32
+            } else {
+                E::BatchTooLarge as u32
+            })
+        }
+        Op::Withdraw { actor, amount } => {
+            owner_only(actor)?;
+            unless(*amount <= 0, E::NonPositiveAmount as u32)?;
+            unless(*amount > before.pot, ASSET_BALANCE)
+        }
+        Op::Pause { actor } => {
+            let may = matches!(actor, Actor::Owner | Actor::Pauser);
+            unless(!may, E::NotPauser as u32)?;
+            unless(m.paused, ENFORCED_PAUSE)
+        }
+        Op::Unpause { actor } => {
+            owner_only(actor)?;
+            unless(!m.paused, EXPECTED_PAUSE)
+        }
+        Op::Give { quotas, .. } => unless(*quotas > before.desk_quotas, TOKEN_BALANCE),
+        Op::Return { from, quotas } => unless(*quotas > before.quotas[*from], TOKEN_BALANCE),
+        Op::Transfer { .. } => Err(NOT_WHITELISTED),
+        Op::AddTrustline => Ok(()),
+    }
+}
+
+/// Runs `op`, checks its outcome is the one the model predicts (success,
+/// or the exact error) and that a refused call changed nothing. Updates the
+/// model.
+fn apply(f: &mut Fuzz, op: &Op) {
     let before = f.last.clone();
     let m = &f.model;
     let s = &f.s;
-    let (ok, expected) = match op {
-        Op::Deposit { actor, amount } => {
-            let expected = !m.paused
-                && matches!(actor, Actor::Owner)
-                && *amount > 0
-                && *amount <= before.owner_usdc;
-            let r = s.client.try_deposit(amount, &f.actor(*actor));
-            (r.is_ok(), expected)
-        }
+    macro_rules! outcome {
+        ($r:expr) => {
+            match $r {
+                Ok(Ok(_)) => Ok(()),
+                failed => Err(err(failed)),
+            }
+        };
+    }
+    let outcome = match op {
+        Op::Deposit { actor, amount } => outcome!(s.client.try_deposit(amount, &f.actor(*actor))),
         Op::Claim { holders } => {
             let list = holders
                 .iter()
                 .map(|&i| f.holders.get(i).unwrap_or(&s.desk))
                 .collect::<std::vec::Vec<_>>();
-            let r = s.client.try_claim(&s.holders(&list));
+            let r = outcome!(s.client.try_claim(&s.holders(&list)));
             if r.is_ok() {
                 assert!(s.e.auths().is_empty(), "a claim needs no signature");
             }
-            (r.is_ok(), !m.paused && !holders.is_empty())
+            r
         }
         Op::ClaimBadLength { empty } => {
             let mut list = Vec::new(&s.e);
@@ -222,41 +292,28 @@ pub fn apply(f: &mut Fuzz, op: &Op) {
                     list.push_back(f.holders[i as usize % HOLDERS].clone());
                 }
             }
-            (s.client.try_claim(&list).is_ok(), false)
+            outcome!(s.client.try_claim(&list))
         }
         Op::Withdraw { actor, amount } => {
-            let expected = matches!(actor, Actor::Owner) && *amount > 0 && *amount <= before.pot;
-            let r = s
+            outcome!(s
                 .client
-                .try_withdraw(&s.usdc.address, amount, &f.actor(*actor));
-            (r.is_ok(), expected)
+                .try_withdraw(&s.usdc.address, amount, &f.actor(*actor)))
         }
-        Op::Pause { actor } => {
-            let expected = !m.paused && matches!(actor, Actor::Owner | Actor::Pauser);
-            (s.client.try_pause(&f.actor(*actor)).is_ok(), expected)
-        }
-        Op::Unpause { actor } => {
-            let expected = m.paused && matches!(actor, Actor::Owner);
-            (s.client.try_unpause(&f.actor(*actor)).is_ok(), expected)
-        }
+        Op::Pause { actor } => outcome!(s.client.try_pause(&f.actor(*actor))),
+        Op::Unpause { actor } => outcome!(s.client.try_unpause(&f.actor(*actor))),
         Op::Give { to, quotas } => {
             if m.operating_rule && m.deposits > 0 {
                 return;
             }
-            let expected = *quotas <= before.desk_quotas;
-            let r = s.token.try_transfer(&s.desk, &f.holders[*to], quotas);
-            (r.is_ok(), expected)
+            outcome!(s.token.try_transfer(&s.desk, &f.holders[*to], quotas))
         }
         Op::Return { from, quotas } => {
-            let expected = *quotas <= before.quotas[*from];
-            let r = s.token.try_transfer(&f.holders[*from], &s.desk, quotas);
-            (r.is_ok(), expected)
+            outcome!(s.token.try_transfer(&f.holders[*from], &s.desk, quotas))
         }
         Op::Transfer { from, to, quotas } => {
-            let r = s
+            outcome!(s
                 .token
-                .try_transfer(&f.holders[*from], &f.holders[*to], quotas);
-            (r.is_ok(), false)
+                .try_transfer(&f.holders[*from], &f.holders[*to], quotas))
         }
         Op::AddTrustline => {
             if !m.has_trustline {
@@ -266,7 +323,8 @@ pub fn apply(f: &mut Fuzz, op: &Op) {
             return;
         }
     };
-    assert_eq!(ok, expected, "{op:?} succeeded: {ok}, expected: {expected}");
+    assert_eq!(outcome, expected(m, op, &before).map_err(code), "{op:?}");
+    let ok = outcome.is_ok();
     let after = f.snapshot();
     if !ok {
         assert_eq!(before, after, "a refused {op:?} changed state");
@@ -324,7 +382,7 @@ fn check_step(f: &Fuzz, op: &Op, before: &Snapshot, after: &Snapshot) {
 }
 
 /// What holds after any sequence of steps.
-pub fn check_invariants(f: &Fuzz) {
+fn check_invariants(f: &Fuzz) {
     let m = &f.model;
     let now = &f.last;
     let paid: i128 = now.usdc.iter().sum();
@@ -373,7 +431,7 @@ pub fn check_invariants(f: &Fuzz) {
 /// whose quotas never moved after the first deposit can get all of its
 /// exact share but the rounding: less than one stroop. Checked once, as
 /// `claimable` is a call per holder.
-pub fn check_final(f: &Fuzz) {
+fn check_final(f: &Fuzz) {
     let m = &f.model;
     if !m.operating_rule {
         return;
@@ -396,7 +454,7 @@ fn actor() -> impl Strategy<Value = Actor> {
         1 => Just(Actor::Pauser),
         1 => Just(Actor::Upgrader),
         1 => Just(Actor::Stranger),
-        1 => Just(Actor::Holder),
+        1 => Just(Actor::Alice),
         1 => Just(Actor::Desk),
     ]
 }
@@ -443,7 +501,7 @@ fn supply() -> impl Strategy<Value = i128> {
 }
 
 /// Builds a distributor and runs `ops` on it, checking after each.
-pub fn run(supply: i128, operating_rule: bool, setup_ops: &[Op], ops: &[Op]) {
+fn run(supply: i128, operating_rule: bool, setup_ops: &[Op], ops: &[Op]) {
     let mut f = Fuzz::new(supply, operating_rule);
     check_invariants(&f);
     for op in setup_ops.iter().chain(ops) {
