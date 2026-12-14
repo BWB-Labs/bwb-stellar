@@ -134,6 +134,20 @@ mod with_wasm {
         e.events().all().filter_by_contract(id).events().to_vec()
     }
 
+    /// The contract error a failed call carries.
+    pub fn code(n: u32) -> soroban_sdk::Error {
+        soroban_sdk::Error::from_contract_error(n)
+    }
+
+    /// What the caller of a factory sees when the host refuses a
+    /// deployment, e.g. at an address a contract already holds.
+    pub fn deployment_failed() -> soroban_sdk::Error {
+        soroban_sdk::Error::from_type_and_code(
+            xdr::ScErrorType::Context,
+            xdr::ScErrorCode::InvalidAction,
+        )
+    }
+
     /// Unwraps the error side of a `try_` call into the host error it
     /// carried.
     pub fn err<T, C: core::fmt::Debug>(
