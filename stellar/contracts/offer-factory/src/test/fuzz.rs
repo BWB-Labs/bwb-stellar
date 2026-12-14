@@ -38,7 +38,7 @@ fn fuzz_setup<'a>() -> Setup<'a> {
 /// Who the treasury of a creation is: a fresh account or one of the parties
 /// the factory already knows.
 #[derive(Clone, Copy, Debug)]
-pub enum Party {
+enum Party {
     Fresh,
     Owner,
     Platform,
@@ -47,7 +47,7 @@ pub enum Party {
 }
 
 impl Party {
-    pub fn address(self, s: &Setup) -> Address {
+    fn address(self, s: &Setup) -> Address {
         match self {
             Party::Fresh => Address::generate(&s.e),
             Party::Owner => s.owner.clone(),
@@ -70,29 +70,29 @@ fn party() -> impl Strategy<Value = Party> {
 
 /// The arguments of one `create_offer`, apart from the caller.
 #[derive(Clone, Debug)]
-pub struct Args {
-    pub salt: [u8; 32],
-    pub treasury: Party,
-    pub name: StdString,
-    pub symbol: StdString,
-    pub offer_uri: StdString,
-    pub supply: i128,
-    pub price: i128,
-    pub cooling_off_secs: u64,
-    pub min_success_percent: u32,
+struct Args {
+    salt: [u8; 32],
+    treasury: Party,
+    name: StdString,
+    symbol: StdString,
+    offer_uri: StdString,
+    supply: i128,
+    price: i128,
+    cooling_off_secs: u64,
+    min_success_percent: u32,
 }
 
 /// The values `create_offer` was called with, in the contracts' types.
-pub struct Sent {
-    pub salt: BytesN<32>,
-    pub treasury: Address,
-    pub metadata: OfferingMetadata,
-    pub supply: i128,
-    pub config: SaleConfig,
+struct Sent {
+    salt: BytesN<32>,
+    treasury: Address,
+    metadata: OfferingMetadata,
+    supply: i128,
+    config: SaleConfig,
 }
 
 impl Args {
-    pub fn sent(&self, s: &Setup) -> Sent {
+    fn sent(&self, s: &Setup) -> Sent {
         Sent {
             salt: BytesN::from_array(&s.e, &self.salt),
             treasury: self.treasury.address(s),
@@ -112,7 +112,7 @@ impl Args {
 }
 
 /// `caller` creates the offering `sent` describes.
-pub fn try_create(s: &Setup, sent: &Sent, caller: &Address) -> TryResult<(Address, Address)> {
+fn try_create(s: &Setup, sent: &Sent, caller: &Address) -> TryResult<(Address, Address)> {
     s.client.try_create_offer(
         &sent.salt,
         &sent.treasury,
@@ -157,7 +157,7 @@ fn valid_args() -> impl Strategy<Value = Args> {
 
 /// The created token and sale are at the addresses the salt gives and are
 /// wired as `sent` asked, with the factory's stored values for the rest.
-pub fn check_created(s: &Setup, sent: &Sent, created: &(Address, Address)) {
+fn check_created(s: &Setup, sent: &Sent, created: &(Address, Address)) {
     let (token_id, sale_id) = created;
     assert_eq!(created, &s.client.offer_addresses(&sent.salt));
     assert_ne!(token_id, sale_id);
@@ -195,7 +195,7 @@ pub fn check_created(s: &Setup, sent: &Sent, created: &(Address, Address)) {
 }
 
 /// Neither contract exists at the addresses `salt` gives.
-pub fn check_nothing_at(s: &Setup, salt: &BytesN<32>) {
+fn check_nothing_at(s: &Setup, salt: &BytesN<32>) {
     let (token, sale) = s.client.offer_addresses(salt);
     assert!(!s.exists(&token));
     assert!(!s.exists(&sale));
@@ -204,7 +204,7 @@ pub fn check_nothing_at(s: &Setup, salt: &BytesN<32>) {
 /// One way to break otherwise valid arguments, with the value that breaks
 /// them.
 #[derive(Clone, Debug)]
-pub enum Breakage {
+enum Breakage {
     CoolingOffTooShort(u64),
     CoolingOffTooLong(u64),
     PercentTooLow(u32),
@@ -232,7 +232,7 @@ fn breakage() -> impl Strategy<Value = Breakage> {
 
 impl Breakage {
     /// Applies the breakage to `args`.
-    pub fn apply(&self, args: &mut Args) {
+    fn apply(&self, args: &mut Args) {
         match self.clone() {
             Breakage::CoolingOffTooShort(v) | Breakage::CoolingOffTooLong(v) => {
                 args.cooling_off_secs = v
@@ -248,7 +248,7 @@ impl Breakage {
 
     /// The error the caller gets: the host's own when a constructor
     /// refuses, the sale's code when `activate` does.
-    pub fn expected(&self) -> soroban_sdk::Error {
+    fn expected(&self) -> soroban_sdk::Error {
         match self {
             Breakage::SupplyAboveMax(_) => code(SALE_INVALID_CONFIG),
             _ => constructor_failed(),
@@ -258,7 +258,7 @@ impl Breakage {
 
 /// Who calls `create_offer` without being a deployer.
 #[derive(Clone, Copy, Debug)]
-pub enum Outsider {
+enum Outsider {
     Party(Party),
     /// The hot key after the owner removed it.
     RemovedDeployer,
@@ -275,7 +275,9 @@ fn outsider() -> impl Strategy<Value = Outsider> {
 }
 
 impl Outsider {
-    pub fn address(self, s: &Setup) -> Address {
+    /// Makes the outsider one, removing the hot key as deployer for
+    /// `RemovedDeployer`, and returns its address.
+    fn set_up(self, s: &Setup) -> Address {
         match self {
             Outsider::Party(p) => p.address(s),
             Outsider::RemovedDeployer => {
@@ -289,7 +291,10 @@ impl Outsider {
 proptest! {
     /// A valid creation lands at the addresses the salt predicts, wired as
     /// asked; sending the same salt again, whatever its other arguments,
-    /// is refused and leaves the first offering as it was.
+    /// is refused and leaves the first offering as it was. The host
+    /// refuses to deploy over the token, and the caller sees the failed
+    /// deployment as `constructor_failed()`, the same error a refusing
+    /// constructor gives.
     #[test]
     fn a_valid_offer_lands_where_its_salt_says_and_only_once(
         first in valid_args(),
@@ -305,7 +310,7 @@ proptest! {
         check_created(&s, &sent, &created);
 
         let resent = Sent { salt: sent.salt.clone(), ..again.sent(&s) };
-        prop_assert!(try_create(&s, &resent, &s.hot_key).is_err());
+        prop_assert_eq!(err(try_create(&s, &resent, &s.hot_key)), constructor_failed());
         check_created(&s, &sent, &created);
     }
 
@@ -331,7 +336,7 @@ proptest! {
         who in outsider(),
     ) {
         let s = fuzz_setup();
-        let caller = who.address(&s);
+        let caller = who.set_up(&s);
         let sent = args.sent(&s);
         prop_assert_eq!(
             err(try_create(&s, &sent, &caller)),
