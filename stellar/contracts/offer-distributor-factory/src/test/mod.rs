@@ -17,6 +17,8 @@ fn the_wasms_are_built() {
 #[cfg(not(fixture_missing))]
 mod create;
 #[cfg(not(fixture_missing))]
+mod fuzz;
+#[cfg(not(fixture_missing))]
 mod upgrade;
 
 #[cfg(not(fixture_missing))]
@@ -55,7 +57,12 @@ mod with_wasm {
     }
 
     pub fn setup<'a>() -> Setup<'a> {
-        let e = Env::default();
+        setup_in(Env::default())
+    }
+
+    /// `setup()` in a given environment, e.g. one that writes no test
+    /// snapshot.
+    pub fn setup_in<'a>(e: Env) -> Setup<'a> {
         e.mock_all_auths();
         let owner = Address::generate(&e);
         let platform = Address::generate(&e);
