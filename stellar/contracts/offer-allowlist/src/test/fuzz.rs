@@ -319,7 +319,7 @@ fn amount() -> impl Strategy<Value = i128> {
 fn consume_case() -> impl Strategy<Value = ConsumeCase> {
     (
         cap(),
-        prop::collection::vec(amount(), 0..4),
+        prop::collection::vec(amount(), 0..=3),
         cap(),
         any::<bool>(),
         amount(),
@@ -346,7 +346,7 @@ fn passing_consume_case() -> impl Strategy<Value = ConsumeCase> {
         ]
     };
     (
-        prop::collection::vec(positive(), 0..4),
+        prop::collection::vec(positive(), 0..=3),
         slack(),
         positive(),
         slack(),
@@ -420,7 +420,7 @@ proptest! {
     #[test]
     fn usage_after_a_partial_refund_is_the_sum_of_live_receipts(
         max in cap(),
-        amounts in prop::collection::vec(amount(), 1..8),
+        amounts in prop::collection::vec(amount(), 1..=7),
         refund in prop::collection::vec(any::<bool>(), 8),
     ) {
         check_partial_refund(&fuzz_setup(), max, &amounts, &refund);
