@@ -18,6 +18,7 @@ members = [
     "contracts/offer-distributor-factory/upgrade-fixture",
     "contracts/offer-holdings-distributor-factory",
     "contracts/offer-holdings-distributor-factory/upgrade-fixture",
+    "contracts/integration-tests",
 ]
 
 [workspace.package]
