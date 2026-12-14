@@ -154,7 +154,7 @@ A missing signature fails as `Error(Auth, InvalidAction)`, not as a contract cod
 - Whitelist: one persistent entry per whitelisted account; removing an account deletes its entry.
 - The four powers, the pause flag, the supply, the metadata, the URI and the schema version: instance.
 
-Every state-changing call tops the instance, and every whitelist entry and balance it touches, up to the network maximum (about 180 days on mainnet) once it falls a month below it. An offering sees few calls, and rent is linear in time, so topping up to the maximum costs the same in total as many short extensions while keeping a quiet offering from archiving between calls. Balances that only OpenZeppelin touches keep its 30-day rule; keeping dormant balances alive is L9's.
+Every state-changing call tops the instance, and every whitelist entry and balance it touches, up to the network maximum (about 180 days on mainnet) once it falls a month below it. An offering sees few calls, and rent is linear in time, so topping up to the maximum costs the same in total as many short extensions while keeping a quiet offering from archiving between calls. Balances that only OpenZeppelin touches keep its 30-day rule; keeping dormant balances alive is L10's.
 
 ## Tests
 

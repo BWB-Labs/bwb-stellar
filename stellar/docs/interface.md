@@ -574,7 +574,7 @@ On Stellar, every piece of contract data has a lifetime, its *TTL* (time to live
 - **Old usage months and quiet receipts are left to expire.** The allowlist writes a past month again only on a refund, and an investor's receipt book only when that investor buys or is refunded in that offering, so both archive on their own and storage does not grow. An archived entry is not gone: since protocol 23 the transaction that touches it restores it, so a late refund of an old purchase works provided the submitter simulates the call afresh and submits the footprint simulation returned.
 - **There is no backend keep-alive job.** Anyone may extend any entry without permission (`ExtendFootprintTTLOp`), so the team can add one later without contract changes.
 - **Testnet data archives quickly.** New persistent entries live about 7 days on testnet against about 120 on mainnet, and temporary entries about 1 hour against about 1 day ([R7](#r7-network-limits)), so idle testnet data archives within days.
-- **Persistent structs carry a schema version.** The full TTL policy is L9.
+- **Persistent structs carry a schema version.** The full TTL policy is L10.
 
 ## 10. What the backend registry needs
 
