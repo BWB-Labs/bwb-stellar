@@ -10,10 +10,11 @@
 extern crate std;
 
 use proptest::prelude::*;
-use soroban_sdk::testutils::Ledger as _;
+use soroban_sdk::testutils::{EnvTestConfig, Ledger as _};
+use soroban_sdk::Env;
 use std::vec::Vec as StdVec;
 
-use super::{code, err, setup, timestamp, Setup};
+use super::{err, setup_in, timestamp, Setup};
 use crate::period::from_timestamp;
 use crate::OfferAllowlistError;
 
@@ -58,6 +59,14 @@ fn walk_calendar(timestamp: u64) -> (u64, u64, u64) {
     (year, month, days + 1)
 }
 
+/// An allowlist in an environment that writes no snapshot when dropped,
+/// which would otherwise cost more than the case itself.
+fn fuzz_setup<'a>() -> Setup<'a> {
+    setup_in(Env::new_with_config(EnvTestConfig {
+        capture_snapshot_at_drop: false,
+    }))
+}
+
 /// First second after which the walking calendar is not consulted.
 fn oracle_end() -> u64 {
     timestamp(ORACLE_LAST_YEAR + 1, 1, 1, 0, 0, 0)
@@ -65,7 +74,7 @@ fn oracle_end() -> u64 {
 
 /// `from_timestamp` names the month the walking calendar puts `t` in, and
 /// changes from `t - 1` exactly when `t` is the first second of a month.
-pub fn check_period_matches_calendar(t: u64) {
+fn check_period_matches_calendar(t: u64) {
     let (year, month, day) = walk_calendar(t);
     let expected = u32::try_from(year * 12 + month - 1).unwrap();
     assert_eq!(from_timestamp(t), Some(expected), "timestamp {t}");
@@ -82,7 +91,7 @@ pub fn check_period_matches_calendar(t: u64) {
 
 /// For any two timestamps, the later never has the smaller period, and once
 /// a period stops fitting a `u32` it never fits again.
-pub fn check_period_is_monotonic(a: u64, b: u64) {
+fn check_period_is_monotonic(a: u64, b: u64) {
     let (early, late) = if a <= b { (a, b) } else { (b, a) };
     match (from_timestamp(early), from_timestamp(late)) {
         (Some(p), Some(q)) => assert!(p <= q, "{early} -> {p}, {late} -> {q}"),
@@ -93,7 +102,7 @@ pub fn check_period_is_monotonic(a: u64, b: u64) {
 
 /// The month starting at `year`-`month`-01 00:00:00 UTC is one period after
 /// the second before it, and stays the same period through its last second.
-pub fn check_month_boundary(year: u64, month: u64) {
+fn check_month_boundary(year: u64, month: u64) {
     let start = timestamp(year, month, 1, 0, 0, 0);
     let last = start + days_in_month(year, month) * SECONDS_PER_DAY - 1;
     let expected = u32::try_from(year * 12 + month - 1).unwrap();
@@ -105,7 +114,7 @@ pub fn check_month_boundary(year: u64, month: u64) {
 
 /// The contract's `current_period` at ledger time `t` is the walking
 /// calendar's month.
-pub fn check_current_period(s: &Setup, t: u64) {
+fn check_current_period(s: &Setup, t: u64) {
     s.e.ledger().set_timestamp(t);
     let (year, month, _) = walk_calendar(t);
     assert_eq!(
@@ -119,12 +128,12 @@ pub fn check_current_period(s: &Setup, t: u64) {
 /// says they must fail), then the allocation is rewritten to `max` and
 /// `enabled`, then `amount` is tried.
 #[derive(Debug, Clone)]
-pub struct ConsumeCase {
-    pub first_max: i128,
-    pub prior: StdVec<i128>,
-    pub max: i128,
-    pub enabled: bool,
-    pub amount: i128,
+struct ConsumeCase {
+    first_max: i128,
+    prior: StdVec<i128>,
+    max: i128,
+    enabled: bool,
+    amount: i128,
 }
 
 /// What the contract shows about alice in the current period.
@@ -186,7 +195,7 @@ fn prepare(s: &Setup, case: &ConsumeCase) -> i128 {
 /// success usage grows by the amount and stays within the cap, and the new
 /// receipt holds the amount; on failure nothing changes. `can_invest` and
 /// `remaining` agree with the same rule, and `remaining` is never negative.
-pub fn check_consume(s: &Setup, case: &ConsumeCase) {
+fn check_consume(s: &Setup, case: &ConsumeCase) {
     let used = prepare(s, case);
     let room = case.max - used;
     let fits = case.enabled && case.amount > 0 && case.amount <= room;
@@ -221,19 +230,19 @@ pub fn check_consume(s: &Setup, case: &ConsumeCase) {
 /// Consuming `amount` and then restoring that receipt leaves usage,
 /// remaining and every other receipt as they were; the book's `next` has
 /// moved on by one, because numbers are never reused, and the restored
-/// number is gone for good (a second restore fails with 6103 and changes
-/// nothing). `refund_at`, if set, moves the ledger forward before the
-/// restore, which must still give the amount back to the purchase's own
-/// period and leave the new period's usage alone.
-pub fn check_consume_then_restore(s: &Setup, case: &ConsumeCase, refund_at: Option<u64>) {
+/// number is gone for good (a second restore fails with `ReceiptNotFound`
+/// and changes nothing). `refund_after`, if set, moves the ledger forward by
+/// that many seconds before the restore, which must still give the amount
+/// back to the purchase's own period and leave the new period's usage
+/// alone. The case must be one whose `consume` passes.
+fn check_consume_then_restore(s: &Setup, case: &ConsumeCase, refund_after: Option<u64>) {
     prepare(s, case);
     let before = snapshot(s);
     let period = s.client.current_period();
-    let Ok(Ok(number)) = s.try_consume(&s.alice, &case.amount) else {
-        return;
-    };
-    let later_usage = refund_at.map(|t| {
-        s.e.ledger().set_timestamp(t);
+    let start = s.e.ledger().timestamp();
+    let number = s.try_consume(&s.alice, &case.amount).unwrap().unwrap();
+    let later_usage = refund_after.map(|later| {
+        s.e.ledger().set_timestamp(start + later);
         let now = s.client.current_period();
         (now, s.client.usage(&s.alice, &now))
     });
@@ -245,7 +254,7 @@ pub fn check_consume_then_restore(s: &Setup, case: &ConsumeCase, refund_at: Opti
             assert_eq!(s.client.usage(&s.alice, &now), usage);
         }
         assert_eq!(s.client.usage(&s.alice, &period), before.usage);
-        s.e.ledger().set_timestamp(timestamp(2026, 10, 15, 0, 0, 0));
+        s.e.ledger().set_timestamp(start);
     }
     let after = snapshot(s);
     assert_eq!(after.usage, before.usage);
@@ -254,14 +263,14 @@ pub fn check_consume_then_restore(s: &Setup, case: &ConsumeCase, refund_at: Opti
     assert_eq!(after.next, Some(before.next.unwrap_or(0) + 1));
 
     let again = s.try_restore(&s.alice, &[number]);
-    assert_eq!(err(again), code(6103));
+    assert_eq!(err(again), OfferAllowlistError::ReceiptNotFound.into());
     assert_eq!(snapshot(s), after);
 }
 
 /// Several purchases in one month, then a refund of any subset of them:
 /// usage never exceeds the cap after any purchase, and after the refund it
 /// is the sum of the receipts still live.
-pub fn check_partial_refund(s: &Setup, max: i128, amounts: &[i128], refund: &[bool]) {
+fn check_partial_refund(s: &Setup, max: i128, amounts: &[i128], refund: &[bool]) {
     s.allow(&s.alice, max);
     let period = s.client.current_period();
     let mut bought = StdVec::new();
@@ -324,6 +333,36 @@ fn consume_case() -> impl Strategy<Value = ConsumeCase> {
         })
 }
 
+/// A case whose `consume` passes: the prior purchases all fit the first
+/// cap, the investor is enabled, and the new cap leaves room for the amount
+/// (sometimes exactly, sometimes up to `i128::MAX`).
+fn passing_consume_case() -> impl Strategy<Value = ConsumeCase> {
+    let positive = || 1i128..=10_000_000_000_000_000_000;
+    let slack = || {
+        prop_oneof![
+            8 => 0i128..=10_000_000_000_000_000_000,
+            1 => Just(0i128),
+            1 => Just(i128::MAX),
+        ]
+    };
+    (
+        prop::collection::vec(positive(), 0..4),
+        slack(),
+        positive(),
+        slack(),
+    )
+        .prop_map(|(prior, first_slack, amount, slack)| {
+            let used: i128 = prior.iter().sum();
+            ConsumeCase {
+                first_max: used.saturating_add(first_slack),
+                prior,
+                max: (used + amount).saturating_add(slack),
+                enabled: true,
+                amount,
+            }
+        })
+}
+
 proptest! {
     #[test]
     fn the_period_of_any_timestamp_is_its_calendar_month(t in 0..oracle_end()) {
@@ -357,26 +396,25 @@ proptest! {
 
     #[test]
     fn current_period_follows_any_ledger_time(t in 0..oracle_end()) {
-        check_current_period(&setup(), t);
+        check_current_period(&fuzz_setup(), t);
     }
 
     #[test]
     fn consume_passes_exactly_when_the_amount_fits_the_room(case in consume_case()) {
-        check_consume(&setup(), &case);
+        check_consume(&fuzz_setup(), &case);
     }
 
     #[test]
-    fn consume_then_restore_returns_to_the_starting_state(case in consume_case()) {
-        check_consume_then_restore(&setup(), &case, None);
+    fn consume_then_restore_returns_to_the_starting_state(case in passing_consume_case()) {
+        check_consume_then_restore(&fuzz_setup(), &case, None);
     }
 
     #[test]
     fn a_refund_in_a_later_month_goes_back_to_the_purchase_month(
-        case in consume_case(),
-        later in 0u64..(400 * 86_400),
+        case in passing_consume_case(),
+        later in 0u64..(400 * SECONDS_PER_DAY),
     ) {
-        let refund_at = timestamp(2026, 10, 15, 0, 0, 0) + later;
-        check_consume_then_restore(&setup(), &case, Some(refund_at));
+        check_consume_then_restore(&fuzz_setup(), &case, Some(later));
     }
 
     #[test]
@@ -385,6 +423,6 @@ proptest! {
         amounts in prop::collection::vec(amount(), 1..8),
         refund in prop::collection::vec(any::<bool>(), 8),
     ) {
-        check_partial_refund(&setup(), max, &amounts, &refund);
+        check_partial_refund(&fuzz_setup(), max, &amounts, &refund);
     }
 }

@@ -71,7 +71,11 @@ pub struct Setup<'a> {
 }
 
 pub fn setup<'a>() -> Setup<'a> {
-    let e = Env::default();
+    setup_in(Env::default())
+}
+
+/// `setup()` in a given environment, e.g. one that writes no test snapshot.
+pub fn setup_in<'a>(e: Env) -> Setup<'a> {
     e.mock_all_auths();
     let admin = Address::generate(&e);
     let hot_key = Address::generate(&e);
