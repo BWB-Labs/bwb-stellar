@@ -12,6 +12,7 @@ mod authorization;
 mod claim;
 mod deposit;
 mod events;
+mod fuzz;
 mod pause;
 mod skip;
 mod ttl;
@@ -71,7 +72,12 @@ pub fn setup<'a>() -> Setup<'a> {
 }
 
 pub fn setup_with_supply<'a>(supply: i128) -> Setup<'a> {
-    let e = Env::default();
+    setup_in(Env::default(), supply)
+}
+
+/// `setup_with_supply` on an environment the caller configured, such as
+/// one that writes no test snapshot when dropped.
+pub fn setup_in<'a>(e: Env, supply: i128) -> Setup<'a> {
     e.mock_all_auths();
     let owner = Address::generate(&e);
     let pauser = Address::generate(&e);
