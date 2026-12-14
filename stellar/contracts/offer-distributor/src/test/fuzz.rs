@@ -49,17 +49,17 @@ const WATCHED: [usize; 6] = [ALICE, BOB, STRANGER, OWNER, TRUSTED, DISTRIBUTOR];
 
 /// One random `distribute`. Recipients are indexes into the party list.
 #[derive(Clone, Debug)]
-pub struct Input {
-    pub paused: bool,
+struct Input {
+    paused: bool,
     /// The id was already paid by an earlier distribution.
-    pub id_reused: bool,
-    pub legs: std::vec::Vec<(usize, i128)>,
+    id_reused: bool,
+    legs: std::vec::Vec<(usize, i128)>,
 }
 
 /// The fuzz environment: the usual setup plus the extra recipients.
-pub struct Fuzz<'a> {
-    pub s: Setup<'a>,
-    pub parties: [Address; N],
+struct Fuzz<'a> {
+    s: Setup<'a>,
+    parties: [Address; N],
 }
 
 /// The id the fuzzed distribution uses; `PRIOR` is the one paid before it.
@@ -67,7 +67,7 @@ const ID: u8 = 1;
 const PRIOR: u8 = 2;
 
 impl Fuzz<'_> {
-    pub fn new(input: &Input) -> Self {
+    fn new(input: &Input) -> Self {
         let e = Env::new_with_config(EnvTestConfig {
             capture_snapshot_at_drop: false,
         });
@@ -101,7 +101,7 @@ impl Fuzz<'_> {
         }
     }
 
-    pub fn apply(&self, input: &Input) -> Result<(), soroban_sdk::Error> {
+    fn apply(&self, input: &Input) -> Result<(), soroban_sdk::Error> {
         let legs: std::vec::Vec<(&Address, i128)> = input
             .legs
             .iter()
@@ -114,7 +114,7 @@ impl Fuzz<'_> {
     }
 
     /// What the checks compare: watched balances and both ids' markers.
-    pub fn snapshot(&self) -> State {
+    fn snapshot(&self) -> State {
         State {
             balances: WATCHED.map(|p| self.s.usdc.balance(&self.parties[p])),
             id_paid: self.s.client.is_paid(&self.s.dist(ID)),
@@ -124,16 +124,16 @@ impl Fuzz<'_> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct State {
-    pub balances: [i128; WATCHED.len()],
-    pub id_paid: bool,
-    pub prior_paid: bool,
+struct State {
+    balances: [i128; WATCHED.len()],
+    id_paid: bool,
+    prior_paid: bool,
 }
 
 /// What the contract documents for `input`, from the state `Fuzz::new`
 /// leaves: the code the call fails with, or the balance each party gains
 /// (negative for the owner) when it pays.
-pub fn expected(input: &Input, before: &State) -> Result<[i128; N], u32> {
+fn expected(input: &Input, before: &State) -> Result<[i128; N], u32> {
     if input.paused {
         return Err(ENFORCED_PAUSE);
     }
@@ -179,7 +179,7 @@ pub fn expected(input: &Input, before: &State) -> Result<[i128; N], u32> {
 
 /// Runs `input` once and checks the outcome against `expected`; after a
 /// paid distribution, sends the same one again and checks it is refused.
-pub fn check(input: &Input) -> Result<(), TestCaseError> {
+fn check(input: &Input) -> Result<(), TestCaseError> {
     let f = Fuzz::new(input);
     let before = f.snapshot();
     prop_assert!(before.prior_paid);
