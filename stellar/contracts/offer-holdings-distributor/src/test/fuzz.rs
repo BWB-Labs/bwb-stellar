@@ -110,6 +110,10 @@ struct Model {
     deposited: i128,
     withdrawn: i128,
     deposits: i128,
+    /// What one quota has earned from the deposits so far, times
+    /// `MAGNITUDE`, each deposit's share rounded down: worked out here from
+    /// the amounts deposited and the supply, not read from the contract.
+    per_quota: i128,
     paused: bool,
     has_trustline: bool,
     /// Per holder, the sum over deposits of amount × the holder's balance
@@ -161,6 +165,7 @@ impl Fuzz<'_> {
                 deposited: 0,
                 withdrawn: 0,
                 deposits: 0,
+                per_quota: 0,
                 paused: false,
                 has_trustline: false,
                 share_times_supply: [0; HOLDERS],
@@ -257,6 +262,37 @@ fn expected(m: &Model, op: &Op, before: &Snapshot) -> Result<(), u32> {
     }
 }
 
+/// What a successful claim for `list` (indices into `HOLDERS`, `HOLDERS`
+/// for the desk) must pay each holder, worked out from the model's own
+/// counter and the balances before the call. Each listed holder, in order,
+/// is owed what its quotas have earned less what it was paid; it is paid
+/// that in full when it is owed something, is not the whitelisted desk,
+/// can hold the asset (has a trustline) and the pot still covers it, and
+/// is skipped otherwise. A repeat in the list is owed nothing.
+fn claim_pays(m: &Model, list: &[usize], before: &Snapshot) -> [i128; HOLDERS] {
+    let mut pot = before.pot;
+    let mut credited = before.credited;
+    let mut paid = [0; HOLDERS];
+    for &i in list {
+        if i >= HOLDERS {
+            continue;
+        }
+        let earned = before.quotas[i]
+            .checked_mul(m.per_quota)
+            .expect("the fuzz amounts keep a share within an i128")
+            / MAGNITUDE;
+        let owed = earned - credited[i];
+        let can_hold = i + 1 != HOLDERS || m.has_trustline;
+        if owed <= 0 || !can_hold || owed > pot {
+            continue;
+        }
+        pot -= owed;
+        credited[i] = earned;
+        paid[i] += owed;
+    }
+    paid
+}
+
 /// Runs `op`, checks its outcome is the one the model predicts (success,
 /// or the exact error) and that a refused call changed nothing. Updates the
 /// model.
@@ -275,6 +311,17 @@ fn apply(f: &mut Fuzz, op: &Op) {
     let outcome = match op {
         Op::Deposit { actor, amount } => outcome!(s.client.try_deposit(amount, &f.actor(*actor))),
         Op::Claim { holders } => {
+            // What the contract itself says each listed holder can get must
+            // agree with the model, so a claim that pays less than this
+            // amount pays less than the holder is owed.
+            for &i in holders.iter().filter(|&&i| i < HOLDERS) {
+                let owed = (before.quotas[i] * m.per_quota / MAGNITUDE - before.credited[i]).max(0);
+                assert_eq!(
+                    s.client.claimable(&f.holders[i]),
+                    owed,
+                    "claimable of holder {i}"
+                );
+            }
             let list = holders
                 .iter()
                 .map(|&i| f.holders.get(i).unwrap_or(&s.desk))
@@ -337,6 +384,7 @@ fn apply(f: &mut Fuzz, op: &Op) {
         Op::Deposit { amount, .. } => {
             m.deposited += amount;
             m.deposits += 1;
+            m.per_quota += amount * MAGNITUDE / m.supply;
             for i in 0..HOLDERS {
                 m.share_times_supply[i] += amount * after.quotas[i];
             }
@@ -353,6 +401,7 @@ fn apply(f: &mut Fuzz, op: &Op) {
 
 /// What a successful step must have done to the records it touched.
 fn check_step(f: &Fuzz, op: &Op, before: &Snapshot, after: &Snapshot) {
+    let m = &f.model;
     for i in 0..HOLDERS {
         assert!(
             after.credited[i] >= before.credited[i],
@@ -361,17 +410,21 @@ fn check_step(f: &Fuzz, op: &Op, before: &Snapshot, after: &Snapshot) {
     }
     match op {
         Op::Claim { holders } => {
-            for i in 0..HOLDERS {
-                if holders.contains(&i) {
-                    // Paid in full, or passed over with nothing recorded.
-                    let claimable = f.s.client.claimable(&f.holders[i]);
-                    assert!(
-                        claimable == 0 || after.credited[i] == before.credited[i],
-                        "holder {i} was paid in part"
-                    );
-                } else {
-                    assert_eq!(after.credited[i], before.credited[i]);
-                }
+            // Each holder got exactly what the model says it must: all it
+            // is owed, or nothing when it must be skipped.
+            let paid = claim_pays(m, holders, before);
+            assert_eq!(before.pot - after.pot, paid.iter().sum::<i128>(), "pot");
+            for (i, &paid) in paid.iter().enumerate() {
+                assert_eq!(
+                    after.usdc[i] - before.usdc[i],
+                    paid,
+                    "holder {i} was not paid what it is owed"
+                );
+                assert_eq!(
+                    after.credited[i] - before.credited[i],
+                    paid,
+                    "holder {i}'s record did not move by what it was paid"
+                );
             }
         }
         _ => assert_eq!(
@@ -409,6 +462,7 @@ fn check_invariants(f: &Fuzz) {
         "the counter loses more than the rounding"
     );
     assert_eq!(now.paused, m.paused);
+    assert_eq!(now.per_quota, m.per_quota, "the counter");
 
     // A whitelisted account is never paid and has nothing to claim.
     assert_eq!(now.desk_usdc, 0, "the desk was paid");
@@ -427,23 +481,45 @@ fn check_invariants(f: &Fuzz) {
     }
 }
 
-/// What holds at the end of a sequence. Under the operating rule, a holder
-/// whose quotas never moved after the first deposit can get all of its
-/// exact share but the rounding: less than one stroop. Checked once, as
-/// `claimable` is a call per holder.
-fn check_final(f: &Fuzz) {
-    let m = &f.model;
-    if !m.operating_rule {
-        return;
+/// What holds at the end of a sequence: every holder is actually paid. The
+/// distributor is unpaused, the holder without a trustline gets one, the
+/// owner sends back whatever a withdrawal took from what holders are owed,
+/// and a claim for every holder must then pay each all it is owed. Under
+/// the operating rule, a holder whose quotas never moved after the first
+/// deposit has then received all of its exact share but the rounding: less
+/// than one stroop.
+fn check_final(f: &mut Fuzz) {
+    if f.model.paused {
+        apply(
+            f,
+            &Op::Unpause {
+                actor: Actor::Owner,
+            },
+        );
     }
-    for i in 0..HOLDERS {
-        if m.moved_after_deposit[i] {
+    apply(f, &Op::AddTrustline);
+    let owed: i128 = f.holders.iter().map(|h| f.s.client.claimable(h)).sum();
+    let shortfall = owed - f.last.pot;
+    if shortfall > 0 {
+        // Outside the model's bookkeeping: only the claim below follows.
+        f.s.usdc.transfer(&f.s.owner, &f.s.id, &shortfall);
+        f.last = f.snapshot();
+    }
+    apply(
+        f,
+        &Op::Claim {
+            holders: (0..HOLDERS).collect(),
+        },
+    );
+    let m = &f.model;
+    for (i, holder) in f.holders.iter().enumerate() {
+        assert_eq!(f.s.client.claimable(holder), 0, "holder {i} was left owed");
+        if !m.operating_rule || m.moved_after_deposit[i] {
             continue;
         }
-        let claimable = f.s.client.claimable(&f.holders[i]);
         assert!(
-            (f.last.credited[i] + claimable) * m.supply + m.supply >= m.share_times_supply[i],
-            "holder {i} can get less than its share"
+            f.last.usdc[i] * m.supply + m.supply >= m.share_times_supply[i],
+            "holder {i} received less than its share"
         );
     }
 }
@@ -508,7 +584,7 @@ fn run(supply: i128, operating_rule: bool, setup_ops: &[Op], ops: &[Op]) {
         apply(&mut f, op);
         check_invariants(&f);
     }
-    check_final(&f);
+    check_final(&mut f);
 }
 
 proptest! {
