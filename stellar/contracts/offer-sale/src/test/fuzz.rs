@@ -14,6 +14,8 @@
 //! except through the crowd, checked once at its end to keep it affordable.
 //! Ten random steps follow a short prefix, up to six the crowd.
 //!
+//! A separate input-property test runs the constructor with random terms.
+//!
 //! `apply` and `check_invariants` are plain functions so another driver
 //! (cargo-fuzz) could call them too.
 
@@ -28,8 +30,14 @@ use soroban_sdk::{
     Address, Env,
 };
 
-use super::{code, err, setup_in, Setup, COOLING_OFF, MIN_PERCENT, PRICE, SUPPLY};
-use crate::{OfferSaleError, SaleState, MAX_PURCHASES, MAX_REFUND, MAX_RELEASE, REFUND_UNITS};
+use super::{
+    code, err, setup_in, setup_preparing_in, Setup, COOLING_OFF, MIN_PERCENT, PRICE, SUPPLY,
+};
+use crate::{
+    Contracts, OfferSale, OfferSaleError, PowerHolders, SaleConfig, SaleState,
+    MAX_COOLING_OFF_SECS, MAX_PURCHASES, MAX_REFUND, MAX_RELEASE, MIN_COOLING_OFF_SECS,
+    REFUND_UNITS,
+};
 
 /// What each investor holds in payment asset at the start: the whole
 /// supply's worth, so only a payment with change on top of the last tokens
@@ -862,7 +870,102 @@ fn run(prefix: &[Op], tail: &[Op]) {
     }
 }
 
+/// The constructor accepts `config` exactly when the price is positive, the
+/// cooling-off is within `MIN_COOLING_OFF_SECS..=MAX_COOLING_OFF_SECS` and
+/// the minimum is within 10..=100 percent. An accepted config registers a
+/// sale in Preparing that keeps it as sent; a refused one fails with
+/// `InvalidConfig` (6216). The refusal is checked by running the
+/// constructor in the frame of an already registered sale, as registering
+/// cannot return an error, and that sale must keep its own config.
+fn check_constructor(config: SaleConfig) {
+    let s = setup_preparing_in(Env::new_with_config(EnvTestConfig {
+        capture_snapshot_at_drop: false,
+    }));
+    let valid = config.price > 0
+        && (MIN_COOLING_OFF_SECS..=MAX_COOLING_OFF_SECS).contains(&config.cooling_off_secs)
+        && (10..=100).contains(&config.min_success_percent);
+    let powers = PowerHolders {
+        owner: s.owner.clone(),
+        pauser: s.platform.clone(),
+        upgrader: s.platform.clone(),
+    };
+    let contracts = Contracts {
+        token: s.token.address.clone(),
+        payment_asset: s.usdc.address.clone(),
+        allowlist: s.allowlist.address.clone(),
+    };
+    if valid {
+        let id = s.e.register(OfferSale, (powers, contracts, config.clone()));
+        let sale = crate::OfferSaleClient::new(&s.e, &id);
+        assert_eq!(sale.config(), config);
+        assert_eq!(sale.state(), SaleState::Preparing);
+    } else {
+        let kept = s.client.config();
+        let r = s.e.try_as_contract::<(), soroban_sdk::Error>(&s.id, || {
+            OfferSale::__constructor(&s.e, powers, contracts, config.clone())
+        });
+        assert_eq!(
+            r,
+            Err(Ok(OfferSaleError::InvalidConfig.into())),
+            "{config:?}"
+        );
+        assert_eq!(s.client.config(), kept);
+    }
+}
+
+/// Prices on both sides of zero, the extremes included.
+fn sale_price() -> impl Strategy<Value = i128> {
+    prop_oneof![
+        3 => 1i128..=i128::MAX,
+        1 => Just(1i128),
+        1 => Just(i128::MAX),
+        1 => Just(0i128),
+        1 => i128::MIN..=0,
+    ]
+}
+
+/// Cooling-off windows inside the bounds, exactly at each, one past each,
+/// and anywhere outside.
+fn cooling_off() -> impl Strategy<Value = u64> {
+    prop_oneof![
+        3 => MIN_COOLING_OFF_SECS..=MAX_COOLING_OFF_SECS,
+        1 => Just(MIN_COOLING_OFF_SECS),
+        1 => Just(MAX_COOLING_OFF_SECS),
+        1 => Just(MIN_COOLING_OFF_SECS - 1),
+        1 => Just(MAX_COOLING_OFF_SECS + 1),
+        1 => 0..MIN_COOLING_OFF_SECS,
+        1 => MAX_COOLING_OFF_SECS + 1..=u64::MAX,
+    ]
+}
+
+/// Minimum percentages inside 10..=100, at 10 and 100, at 9 and 101, and
+/// anywhere outside.
+fn min_success_percent() -> impl Strategy<Value = u32> {
+    prop_oneof![
+        3 => 10u32..=100,
+        1 => Just(10u32),
+        1 => Just(100u32),
+        1 => Just(9u32),
+        1 => Just(101u32),
+        1 => 0u32..10,
+        1 => 101u32..=u32::MAX,
+    ]
+}
+
 proptest! {
+    #[test]
+    fn the_constructor_accepts_exactly_the_valid_configs(
+        price in sale_price(),
+        cooling_off_secs in cooling_off(),
+        min_success_percent in min_success_percent(),
+    ) {
+        check_constructor(SaleConfig {
+            price,
+            cooling_off_secs,
+            min_success_percent,
+        });
+    }
+
     #[test]
     fn random_sequences_keep_the_sale_consistent((prefix, tail) in sequence()) {
         run(&prefix, &tail);
