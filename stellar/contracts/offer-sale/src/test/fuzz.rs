@@ -10,8 +10,9 @@
 //! two large purchases taken to Closing, Successful or Failed, or a crowd
 //! of one-token purchases (alice up to `MAX_PURCHASES`, bob and dave enough
 //! that a refund of all three exceeds `REFUND_UNITS`). Prefix steps go
-//! through `apply` like the rest, with the invariants checked once at its
-//! end to keep the crowd affordable.
+//! through `apply` like the rest, with the invariants checked after each,
+//! except through the crowd, checked once at its end to keep it affordable.
+//! Ten random steps follow a short prefix, up to six the crowd.
 //!
 //! `apply` and `check_invariants` are plain functions so another driver
 //! (cargo-fuzz) could call them too.
@@ -179,10 +180,14 @@ struct Fuzz<'a> {
 
 impl Fuzz<'_> {
     fn new() -> Self {
-        // One environment per case: no ledger snapshot written at drop.
-        let s = setup_in(Env::new_with_config(EnvTestConfig {
+        // One environment per case: no ledger snapshot written at drop, and
+        // no diagnostic events, which nothing here reads and which double
+        // the cost of every call.
+        let e = Env::new_with_config(EnvTestConfig {
             capture_snapshot_at_drop: false,
-        }));
+        });
+        e.host().set_diagnostic_level(Default::default()).unwrap();
+        let s = setup_in(e);
         let carol = Address::generate(&s.e);
         s.fund(&carol, FUNDS);
         let dave = Address::generate(&s.e);
@@ -525,7 +530,14 @@ impl Fuzz<'_> {
 /// refusal leaves it as it was, so the next `check_invariants` proves the
 /// refused call changed nothing.
 fn apply(f: &mut Fuzz, op: &Op) {
-    let next = f.model.step(op, f.period());
+    // Only a purchase reads the period; skipping the call elsewhere saves
+    // time for more steps.
+    let period = if matches!(op, Op::Buy { .. }) {
+        f.period()
+    } else {
+        0
+    };
+    let next = f.model.step(op, period);
     let outcome = f.call(op);
     assert_eq!(
         outcome,
@@ -598,7 +610,9 @@ fn check_invariants(f: &Fuzz) {
 
     // Reservations: each is the sum of its purchases, together with what
     // was released they make up what was sold.
-    let period = f.period();
+    // alice's allocation names the period; read once, it serves both.
+    let alice = s.allowlist.allocation(&f.investors[ALICE]);
+    let period = alice.period;
     let mut reserved = 0;
     for (i, who) in f.investors.iter().enumerate() {
         // Money per investor: what they paid for and still hold a claim on,
@@ -629,7 +643,12 @@ fn check_invariants(f: &Fuzz) {
         let delivered: i128 = m.delivered[i].iter().map(|b| b.tokens).sum();
         assert_eq!(s.token.balance(who), delivered);
         // The allowlist is charged for exactly the purchases not undone.
-        assert_eq!(s.allowlist.allocation(who).consumed, m.charged(i, period));
+        let consumed = if i == ALICE {
+            alice.consumed
+        } else {
+            s.allowlist.allocation(who).consumed
+        };
+        assert_eq!(consumed, m.charged(i, period));
     }
     assert_eq!(reserved + a.released_tokens, a.sold_tokens);
     // Payouts reach the treasury, token withdrawals the owner.
@@ -716,10 +735,10 @@ fn op() -> impl Strategy<Value = Op> {
         1 => actor().prop_map(Op::Reopen),
         1 => actor().prop_map(Op::Cancel),
         2 => Just(Op::Finalize),
-        3 => investors(MAX_RELEASE as usize).prop_map(Op::Release),
-        3 => investors(MAX_REFUND as usize).prop_map(Op::Refund),
-        3 => withdraw_payment,
-        3 => withdraw_tokens,
+        4 => investors(MAX_RELEASE as usize).prop_map(Op::Release),
+        4 => investors(MAX_REFUND as usize).prop_map(Op::Refund),
+        4 => withdraw_payment,
+        4 => withdraw_tokens,
         1 => actor().prop_map(Op::Pause),
         1 => actor().prop_map(Op::Unpause),
     ]
@@ -756,15 +775,17 @@ fn prefix() -> impl Strategy<Value = StdVec<Op>> {
             },
         ]
     });
+    // Weighted toward the decided states, where release, payouts, refunds
+    // and token withdrawals run.
     let then = prop_oneof![
-        Just(vec![]),
-        Just(vec![Op::Close(Actor::Owner)]),
-        Just(vec![
+        2 => Just(vec![]),
+        2 => Just(vec![Op::Close(Actor::Owner)]),
+        3 => Just(vec![
             Op::Close(Actor::Owner),
             Op::Advance(COOLING_OFF + 1),
             Op::Finalize,
         ]),
-        Just(vec![Op::Cancel(Actor::Owner)]),
+        3 => Just(vec![Op::Cancel(Actor::Owner)]),
     ];
     let crowd = || {
         one_token_buys(ALICE, MAX_PURCHASES)
@@ -797,23 +818,53 @@ fn prefix() -> impl Strategy<Value = StdVec<Op>> {
     ]
 }
 
-/// Up to 6 random steps.
-fn tail() -> impl Strategy<Value = StdVec<Op>> {
-    prop::collection::vec(op(), 1..=6)
+/// A prefix longer than this is the crowd.
+const SHORT_PREFIX: usize = 5;
+
+/// Random steps after a short prefix: as many as fit the test's time budget
+/// (about 20 s in debug at 256 cases) with the invariants checked after
+/// each, so the decided states see release, payouts, refunds and token
+/// withdrawals in a row.
+const TAIL: usize = 10;
+
+/// A prefix and the random steps after it: `TAIL` after a short prefix, up
+/// to 6 after the costly crowd.
+fn sequence() -> impl Strategy<Value = (StdVec<Op>, StdVec<Op>)> {
+    prefix().prop_flat_map(|prefix| {
+        let len = if prefix.len() > SHORT_PREFIX {
+            1..=6
+        } else {
+            TAIL..=TAIL
+        };
+        (Just(prefix), prop::collection::vec(op(), len))
+    })
+}
+
+/// Builds an offering and runs `prefix` then `tail` on it. The invariants
+/// are checked after every step, but through the crowd's 43 purchases only
+/// once, at its end, to keep it affordable.
+fn run(prefix: &[Op], tail: &[Op]) {
+    let mut f = Fuzz::new();
+    check_invariants(&f);
+    let each_step = prefix.len() <= SHORT_PREFIX;
+    for op in prefix {
+        apply(&mut f, op);
+        if each_step {
+            check_invariants(&f);
+        }
+    }
+    if !each_step {
+        check_invariants(&f);
+    }
+    for op in tail {
+        apply(&mut f, op);
+        check_invariants(&f);
+    }
 }
 
 proptest! {
     #[test]
-    fn random_sequences_keep_the_sale_consistent(prefix in prefix(), tail in tail()) {
-        let mut f = Fuzz::new();
-        check_invariants(&f);
-        for op in &prefix {
-            apply(&mut f, op);
-        }
-        check_invariants(&f);
-        for op in &tail {
-            apply(&mut f, op);
-            check_invariants(&f);
-        }
+    fn random_sequences_keep_the_sale_consistent((prefix, tail) in sequence()) {
+        run(&prefix, &tail);
     }
 }
