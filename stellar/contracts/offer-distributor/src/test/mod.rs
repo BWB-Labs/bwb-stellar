@@ -10,6 +10,7 @@ mod authorization;
 mod boundary;
 mod events;
 mod failure;
+mod fuzz;
 mod idempotency;
 mod pause;
 mod rescue;
@@ -56,7 +57,11 @@ pub struct Setup<'a> {
 }
 
 pub fn setup<'a>() -> Setup<'a> {
-    let e = Env::default();
+    setup_in(Env::default())
+}
+
+/// `setup()` in a given environment, e.g. one that writes no test snapshot.
+pub fn setup_in<'a>(e: Env) -> Setup<'a> {
     e.mock_all_auths();
     let owner = Address::generate(&e);
     let pauser = Address::generate(&e);

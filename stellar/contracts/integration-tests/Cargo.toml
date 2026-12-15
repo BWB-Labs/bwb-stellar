@@ -1,0 +1,21 @@
+[package]
+name = "integration-tests"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Test-only: no contract here, so `stellar contract build` skips it.
+[lib]
+doctest = false
+
+# The three factories and the allowlist run as native code; the token,
+# the sale and the two distributors are deployed by the factories from
+# the WASMs `scripts/test.sh` builds.
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+offer-allowlist = { path = "../offer-allowlist" }
+offer-factory = { path = "../offer-factory" }
+offer-distributor-factory = { path = "../offer-distributor-factory" }
+offer-holdings-distributor-factory = { path = "../offer-holdings-distributor-factory" }

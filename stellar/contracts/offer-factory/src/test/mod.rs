@@ -25,6 +25,8 @@ mod create;
 #[cfg(not(fixture_missing))]
 mod failure;
 #[cfg(not(fixture_missing))]
+mod fuzz;
+#[cfg(not(fixture_missing))]
 mod upgrade;
 
 #[cfg(not(fixture_missing))]
@@ -91,7 +93,12 @@ mod with_wasm {
     /// The factory with the hot key as deployer, but no `allocator` role on
     /// the allowlist yet.
     pub fn setup_without_allocator<'a>() -> Setup<'a> {
-        let e = Env::default();
+        setup_without_allocator_in(Env::default())
+    }
+
+    /// `setup_without_allocator()` in a given environment, e.g. one that
+    /// writes no test snapshot.
+    pub fn setup_without_allocator_in<'a>(e: Env) -> Setup<'a> {
         e.mock_all_auths();
         e.ledger().set_timestamp(T0);
         let owner = Address::generate(&e);
@@ -143,7 +150,13 @@ mod with_wasm {
     }
 
     pub fn setup<'a>() -> Setup<'a> {
-        let s = setup_without_allocator();
+        setup_in(Env::default())
+    }
+
+    /// `setup()` in a given environment, e.g. one that writes no test
+    /// snapshot.
+    pub fn setup_in<'a>(e: Env) -> Setup<'a> {
+        let s = setup_without_allocator_in(e);
         s.allowlist.grant_role(
             &s.id,
             &Symbol::new(&s.e, offer_allowlist::ALLOCATOR),

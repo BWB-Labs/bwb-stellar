@@ -20,5 +20,6 @@ stellar-macros = { workspace = true }
 # this WASM exports nothing of theirs.
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+proptest = { workspace = true }
 offer-allowlist = { path = "../offer-allowlist" }
 offer-token = { path = "../offer-token" }

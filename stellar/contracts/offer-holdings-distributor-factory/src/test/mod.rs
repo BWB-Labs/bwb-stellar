@@ -17,6 +17,8 @@ fn the_wasms_are_built() {
 #[cfg(not(fixture_missing))]
 mod create;
 #[cfg(not(fixture_missing))]
+mod fuzz;
+#[cfg(not(fixture_missing))]
 mod upgrade;
 
 #[cfg(not(fixture_missing))]
@@ -63,7 +65,12 @@ mod with_wasm {
     }
 
     pub fn setup<'a>() -> Setup<'a> {
-        let e = Env::default();
+        setup_in(Env::default())
+    }
+
+    /// `setup()` in a given environment, e.g. one that writes no test
+    /// snapshot.
+    pub fn setup_in<'a>(e: Env) -> Setup<'a> {
         e.mock_all_auths();
         let owner = Address::generate(&e);
         let platform = Address::generate(&e);
@@ -125,6 +132,20 @@ mod with_wasm {
     /// The events `id` emitted in the last invocation.
     pub fn emitted(e: &Env, id: &Address) -> super::std::vec::Vec<xdr::ContractEvent> {
         e.events().all().filter_by_contract(id).events().to_vec()
+    }
+
+    /// The contract error a failed call carries.
+    pub fn code(n: u32) -> soroban_sdk::Error {
+        soroban_sdk::Error::from_contract_error(n)
+    }
+
+    /// What the caller of a factory sees when the host refuses a
+    /// deployment, e.g. at an address a contract already holds.
+    pub fn deployment_failed() -> soroban_sdk::Error {
+        soroban_sdk::Error::from_type_and_code(
+            xdr::ScErrorType::Context,
+            xdr::ScErrorCode::InvalidAction,
+        )
     }
 
     /// Unwraps the error side of a `try_` call into the host error it

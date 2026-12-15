@@ -19,4 +19,5 @@ stellar-macros = { workspace = true }
 # a hand-written client trait, so this WASM exports nothing of its.
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+proptest = { workspace = true }
 offer-token = { path = "../offer-token" }

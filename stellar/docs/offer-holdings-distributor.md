@@ -153,4 +153,6 @@ A record cannot read as zero again: an entry that runs out is archived, not dele
 
 ## Tests
 
-The tests are in `src/test/`, one module per subject (`authorization`, `deposit`, `claim`, `skip`, `withdraw`, `pause`, `events`, `upgrade`, `ttl`), against the real `offer-token` and a Stellar Asset Contract as the payment asset. `scripts/test.sh` builds the upgrade fixture and runs them; CI runs the same script.
+The tests are in `src/test/`, one module per subject (`authorization`, `deposit`, `claim`, `skip`, `withdraw`, `pause`, `events`, `upgrade`, `ttl`, `fuzz`), against the real `offer-token` and a Stellar Asset Contract as the payment asset. `scripts/test.sh` builds the upgrade fixture and runs them; CI runs the same script.
+
+`fuzz` runs random sequences of deposits, claims, withdrawals, pauses and quota moves by random actors, at proptest's default 256 cases, beside a model that predicts each outcome down to the error code: the pot is what came in less what left, a claim pays each listed holder exactly what the model says it is owed (nothing for the desk, a holder without a trustline, or one the pot cannot cover), each holder holds exactly what its record says it was paid, nothing is paid to the desk, the per-quota counter rounds down and never up, and a refused call changes nothing. Under the operating rule it also checks that no holder is paid more than its exact share, worked out deposit by deposit, and, after a final claim for every holder, that a holder whose quotas never moved has received all of it but the rounding.
