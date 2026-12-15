@@ -108,7 +108,10 @@ fn check_month_boundary(year: u64, month: u64) {
     let expected = u32::try_from(year * 12 + month - 1).unwrap();
     assert_eq!(from_timestamp(start), Some(expected));
     assert_eq!(from_timestamp(last), Some(expected));
-    assert_eq!(from_timestamp(start - 1), Some(expected - 1));
+    // 1970-01 starts at zero: no second before it.
+    if let Some(before) = start.checked_sub(1) {
+        assert_eq!(from_timestamp(before), Some(expected - 1));
+    }
     assert_eq!(from_timestamp(last + 1), Some(expected + 1));
 }
 
@@ -126,7 +129,8 @@ fn check_current_period(s: &Setup, t: u64) {
 /// One `consume` from a known starting point. `prior` purchases are made
 /// under cap `first_max` (those that do not fit are skipped, as the model
 /// says they must fail), then the allocation is rewritten to `max` and
-/// `enabled`, then `amount` is tried.
+/// `enabled`, then `amount` is tried, or, when `near_room` is set, the room
+/// left under `max` plus that offset, so the boundary itself is tried.
 #[derive(Debug, Clone)]
 struct ConsumeCase {
     first_max: i128,
@@ -134,6 +138,7 @@ struct ConsumeCase {
     max: i128,
     enabled: bool,
     amount: i128,
+    near_room: Option<i128>,
 }
 
 /// What the contract shows about alice in the current period.
@@ -198,24 +203,27 @@ fn prepare(s: &Setup, case: &ConsumeCase) -> i128 {
 fn check_consume(s: &Setup, case: &ConsumeCase) {
     let used = prepare(s, case);
     let room = case.max - used;
-    let fits = case.enabled && case.amount > 0 && case.amount <= room;
+    let amount = case
+        .near_room
+        .map_or(case.amount, |offset| room.saturating_add(offset));
+    let fits = case.enabled && amount > 0 && amount <= room;
 
-    assert_eq!(s.client.can_invest(&s.alice, &case.amount), fits);
+    assert_eq!(s.client.can_invest(&s.alice, &amount), fits);
     let remaining = if case.enabled { room.max(0) } else { 0 };
     assert_eq!(s.client.remaining(&s.alice), remaining);
 
     let before = snapshot(s);
-    let result = s.try_consume(&s.alice, &case.amount);
+    let result = s.try_consume(&s.alice, &amount);
     let after = snapshot(s);
     if fits {
         let number = result.unwrap().unwrap();
-        assert_eq!(after.usage, used + case.amount);
+        assert_eq!(after.usage, used + amount);
         assert!(after.usage <= case.max);
         let receipt = s.receipt(&s.alice, number).unwrap();
-        assert_eq!(receipt.amount, case.amount);
+        assert_eq!(receipt.amount, amount);
         assert_eq!(receipt.period, s.client.current_period());
     } else {
-        let expected = if case.amount <= 0 {
+        let expected = if amount <= 0 {
             OfferAllowlistError::InvalidAmount
         } else if !case.enabled {
             OfferAllowlistError::InvestorNotEnabled
@@ -268,17 +276,26 @@ fn check_consume_then_restore(s: &Setup, case: &ConsumeCase, refund_after: Optio
 }
 
 /// Several purchases in one month, then a refund of any subset of them:
-/// usage never exceeds the cap after any purchase, and after the refund it
-/// is the sum of the receipts still live.
+/// each purchase passes exactly when it fits what is left of the cap, and is
+/// otherwise refused with the reason, usage never exceeds the cap after any
+/// purchase, and after the refund it is the sum of the receipts still live.
 fn check_partial_refund(s: &Setup, max: i128, amounts: &[i128], refund: &[bool]) {
     s.allow(&s.alice, max);
     let period = s.client.current_period();
     let mut bought = StdVec::new();
+    let mut used = 0;
     for amount in amounts {
-        if let Ok(Ok(number)) = s.try_consume(&s.alice, amount) {
-            bought.push((number, *amount));
+        let result = s.try_consume(&s.alice, amount);
+        if *amount <= 0 {
+            assert_eq!(err(result), OfferAllowlistError::InvalidAmount.into());
+        } else if *amount > max - used {
+            assert_eq!(err(result), OfferAllowlistError::AllocationExceeded.into());
+        } else {
+            bought.push((result.unwrap().unwrap(), *amount));
+            used += amount;
         }
-        assert!(s.client.usage(&s.alice, &period) <= max);
+        assert_eq!(s.client.usage(&s.alice, &period), used);
+        assert!(used <= max);
     }
     let (gone, kept): (StdVec<_>, StdVec<_>) = bought
         .iter()
@@ -316,21 +333,37 @@ fn amount() -> impl Strategy<Value = i128> {
     ]
 }
 
+/// The amount a `consume_case` tries: a free one, or one at the room's
+/// edge (one below, exactly, one above), or the smallest ones, 1 and 0.
+fn tried_amount() -> impl Strategy<Value = (i128, Option<i128>)> {
+    prop_oneof![
+        4 => amount().prop_map(|amount| (amount, None)),
+        2 => Just((0, Some(-1))),
+        2 => Just((0, Some(0))),
+        2 => Just((0, Some(1))),
+        1 => Just((1, None)),
+        1 => Just((0, None)),
+    ]
+}
+
 fn consume_case() -> impl Strategy<Value = ConsumeCase> {
     (
         cap(),
         prop::collection::vec(amount(), 0..=3),
         cap(),
         any::<bool>(),
-        amount(),
+        tried_amount(),
     )
-        .prop_map(|(first_max, prior, max, enabled, amount)| ConsumeCase {
-            first_max,
-            prior,
-            max,
-            enabled,
-            amount,
-        })
+        .prop_map(
+            |(first_max, prior, max, enabled, (amount, near_room))| ConsumeCase {
+                first_max,
+                prior,
+                max,
+                enabled,
+                amount,
+                near_room,
+            },
+        )
 }
 
 /// A case whose `consume` passes: the prior purchases all fit the first
@@ -359,8 +392,16 @@ fn passing_consume_case() -> impl Strategy<Value = ConsumeCase> {
                 max: (used + amount).saturating_add(slack),
                 enabled: true,
                 amount,
+                near_room: None,
             }
         })
+}
+
+/// The first month, 1970-01, starts at second zero; the boundary check
+/// skips the second before it and keeps the rest.
+#[test]
+fn the_first_month_starts_at_zero() {
+    check_month_boundary(1970, 1);
 }
 
 proptest! {
