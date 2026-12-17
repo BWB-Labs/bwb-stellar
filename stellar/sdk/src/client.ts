@@ -1,7 +1,9 @@
+import type { Bridge } from './bridge.js'
 import type { ChainId } from './chains.js'
 import { refuse, succeed, type Result } from './result.js'
 import { SALE_REFUSAL, type Sale, type SaleRefusal } from './sale.js'
 import { isStellarChainId, type StellarChainId, type StellarRpc } from './stellar/network.js'
+import { stellarBridge } from './stellar/bridge.js'
 import { stellarSale } from './stellar/sale.js'
 
 export type StellarChain = { rpc: StellarRpc }
@@ -12,6 +14,7 @@ export type BwbSdkConfig = {
 
 export type ChainClient = {
   sale(offering: { address: string }): Sale
+  bridge(): Bridge
 }
 
 export type BwbSdk = {
@@ -28,7 +31,10 @@ export function createBwbSdk({ chains }: BwbSdkConfig): BwbSdk {
     if (chain === undefined) {
       return refuse({ code: SALE_REFUSAL.CHAIN_NOT_CONFIGURED }, `The SDK was not configured for ${chainId}`)
     }
-    return succeed({ sale: ({ address }) => stellarSale(chainId, chain.rpc, address) }, `Client for ${chainId}`)
+    return succeed(
+      { sale: ({ address }) => stellarSale(chainId, chain.rpc, address), bridge: () => stellarBridge(chainId, chain.rpc) },
+      `Client for ${chainId}`,
+    )
   }
 
   return {
