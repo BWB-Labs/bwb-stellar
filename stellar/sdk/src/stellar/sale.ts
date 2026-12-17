@@ -26,7 +26,7 @@ import {
   type SaleView,
 } from '../sale.js'
 import { passphraseOf, STELLAR_NETWORK, StellarChainMismatchError, type StellarChainId, type StellarRpc } from './network.js'
-import { fromHex, isSignatureOf, toHex } from './signing.js'
+import { fromHex, isSignatureOf, toHex, type AddressSignature } from './signing.js'
 import { scv, simulateOperation, simulateRead, SorobanSimulationError } from './soroban.js'
 import { readSignerSet } from './treasury.js'
 
@@ -60,6 +60,19 @@ const SALE_STATES: Record<string, SaleState> = {
   Closing: SALE_STATE.CLOSING,
   Successful: SALE_STATE.SUCCESSFUL,
   Failed: SALE_STATE.FAILED,
+}
+
+type PreparedForOfficers = {
+  chainId: StellarChainId
+  treasury: string
+  entry: string
+  entryHash: string
+  expirationLedger: number
+}
+
+type TreasuryCall = {
+  method: string
+  operation: (treasury: string, auth: Array<xdr.SorobanAuthorizationEntry>) => xdr.Operation
 }
 
 function refused(code: SaleRefusalCode, message: string): ResultError<SaleRefusal> {
@@ -227,10 +240,10 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     return succeed({ chainId, invocation: operation.toXDR('base64') }, 'Signed call authorized')
   }
 
-  function closeEntryOf(entry: string, treasury: string): xdr.SorobanAuthorizationEntry | undefined {
+  function treasuryEntryOf(entry: string, treasury: string, method: string): xdr.SorobanAuthorizationEntry | undefined {
     try {
       const unsigned = xdr.SorobanAuthorizationEntry.fromXDR(entry, 'base64')
-      return inspectAuthEntry(unsigned).address === treasury && coversCall(unsigned, { sale: address, method: 'close', account: treasury })
+      return inspectAuthEntry(unsigned).address === treasury && coversCall(unsigned, { sale: address, method, account: treasury })
         ? unsigned
         : undefined
     } catch {
@@ -261,6 +274,89 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
   function refundOperation(account: string, auth: Array<xdr.SorobanAuthorizationEntry>) {
     return Operation.invokeContractFunction({ contract: address, function: 'cooling_off_refund', args: [scv.address(account)], auth })
   }
+
+  async function preparedForOfficers(
+    { treasury, validUntil }: { treasury: string; validUntil: number },
+    { method, operation }: TreasuryCall,
+  ): Promise<Result<PreparedForOfficers, SaleRefusal>> {
+    if (!StrKey.isValidEd25519PublicKey(treasury)) {
+      return refused(SALE_REFUSAL.INVALID_TREASURY, `${treasury} is not an account address`)
+    }
+    return onChain(async (server) => {
+      const [expiration, requested] = await Promise.all([
+        expirationLedgerFor(server, validUntil),
+        requestedEntry(server, operation(treasury, []), {
+          signer: treasury,
+          covers: (entry) => coversCall(entry, { sale: address, method, account: treasury }),
+        }),
+      ])
+      if (!expiration.success) return expiration
+      if (!requested.success) return requested
+      const { entry, latestLedger } = requested.data
+      if (expiration.data <= latestLedger) {
+        return refused(SALE_REFUSAL.VALID_UNTIL_PASSED, `The chain reached ledger ${expiration.data} while the ${method} was prepared`)
+      }
+      return succeed({ chainId, treasury, ...signable(entry, expiration.data) }, `The ${method} is prepared for the officers to sign`)
+    })
+  }
+
+  async function authorizedByOfficers(
+    { treasury, entry, expirationLedger, signatures }: PreparedForOfficers & { signatures: Array<AddressSignature> },
+    { method, operation }: TreasuryCall,
+  ): Promise<Result<AuthorizedPurchase, SaleRefusal>> {
+    const unsigned = treasuryEntryOf(entry, treasury, method)
+    if (unsigned === undefined) {
+      return refused(SALE_REFUSAL.UNEXPECTED_AUTHORIZATION, `The entry is not ${treasury}'s ${method} on ${address}`)
+    }
+    const byOfficer = new Map(signatures.map(({ address: signer, signature }) => [signer, signature]))
+    let signed: xdr.SorobanAuthorizationEntry
+    try {
+      const entryHash = entryHashOf(unsigned, expirationLedger)
+      const forged = [...byOfficer].find(([signer, signature]) => !isSignatureOf(signer, entryHash, signature))
+      if (forged !== undefined) {
+        return refused(SALE_REFUSAL.SIGNATURE_MISMATCH, `The signature of ${forged[0]} is not of the entry`)
+      }
+      const sorted = [...byOfficer]
+        .map(([signer, signature]) => {
+          const publicKey = StrKey.decodeEd25519PublicKey(signer)
+          return { publicKey, signature: fromHex(signature), order: toHex(publicKey) }
+        })
+        .sort((a, b) => (a.order < b.order ? -1 : 1))
+      signed = await authorizeEntry(
+        unsigned,
+        async () => ({
+          signatureScVal: scv.vec(
+            sorted.map(({ publicKey, signature }) =>
+              scv.struct({ public_key: xdr.ScVal.scvBytes(publicKey), signature: xdr.ScVal.scvBytes(signature) }),
+            ),
+          ),
+        }),
+        expirationLedger,
+        passphrase,
+        treasury,
+      )
+    } catch (error) {
+      return refused(SALE_REFUSAL.SIGNATURE_MISMATCH, `The signatures cannot sign the entry: ${String(error)}`)
+    }
+    return onChain(async (server) => {
+      const signerSet = await readSignerSet(rpc, treasury)
+      if (signerSet === null) return refused(SALE_REFUSAL.INVALID_TREASURY, `${treasury} has no account`)
+      const outsider = [...byOfficer.keys()].find((signer) => !signerSet.signers.includes(signer))
+      if (outsider !== undefined) {
+        return refused(SALE_REFUSAL.SIGNATURE_MISMATCH, `${outsider} is not a signer of ${treasury}`)
+      }
+      if (byOfficer.size < signerSet.threshold) {
+        return refused(
+          SALE_REFUSAL.BELOW_THRESHOLD,
+          `${byOfficer.size} of the ${signerSet.threshold} signatures ${treasury} requires`,
+        )
+      }
+      return authorized(server, operation(treasury, [signed]), expirationLedger)
+    })
+  }
+
+  const closing: TreasuryCall = { method: 'close', operation: closeOperation }
+  const refunding: TreasuryCall = { method: 'cooling_off_refund', operation: refundOperation }
 
   async function onChain<T>(call: (server: Server) => Promise<Result<T, SaleRefusal>>): Promise<Result<T, SaleRefusal>> {
     try {
@@ -311,79 +407,9 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
       return onChain((server) => authorized(server, buyOperation(buyer, amount, [signed]), expirationLedger))
     },
 
-    close: async ({ treasury, validUntil }) => {
-      if (!StrKey.isValidEd25519PublicKey(treasury)) {
-        return refused(SALE_REFUSAL.INVALID_TREASURY, `${treasury} is not an account address`)
-      }
-      return onChain(async (server) => {
-        const [expiration, requested] = await Promise.all([
-          expirationLedgerFor(server, validUntil),
-          requestedEntry(server, closeOperation(treasury, []), {
-            signer: treasury,
-            covers: (entry) => coversCall(entry, { sale: address, method: 'close', account: treasury }),
-          }),
-        ])
-        if (!expiration.success) return expiration
-        if (!requested.success) return requested
-        const { entry, latestLedger } = requested.data
-        if (expiration.data <= latestLedger) {
-          return refused(SALE_REFUSAL.VALID_UNTIL_PASSED, `The chain reached ledger ${expiration.data} while the close was prepared`)
-        }
-        return succeed({ chainId, treasury, ...signable(entry, expiration.data) }, 'Close prepared for the officers to sign')
-      })
-    },
+    close: ({ treasury, validUntil }) => preparedForOfficers({ treasury, validUntil }, closing),
 
-    async authorizeClose({ prepared: { treasury, entry, expirationLedger }, signatures }) {
-      const unsigned = closeEntryOf(entry, treasury)
-      if (unsigned === undefined) {
-        return refused(SALE_REFUSAL.UNEXPECTED_AUTHORIZATION, `The entry is not ${treasury}'s close of ${address}`)
-      }
-      const byOfficer = new Map(signatures.map(({ address: signer, signature }) => [signer, signature]))
-      let signed: xdr.SorobanAuthorizationEntry
-      try {
-        const entryHash = entryHashOf(unsigned, expirationLedger)
-        const forged = [...byOfficer].find(([signer, signature]) => !isSignatureOf(signer, entryHash, signature))
-        if (forged !== undefined) {
-          return refused(SALE_REFUSAL.SIGNATURE_MISMATCH, `The signature of ${forged[0]} is not of the entry`)
-        }
-        const sorted = [...byOfficer]
-          .map(([signer, signature]) => {
-            const publicKey = StrKey.decodeEd25519PublicKey(signer)
-            return { publicKey, signature: fromHex(signature), order: toHex(publicKey) }
-          })
-          .sort((a, b) => (a.order < b.order ? -1 : 1))
-        signed = await authorizeEntry(
-          unsigned,
-          async () => ({
-            signatureScVal: scv.vec(
-              sorted.map(({ publicKey, signature }) =>
-                scv.struct({ public_key: xdr.ScVal.scvBytes(publicKey), signature: xdr.ScVal.scvBytes(signature) }),
-              ),
-            ),
-          }),
-          expirationLedger,
-          passphrase,
-          treasury,
-        )
-      } catch (error) {
-        return refused(SALE_REFUSAL.SIGNATURE_MISMATCH, `The signatures cannot sign the entry: ${String(error)}`)
-      }
-      return onChain(async (server) => {
-        const signerSet = await readSignerSet(rpc, treasury)
-        if (signerSet === null) return refused(SALE_REFUSAL.INVALID_TREASURY, `${treasury} has no account`)
-        const outsider = [...byOfficer.keys()].find((signer) => !signerSet.signers.includes(signer))
-        if (outsider !== undefined) {
-          return refused(SALE_REFUSAL.SIGNATURE_MISMATCH, `${outsider} is not a signer of ${treasury}`)
-        }
-        if (byOfficer.size < signerSet.threshold) {
-          return refused(
-            SALE_REFUSAL.BELOW_THRESHOLD,
-            `${byOfficer.size} of the ${signerSet.threshold} signatures ${treasury} requires`,
-          )
-        }
-        return authorized(server, closeOperation(treasury, [signed]), expirationLedger)
-      })
-    },
+    authorizeClose: ({ prepared, signatures }) => authorizedByOfficers({ ...prepared, signatures }, closing),
 
     purchaseReceipt({ buyer, transaction }) {
       const events = eventsOf(transaction.resultMeta)
@@ -464,6 +490,10 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
       }
       return onChain((server) => authorized(server, refundOperation(buyer, [signed]), expirationLedger))
     },
+
+    treasuryCoolingOffRefund: ({ treasury, validUntil }) => preparedForOfficers({ treasury, validUntil }, refunding),
+
+    authorizeTreasuryRefund: ({ prepared, signatures }) => authorizedByOfficers({ ...prepared, signatures }, refunding),
   }
 }
 

@@ -100,6 +100,14 @@ export type PreparedRefund = {
   expirationLedger: number
 }
 
+export type PreparedTreasuryRefund = {
+  chainId: StellarChainId
+  treasury: string
+  entry: string
+  entryHash: string
+  expirationLedger: number
+}
+
 export type AuthorizedRefund = AuthorizedPurchase
 
 export type RefundReceipt = {
@@ -128,5 +136,10 @@ export type Sale = {
   investments(holder: { buyer: string }): Promise<Result<Array<Investment>, SaleRefusal>>
   coolingOffRefund(refund: { buyer: string }): Promise<Result<PreparedRefund, SaleRefusal>>
   authorizeRefund(signed: { prepared: PreparedRefund; signature: string }): Promise<Result<AuthorizedRefund, SaleRefusal>>
+  treasuryCoolingOffRefund(refund: { treasury: string; validUntil: number }): Promise<Result<PreparedTreasuryRefund, SaleRefusal>>
+  authorizeTreasuryRefund(signed: {
+    prepared: PreparedTreasuryRefund
+    signatures: Array<AddressSignature>
+  }): Promise<Result<AuthorizedRefund, SaleRefusal>>
   refundReceipt(settled: { buyer: string; transaction: SettledTransaction }): Result<RefundReceipt, SaleRefusal>
 }
