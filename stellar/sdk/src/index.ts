@@ -1,3 +1,4 @@
+export * from './bridge.js'
 export * from './chains.js'
 export * from './client.js'
 export * from './result.js'
