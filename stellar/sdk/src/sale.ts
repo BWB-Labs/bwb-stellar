@@ -1,20 +1,26 @@
 import { CHAIN_REFUSAL, TOKEN_REFUSAL, type PreparedEntry, type SettledTransaction } from './chain-call.js'
 import type { Result } from './result.js'
 import type { StellarChainId } from './stellar/network.js'
+import type { AddressSignature } from './stellar/signing.js'
 
 export const SALE_REFUSAL = {
   ...CHAIN_REFUSAL,
   ...TOKEN_REFUSAL,
   INVALID_BUYER: 'invalidBuyer',
+  INVALID_TREASURY: 'invalidTreasury',
   INVESTOR_NOT_ENABLED: 'investorNotEnabled',
   ALLOCATION_EXCEEDED: 'allocationExceeded',
   TOO_MANY_RECEIPTS: 'tooManyReceipts',
   SALE_NOT_ACTIVE: 'saleNotActive',
+  BELOW_MINIMUM: 'belowMinimum',
   NOT_WHOLE_QUOTAS: 'notWholeQuotas',
   EXCEEDS_SUPPLY: 'exceedsSupply',
   TOO_MANY_PURCHASES: 'tooManyPurchases',
   ENTRY_EXPIRED: 'entryExpired',
+  VALID_UNTIL_PASSED: 'validUntilPassed',
+  VALID_UNTIL_TOO_LATE: 'validUntilTooLate',
   SIGNATURE_MISMATCH: 'signatureMismatch',
+  BELOW_THRESHOLD: 'belowThreshold',
   UNEXPECTED_AUTHORIZATION: 'unexpectedAuthorization',
   UNEXPECTED_RESPONSE: 'unexpectedResponse',
   UNREADABLE_TRANSACTION: 'unreadableTransaction',
@@ -41,10 +47,20 @@ export type PreparedPurchase = PreparedEntry & {
   amount: bigint
 }
 
+export type PreparedClose = {
+  chainId: StellarChainId
+  treasury: string
+  entry: string
+  entryHash: string
+  expirationLedger: number
+}
+
 export type AuthorizedPurchase = {
   chainId: StellarChainId
   invocation: string
 }
+
+export type AuthorizedClose = AuthorizedPurchase
 
 export type PurchaseReceipt = {
   quotas: bigint
@@ -53,6 +69,7 @@ export type PurchaseReceipt = {
 
 export type SaleView = {
   state: SaleState
+  finalizableAt?: number
   pricePerQuota: bigint
   supply: bigint
   soldQuotas: bigint
@@ -63,6 +80,8 @@ export type SaleView = {
 export type Sale = {
   buy(purchase: { buyer: string; amount: bigint }): Promise<Result<PreparedPurchase, SaleRefusal>>
   authorize(signed: { prepared: PreparedPurchase; signature: string }): Promise<Result<AuthorizedPurchase, SaleRefusal>>
+  close(closing: { treasury: string; validUntil: number }): Promise<Result<PreparedClose, SaleRefusal>>
+  authorizeClose(signed: { prepared: PreparedClose; signatures: Array<AddressSignature> }): Promise<Result<AuthorizedClose, SaleRefusal>>
   purchaseReceipt(settled: { buyer: string; transaction: SettledTransaction }): Result<PurchaseReceipt, SaleRefusal>
   read(): Promise<Result<SaleView, SaleRefusal>>
 }

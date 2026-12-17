@@ -12,7 +12,7 @@ contract OfferTokenSaleTest is Test {
     OfferTokenSale sale;
     OfferSaleAllowlist allowlist;
     MockUSDC offerToken;
-    MockUSDC brlaToken;
+    MockUSDC paymentToken;
 
     address owner = address(this);
     address buyer = address(0xD);
@@ -31,7 +31,7 @@ contract OfferTokenSaleTest is Test {
         delete enabled;
 
         offerToken = new MockUSDC(10000e18);
-        brlaToken = new MockUSDC(5000e18);
+        paymentToken = new MockUSDC(5000e18);
         OfferSaleAllowlist allowlistImplementation = new OfferSaleAllowlist();
         bytes memory allowlistInitData = abi.encodeCall(OfferSaleAllowlist.initialize, (owner));
         allowlist = OfferSaleAllowlist(address(new ERC1967Proxy(address(allowlistImplementation), allowlistInitData)));
@@ -40,7 +40,7 @@ contract OfferTokenSaleTest is Test {
 
         sale = deploySaleProxy(
             address(offerToken),
-            address(brlaToken),
+            address(paymentToken),
             5e17,
             address(allowlist),
             owner,
@@ -66,13 +66,13 @@ contract OfferTokenSaleTest is Test {
         allowlist.setController(address(sale), true);
 
         offerToken.transfer(address(sale), 100e18);
-        brlaToken.transfer(buyer, 50e18);
+        paymentToken.transfer(buyer, 50e18);
     }
 
     function deploySaleProxy(
         address offerToken_,
-        address brlaToken_,
-        uint256 brlaPerToken_,
+        address paymentToken_,
+        uint256 pricePerToken_,
         address allowlist_,
         address owner_,
         uint256 hardCap_,
@@ -84,15 +84,15 @@ contract OfferTokenSaleTest is Test {
             hardCap: hardCap_, coolingOffPeriod: coolingOffPeriod_, minSuccessPercent: minSuccessPercent_
         });
         bytes memory initData = abi.encodeCall(
-            OfferTokenSale.initialize, (offerToken_, brlaToken_, brlaPerToken_, allowlist_, owner_, config)
+            OfferTokenSale.initialize, (offerToken_, paymentToken_, pricePerToken_, allowlist_, owner_, config)
         );
         return OfferTokenSale(address(new ERC1967Proxy(address(implementation), initData)));
     }
 
     function deploySaleProxyExternal(
         address offerToken_,
-        address brlaToken_,
-        uint256 brlaPerToken_,
+        address paymentToken_,
+        uint256 pricePerToken_,
         address allowlist_,
         address owner_,
         uint256 hardCap_,
@@ -100,7 +100,7 @@ contract OfferTokenSaleTest is Test {
         uint256 minSuccessPercent_
     ) external returns (OfferTokenSale) {
         return deploySaleProxy(
-            offerToken_, brlaToken_, brlaPerToken_, allowlist_, owner_, hardCap_, coolingOffPeriod_, minSuccessPercent_
+            offerToken_, paymentToken_, pricePerToken_, allowlist_, owner_, hardCap_, coolingOffPeriod_, minSuccessPercent_
         );
     }
 
@@ -108,7 +108,7 @@ contract OfferTokenSaleTest is Test {
         vm.expectRevert("Offer token required");
         this.deploySaleProxyExternal(
             address(0),
-            address(brlaToken),
+            address(paymentToken),
             1e18,
             address(allowlist),
             owner,
@@ -118,8 +118,8 @@ contract OfferTokenSaleTest is Test {
         );
     }
 
-    function testConstructorRevertBrlaTokenZero() public {
-        vm.expectRevert("BRLA token required");
+    function testConstructorRevertPaymentTokenZero() public {
+        vm.expectRevert("Payment token required");
         this.deploySaleProxyExternal(
             address(offerToken),
             address(0),
@@ -136,7 +136,7 @@ contract OfferTokenSaleTest is Test {
         vm.expectRevert("Price must be positive");
         this.deploySaleProxyExternal(
             address(offerToken),
-            address(brlaToken),
+            address(paymentToken),
             0,
             address(allowlist),
             owner,
@@ -150,7 +150,7 @@ contract OfferTokenSaleTest is Test {
         vm.expectRevert("Allowlist required");
         this.deploySaleProxyExternal(
             address(offerToken),
-            address(brlaToken),
+            address(paymentToken),
             1e18,
             address(0),
             owner,
@@ -164,7 +164,7 @@ contract OfferTokenSaleTest is Test {
         vm.expectRevert("Owner required");
         this.deploySaleProxyExternal(
             address(offerToken),
-            address(brlaToken),
+            address(paymentToken),
             1e18,
             address(allowlist),
             address(0),

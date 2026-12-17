@@ -15,8 +15,8 @@ contract DeployOfferTokenSale is Script {
     struct DeploymentParams {
         address factory;
         address offerToken;
-        address brlaToken;
-        uint256 brlaPerToken;
+        address paymentToken;
+        uint256 pricePerToken;
         address allowlist;
         address saleOwner;
         uint256 hardCap;
@@ -44,7 +44,7 @@ contract DeployOfferTokenSale is Script {
         });
 
         address saleAddress = factory.createOfferTokenSale(
-            params.offerToken, params.brlaToken, params.brlaPerToken, params.allowlist, resolvedOwner, saleConfig
+            params.offerToken, params.paymentToken, params.pricePerToken, params.allowlist, resolvedOwner, saleConfig
         );
 
         vm.stopBroadcast();
@@ -53,8 +53,8 @@ contract DeployOfferTokenSale is Script {
         console2.log("OfferTokenSale deployed at:", address(sale));
         console2.log("Factory used:", address(factory));
         console2.log("Offer token:", params.offerToken);
-        console2.log("BRLA token:", params.brlaToken);
-        console2.log("BRLA per token (1e18):", params.brlaPerToken);
+        console2.log("Payment token:", params.paymentToken);
+        console2.log("Price per token:", params.pricePerToken);
         console2.log("Allowlist:", params.allowlist);
         console2.log("Sale owner:", resolvedOwner);
         console2.log("Hard cap:", params.hardCap);
@@ -65,8 +65,8 @@ contract DeployOfferTokenSale is Script {
     function _loadParams() internal view returns (DeploymentParams memory params) {
         params.factory = vm.envAddress("TOKEN_SALE_FACTORY_ADDRESS");
         params.offerToken = vm.envAddress("OFFER_TOKEN_ADDRESS");
-        params.brlaToken = vm.envAddress("BRLA_TOKEN_ADDRESS");
-        params.brlaPerToken = vm.envUint("BRLA_PER_TOKEN");
+        params.paymentToken = vm.envAddress("PAYMENT_TOKEN_ADDRESS");
+        params.pricePerToken = vm.envUint("PRICE_PER_TOKEN");
         params.allowlist = vm.envAddress("ALLOWLIST_ADDRESS");
         params.hardCap = vm.envUint("SALE_HARD_CAP");
         params.coolingOffPeriod = _loadUintOrDefault("SALE_COOLING_OFF_PERIOD", 5 days);

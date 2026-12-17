@@ -18,7 +18,7 @@ contract TokenDistributorByHoldingsFactory is Ownable {
     error ZeroAddressController();
 
     event TokenDistributorByHoldingsCreated(
-        address indexed distributor, address indexed owner, address indexed brlaToken, address offerToken
+        address indexed distributor, address indexed owner, address indexed paymentToken, address offerToken
     );
 
     event BeaconUpgraded(address indexed newImplementation);
@@ -57,17 +57,17 @@ contract TokenDistributorByHoldingsFactory is Ownable {
         return controllers[controller];
     }
 
-    function createDistributor(address owner, address brlaToken, address offerToken)
+    function createDistributor(address owner, address paymentToken, address offerToken)
         external
         onlyController
         returns (address distributor)
     {
         require(owner != address(0), "Owner required");
         bytes memory initData =
-            abi.encodeWithSelector(TokenDistributorByHoldings.initialize.selector, brlaToken, offerToken, owner);
+            abi.encodeWithSelector(TokenDistributorByHoldings.initialize.selector, paymentToken, offerToken, owner);
 
         BeaconProxy proxy = new BeaconProxy(address(beacon), initData);
         distributor = address(proxy);
-        emit TokenDistributorByHoldingsCreated(distributor, owner, brlaToken, offerToken);
+        emit TokenDistributorByHoldingsCreated(distributor, owner, paymentToken, offerToken);
     }
 }

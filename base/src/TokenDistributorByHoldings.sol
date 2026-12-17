@@ -46,23 +46,23 @@ contract TokenDistributorByHoldings is Initializable, OwnableUpgradeable {
         _disableInitializers();
     }
 
-    function __TokenDistributorByHoldings_init(address brlaToken_, address offerToken_, address owner_)
+    function __TokenDistributorByHoldings_init(address paymentToken_, address offerToken_, address owner_)
         internal
         onlyInitializing
     {
-        require(brlaToken_ != address(0), "Invalid payment token address");
+        require(paymentToken_ != address(0), "Invalid payment token address");
         require(offerToken_ != address(0), "Invalid Offer token address");
         require(owner_ != address(0), "Owner required");
 
         __Ownable_init(owner_);
-        paymentToken = IERC20(brlaToken_);
+        paymentToken = IERC20(paymentToken_);
         offerToken = IERC20(offerToken_);
-        uint8 decimals = IERC20Metadata(brlaToken_).decimals();
+        uint8 decimals = IERC20Metadata(paymentToken_).decimals();
         magnitude = 10 ** uint256(decimals);
     }
 
-    function initialize(address brlaToken_, address offerToken_, address owner_) external virtual initializer {
-        __TokenDistributorByHoldings_init(brlaToken_, offerToken_, owner_);
+    function initialize(address paymentToken_, address offerToken_, address owner_) external virtual initializer {
+        __TokenDistributorByHoldings_init(paymentToken_, offerToken_, owner_);
     }
 
     /**

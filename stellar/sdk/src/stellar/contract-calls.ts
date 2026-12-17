@@ -71,7 +71,8 @@ export function eventsOf(resultMeta: string): Array<xdr.ContractEvent> | undefin
   }
 }
 
-function entryOf(entry: string): xdr.SorobanAuthorizationEntry | undefined {
+/** A base64 authorization entry decoded; undefined when it cannot be read. */
+export function entryOf(entry: string): xdr.SorobanAuthorizationEntry | undefined {
   try {
     return xdr.SorobanAuthorizationEntry.fromXDR(entry, 'base64')
   } catch {
@@ -143,24 +144,21 @@ export function contractCalls<Code extends string>({
     return simulateRead(server, passphrase, { source: SIMULATION_SOURCE, operation })
   }
 
+  type EntryRequest = {
+    operation: xdr.Operation
+    signer: string
+    covers: (entry: xdr.SorobanAuthorizationEntry) => boolean
+    unexpected: string
+  }
+
   /**
-   * Simulates `operation` and prepares the one entry `signer` signs for it, if it is the one
-   * `covers` expects; refuses with `unexpected` otherwise.
+   * Simulates `operation` and returns the one entry it asks `signer` for, if it is the one
+   * `covers` expects, with the ledger the simulation ran at; refuses with `unexpected` otherwise.
    */
-  async function prepareEntry(
+  async function requestEntry(
     server: Server,
-    {
-      operation,
-      signer,
-      covers,
-      unexpected,
-    }: {
-      operation: xdr.Operation
-      signer: string
-      covers: (entry: xdr.SorobanAuthorizationEntry) => boolean
-      unexpected: string
-    },
-  ): Promise<Result<PreparedEntry, Refusal>> {
+    { operation, signer, covers, unexpected }: EntryRequest,
+  ): Promise<Result<{ entry: xdr.SorobanAuthorizationEntry; latestLedger: number }, Refusal>> {
     const simulation = await simulate(server, operation)
     if (!Api.isSimulationSuccess(simulation)) return contractRefusal(simulation.error)
     const entries = simulation.result?.auth ?? []
@@ -168,16 +166,40 @@ export function contractCalls<Code extends string>({
     if (entry === undefined || entries.length !== 1 || inspectAuthEntry(entry).address !== signer || !covers(entry)) {
       return refused(codes.UNEXPECTED_AUTHORIZATION, unexpected)
     }
-    const expirationLedger = simulation.latestLedger + ENTRY_LIFETIME_LEDGERS
-    return succeed(
-      {
-        chainId,
-        entry: entry.toXDR('base64'),
-        entryHash: toHex(hash(buildAuthorizationEntryPreimage(entry, expirationLedger, passphrase).toXDR())),
-        expirationLedger,
-      },
-      'Entry prepared for its signer',
-    )
+    return succeed({ entry, latestLedger: simulation.latestLedger }, 'The call asks its signer for one entry')
+  }
+
+  /** An entry as its signer receives it: the hash they sign commits to the entry and `expirationLedger`. */
+  function signable(entry: xdr.SorobanAuthorizationEntry, expirationLedger: number): PreparedEntry {
+    return {
+      chainId,
+      entry: entry.toXDR('base64'),
+      entryHash: toHex(hash(buildAuthorizationEntryPreimage(entry, expirationLedger, passphrase).toXDR())),
+      expirationLedger,
+    }
+  }
+
+  /** Prepares the entry `requestEntry` returns for its signer, valid for `ENTRY_LIFETIME_LEDGERS`. */
+  async function prepareEntry(server: Server, request: EntryRequest): Promise<Result<PreparedEntry, Refusal>> {
+    const requested = await requestEntry(server, request)
+    if (!requested.success) return requested
+    const { entry, latestLedger } = requested.data
+    return succeed(signable(entry, latestLedger + ENTRY_LIFETIME_LEDGERS), 'Entry prepared for its signer')
+  }
+
+  /** Simulates a signed call: refuses an expired entry and the contract's refusal, else returns the invocation to relay. */
+  async function settle(
+    server: Server,
+    operation: xdr.Operation,
+    expirationLedger: number,
+    message: string,
+  ): Promise<Result<{ chainId: StellarChainId; invocation: string }, Refusal>> {
+    const simulation = await simulate(server, operation)
+    if (simulation.latestLedger >= expirationLedger) {
+      return refused(codes.ENTRY_EXPIRED, `The entry expired at ledger ${expirationLedger}`)
+    }
+    if (!Api.isSimulationSuccess(simulation)) return contractRefusal(simulation.error)
+    return succeed({ chainId, invocation: operation.toXDR('base64') }, message)
   }
 
   /**
@@ -223,14 +245,9 @@ export function contractCalls<Code extends string>({
     return onChain(async (server) => {
       const refusal = await confirm?.(server)
       if (refusal !== undefined) return refusal
-      const simulation = await simulate(server, operation)
-      if (simulation.latestLedger >= expirationLedger) {
-        return refused(codes.ENTRY_EXPIRED, `The entry expired at ledger ${expirationLedger}`)
-      }
-      if (!Api.isSimulationSuccess(simulation)) return contractRefusal(simulation.error)
-      return succeed({ chainId, invocation: operation.toXDR('base64') }, message)
+      return settle(server, operation, expirationLedger, message)
     })
   }
 
-  return { refused, contractRefusal, onChain, view, prepareEntry, authorize }
+  return { passphrase, refused, contractRefusal, onChain, view, requestEntry, signable, prepareEntry, settle, authorize }
 }

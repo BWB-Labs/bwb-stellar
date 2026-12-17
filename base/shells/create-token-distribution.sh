@@ -128,21 +128,21 @@ maybe_resolve_factory_from_config() {
 }
 
 maybe_resolve_brla_from_config() {
-  if [[ -n "${BRLA_TOKEN_ADDRESS:-}" ]]; then
+  if [[ -n "${PAYMENT_TOKEN_ADDRESS:-}" ]]; then
     return
   fi
   if [[ -z "$CONFIG_FILE_PATH" ]]; then
     return
   fi
   local value
-  value=$(jq -r '.contracts.brlaToken // empty' "$CONFIG_FILE_PATH")
+  value=$(jq -r '.contracts.paymentToken // empty' "$CONFIG_FILE_PATH")
   if [[ -z "$value" || "$value" == "null" ]]; then
-    echo "brlaToken not found in ${CONFIG_FILE_PATH}." >&2
+    echo "paymentToken not found in ${CONFIG_FILE_PATH}." >&2
     return
   fi
-  BRLA_TOKEN_ADDRESS="$value"
-  export BRLA_TOKEN_ADDRESS
-  echo "Resolved BRLA token from config: ${BRLA_TOKEN_ADDRESS}"
+  PAYMENT_TOKEN_ADDRESS="$value"
+  export PAYMENT_TOKEN_ADDRESS
+  echo "Resolved Payment token from config: ${PAYMENT_TOKEN_ADDRESS}"
 }
 
 TOTAL_BRLA_AMOUNT="$DEFAULT_TOTAL_BRLA"
@@ -206,7 +206,7 @@ if [[ -n "$FACTORY_OVERRIDE" ]]; then
   TOKEN_DISTRIBUTOR_FACTORY_ADDRESS="$FACTORY_OVERRIDE"
 fi
 if [[ -n "$BRLA_OVERRIDE" ]]; then
-  BRLA_TOKEN_ADDRESS="$BRLA_OVERRIDE"
+  PAYMENT_TOKEN_ADDRESS="$BRLA_OVERRIDE"
 fi
 if [[ -n "$ADVISOR_OVERRIDE" ]]; then
   ADVISOR_ADDRESS="$ADVISOR_OVERRIDE"
@@ -222,7 +222,7 @@ maybe_resolve_factory_from_config
 maybe_resolve_brla_from_config
 
 TOKEN_DISTRIBUTOR_FACTORY_ADDRESS=$(resolve_address_or_alias "TOKEN_DISTRIBUTOR_FACTORY_ADDRESS" "factory")
-BRLA_TOKEN_ADDRESS=$(resolve_address_or_alias "BRLA_TOKEN_ADDRESS" "brla")
+PAYMENT_TOKEN_ADDRESS=$(resolve_address_or_alias "PAYMENT_TOKEN_ADDRESS" "brla")
 ADVISOR_ADDRESS=$(resolve_address_or_alias "ADVISOR_ADDRESS" "advisor")
 
 TOTAL_BRLA_WEI=$(convert_brla_to_wei "$TOTAL_BRLA_AMOUNT")
@@ -231,7 +231,7 @@ cat <<EOF
 
 ==> Token distribution configuration
 Factory:      ${TOKEN_DISTRIBUTOR_FACTORY_ADDRESS}
-BRLA token:   ${BRLA_TOKEN_ADDRESS}
+Payment token: ${PAYMENT_TOKEN_ADDRESS}
 Deployer:     ${DEPLOYER_ADDRESS}
 Advisor:      ${ADVISOR_ADDRESS}
 Total BRLA:   ${TOTAL_BRLA_AMOUNT} (${TOTAL_BRLA_WEI} wei)
@@ -242,7 +242,7 @@ EOF
 (
   cd "$PROJECT_ROOT"
   TOKEN_DISTRIBUTOR_FACTORY_ADDRESS="$TOKEN_DISTRIBUTOR_FACTORY_ADDRESS" \
-  BRLA_TOKEN_ADDRESS="$BRLA_TOKEN_ADDRESS" \
+  PAYMENT_TOKEN_ADDRESS="$PAYMENT_TOKEN_ADDRESS" \
   DEPLOYER_ADDRESS="$DEPLOYER_ADDRESS" \
   ADVISOR_ADDRESS="$ADVISOR_ADDRESS" \
   BRLA_DISTRIBUTION_TOTAL="$TOTAL_BRLA_WEI" \
