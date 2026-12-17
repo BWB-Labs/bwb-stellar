@@ -146,6 +146,46 @@ The refund returns every investment still inside its window when the transaction
 
 The entry covers `cooling_off_refund(buyer)` alone: the payment back and the allowlist restore are the sale's own calls. An investor's entry lives 360 ledgers, as a purchase's does. A treasury's lives until `validUntil`, converted and checked as for a close, and its signatures are checked against the treasury's signers and threshold before the signed refund is simulated. The SDK does not bound `validUntil` by the windows: an approval that outlives the earliest window still refunds the investments inside theirs.
 
+## Bridging between chains
+
+A conversion moves a holder's token currency between their own accounts, in one hop or several. A bridge is the hop that takes it from one chain, the source, to another, the destination. The `Bridge` interface has one strategy per chain, which no chain implements yet:
+
+| Method | What it does |
+|---|---|
+| `send` | Prepares what the holder signs at the source, capped at `maxFee` |
+| `attestation` | Reads, by the source transaction, the provider's proof that the value left the source |
+| `receive` | Prepares the delivery at the destination from that proof |
+| `sentReceipt` | Reads what left the source |
+| `receivedReceipt` | Reads what arrived at the destination and the fee the provider kept |
+
+The pure rules below need no chain.
+
+`rescale(amount, decimals)` moves an amount between six and seven decimals. Adding a digit is always exact; removing one is refused as `losesPrecision` unless that digit is zero.
+
+`reconcile({ sent, received, fee })` checks that what left the source equals what arrived plus the fee. It compares at the finer of the decimals, so no digit is dropped to make the sides agree, and refuses a mismatch as `amountsDisagree`.
+
+`standingOf({ quoteExpiresAt, now, source })` says where a conversion stands from what the source chain, the provider and each delivery attempt report:
+
+| State | When | Left the source |
+|---|---|---|
+| `awaitingSignature` | Nobody signed and the quote has not expired | No |
+| `expired` | Nobody signed before the quote expired | No |
+| `sending` | Signed and sent, not confirmed yet | No |
+| `failed` | The source refused it; the balance is untouched | No |
+| `inTransit` | Confirmed at the source, waiting on the proof or on a delivery, with the attempts so far | Yes |
+| `awaitingStaff` | Ten delivery attempts failed or timed out; a person retries it | Yes |
+| `delivered` | A delivery landed, or was refused because an earlier one already had | Yes |
+
+Once value has left the source, the only end is `delivered`, whatever the quote's expiry says.
+
+| Refusal | Meaning |
+|---|---|
+| `losesPrecision` | The amount has a digit the target decimals cannot hold |
+| `amountsDisagree` | What left the source differs from what arrived plus the fee |
+| `trustlineMissing` | The destination account cannot hold the token currency |
+| `invalidRecipient` | The recipient or the account allowed to deliver is not the one the destination requires |
+| `alreadyDelivered` | The destination already accepted this delivery |
+
 ## Usage
 
 ```ts
