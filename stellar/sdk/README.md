@@ -148,11 +148,12 @@ The entry covers `cooling_off_refund(buyer)` alone: the payment back and the all
 
 ## Bridging between chains
 
-A conversion moves a holder's token currency between their own accounts, in one hop or several. A bridge is the hop that takes it from one chain, the source, to another, the destination. The `Bridge` interface has one strategy per chain, which no chain implements yet:
+A conversion moves a holder's token currency between their own accounts, in one hop or several. A bridge is the hop that takes it from one chain, the source, to another, the destination. The `Bridge` interface has one strategy per chain, reached through `select(chainId)` and then `bridge()`; Stellar's is built on Circle's CCTP:
 
 | Method | What it does |
 |---|---|
-| `send` | Prepares what the holder signs at the source, capped at `maxFee` |
+| `send` | Prepares what the holder signs at the source, capped at `maxFee`, and when those signatures expire (`expiresAt`, Unix milliseconds) |
+| `authorizeSend` | Takes one signature per entry of `toSign`, in its order, and returns what to submit, in order |
 | `attestation` | Reads, by the source transaction, the provider's proof that the value left the source |
 | `receive` | Prepares the delivery at the destination from that proof |
 | `sentReceipt` | Reads what left the source |
@@ -185,6 +186,34 @@ Once value has left the source, the only end is `delivered`, whatever the quote'
 | `trustlineMissing` | The destination account cannot hold the token currency |
 | `invalidRecipient` | The recipient or the account allowed to deliver is not the one the destination requires |
 | `alreadyDelivered` | The destination already accepted this delivery |
+| `destinationNotSupported` | The strategy cannot reach that chain from this one |
+| `chainMismatch` | The client serves another chain than the strategy's, or the side named is on another chain |
+| `chainUnavailable` | No endpoint of the chain answered |
+| `providerUnavailable` | Circle did not answer, answered 5xx, or limited the rate |
+| `invalidHolder` | The holder is not an account address |
+| `signatureMismatch` | A signature is missing, out of order, or not the holder's over the entry |
+| `unexpectedAuthorization` | The prepared send is not the allowance and the burn this strategy prepares |
+| `entryExpired` | The chain reached the entries' expiration ledger; prepare the send again |
+| `contractRefused` | The contract refused for another reason; the message carries its error |
+| `unexpectedResponse` | The chain or Circle answered in a shape this version cannot read |
+| `transactionNotFound` | The chain does not hold the transaction, or no longer does |
+| `transactionFailed` | The transaction failed on chain |
+| `transferNotFound` | The transaction moved no USDC the way a burn or a delivery does |
+
+### From and into Stellar
+
+From Stellar the holder signs two entries in one step, an allowance and the burn, because the burn's authorization does not cover the debit. `send` returns them in that order: the USDC allowance for Circle's TokenMessengerMinter, for exactly the amount and live until the entries' expiration ledger, and `deposit_for_burn` into Base. The entries expire 360 ledgers after the latest, about thirty minutes, and `expiresAt` estimates that moment from the latest ledger's close time and the network's target ledger time. The burn names the Base recipient and leaves the destination caller open, so any account can deliver it. It asks for standard finality: Circle offers no fast transfer from Stellar, whose standard attestation took 13 seconds on testnet, and charges no fee. The amount is in USDC's seven decimals and must end in a zero, since the message carries six and the burn would leave the seventh digit behind.
+
+`authorizeSend` checks both signatures before anything reaches the chain, then simulates the signed allowance. It returns two invocations for the relay: the allowance, then the burn, which can only be prepared once the allowance has landed. The allowance passes for a holder with no USDC trustline or too little USDC, so such a holder is refused only when the burn is prepared, after the allowance has landed; the balance stays untouched. `attestation` reads Circle's sandbox on testnet and its production API on mainnet, by the burn's transaction; a burn Circle has not seen yet reads as pending.
+
+Into Stellar, `receive` prepares `mint_and_forward` on Circle's CctpForwarder with the message and attestation; Circle relays nothing into Stellar, so the platform submits it. A recipient with no USDC trustline is refused as `trustlineMissing` in simulation, before the ledger, and the same message is delivered once the trustline exists. A message already minted is refused as `alreadyDelivered`.
+
+`sentReceipt` reads the USDC that moved into the TokenMessengerMinter; `receivedReceipt` reads what the forwarder paid the recipient and, as the fee, what Circle minted to anyone else. Both are in seven decimals, ready for `reconcile`.
+
+| Contract | Testnet | Mainnet |
+|---|---|---|
+| TokenMessengerMinter | `CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP` | `CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL` |
+| CctpForwarder | `CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ` | `CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T` |
 
 ## Usage
 
