@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| Version | 1.2 |
-| Status | Tranche 1 delivered; under review ([#26](https://github.com/BWB-Labs/bwb-stellar/issues/26)). `offer-distributor` and `offer-holdings-distributor` added in Tranche 2 ([#28](https://github.com/BWB-Labs/bwb-stellar/issues/28), [#29](https://github.com/BWB-Labs/bwb-stellar/issues/29)) |
-| Contracts | `offer-token`, `offer-allowlist`, `offer-sale` (Tranche 1); `offer-distributor`, `offer-holdings-distributor` (Tranche 2) |
+| Version | 1.3 |
+| Status | Tranche 1 delivered; under review ([#26](https://github.com/BWB-Labs/bwb-stellar/issues/26)). `offer-distributor`, `offer-holdings-distributor` and the three factories added in Tranche 2 ([#28](https://github.com/BWB-Labs/bwb-stellar/issues/28), [#29](https://github.com/BWB-Labs/bwb-stellar/issues/29), [#30](https://github.com/BWB-Labs/bwb-stellar/issues/30)) |
+| Contracts | `offer-token`, `offer-allowlist`, `offer-sale` (Tranche 1); `offer-distributor`, `offer-holdings-distributor`, `offer-factory`, `offer-distributor-factory`, `offer-holdings-distributor-factory` (Tranche 2) |
 | Stack | soroban-sdk 26.1, OpenZeppelin Stellar Contracts 0.7.2; mainnet on protocol 29, testnet on 30 |
 
 This document defines how the BWB backend works with the Soroban contracts that carry BWB's offerings on Stellar. Each contract has its own document with its calls, events and errors:
@@ -14,6 +14,8 @@ This document defines how the BWB backend works with the Soroban contracts that 
 - [offer-sale.md](offer-sale.md): escrow and lifecycle of one offering.
 - [offer-distributor.md](offer-distributor.md): a list of recipients paid in one call from the owner's account, one per offering (Tranche 2).
 - [offer-holdings-distributor.md](offer-holdings-distributor.md): an offering's returns paid to whoever holds its quotas, deposited by the issuer and claimed per holder, one per offering (Tranche 2).
+- [offer-factory.md](offer-factory.md): creates an offering's token and sale contract in one call, wired and Active, one for the whole platform (Tranche 2). It also describes `factory-core`, the roles and functions the three factories share.
+- [offer-distributor-factory.md](offer-distributor-factory.md) and [offer-holdings-distributor-factory.md](offer-holdings-distributor-factory.md): create an offering's two distributors, one factory each for the whole platform (Tranche 2).
 
 ## Contents
 
@@ -51,8 +53,8 @@ This document defines how the BWB backend works with the Soroban contracts that 
 
 **What a backend developer must know.**
 
-- **Who signs.** BWB builds, simulates and submits every transaction and pays its fee. The investor, or the officers of an organization's treasury, sign only an *authorization entry*: a 32-byte hash that approves one call with fixed arguments. This is pattern (B), the recommended one ([4.1](#41-two-patterns)). The tokenizer's treasury signs closing, reopening and cancellation, payout, pause and unpause, whitelist and URI changes, admin transfers and token withdrawal. The platform hot key writes the allowlist. The platform multisig holds the upgrades and can pause (flagged for the team) ([1](#1-parties-roles-and-keys)). Activation, finalization, release and refunds need no signature at all.
-- **How deployment works.** In Tranche 1 (T1), the repository's deploy script deploys each offering, and the backend only registers the addresses it records. From Tranche 2 (T2), the backend deploys with one call to the L8 factory ([5.1](#51-deploying-an-offering)).
+- **Who signs.** BWB builds, simulates and submits every transaction and pays its fee. The investor, or the officers of an organization's treasury, sign only an *authorization entry*: a 32-byte hash that approves one call with fixed arguments. This is pattern (B), the recommended one ([4.1](#41-two-patterns)). The tokenizer's treasury signs closing, reopening and cancellation, payout, pause and unpause, whitelist and URI changes, admin transfers and token withdrawal. The platform hot key writes the allowlist and, as a deployer, creates offerings through the factories. The platform multisig holds the upgrades and can pause (flagged for the team), and owns the factories ([1](#1-parties-roles-and-keys)). Activation, finalization, release and refunds need no signature at all.
+- **How deployment works.** The platform hot key creates an offering with one call to the Offer factory, `create_offer`, which deploys the token and the sale contract, grants the sale contract `sale` on the allowlist and activates it; the offering is Active when the call returns. The distributors come from two more factories, one call each. In Tranche 1 (T1) the repository's deploy script deployed each offering in four transactions, and the backend only registered the addresses it recorded ([5.1](#51-deploying-an-offering)).
 - **How a purchase is confirmed.** A successful transaction means `buy` passed; the backend reads the amounts from its `purchased` event, which is also what the ledger and the indexer keep. A rejected purchase fails the transaction with an error code and emits nothing; the failed transaction and its code are the rejection evidence. RPC keeps transactions for only about 7 days, so the backend stores the `getTransaction` response at confirmation ([5.3](#53-investing), [7.3](#73-rejections-as-evidence)).
 - **What to read, and where.** Read current state by *simulating* the contracts' read functions: a dry run through RPC that changes nothing. Read history from events. RPC keeps events for only about 7 days, so the backend ingests them continuously from a stored cursor ([6.3](#63-ingestion)).
 - **Units.** Payments are in USDC *stroops*, the 7-decimal base unit (1 USDC = 10,000,000 stroops). The allowlist cap is in stroops. Investor limits come from CVM 88 in BRL; whether the backend converts them or the team sets a separate dollar limit is pending the team ([3](#3-premises), [11](#11-open-points)). One token is one quota.
@@ -68,7 +70,7 @@ This document defines how the BWB backend works with the Soroban contracts that 
 
 This walkthrough follows one offering from deployment to payout or refund. Each step links to its flow in [section 5](#5-flows).
 
-1. **Deploy.** In T1 the deploy script, signing with the deployer key (on testnet, the platform hot key), deploys `offer-token` and `offer-sale` at precomputed addresses, grants the sale contract `sale` on the allowlist and activates it. The sale contract starts in Preparing; `activate`, which anyone may call, checks that the token names it as initial holder, that it holds the whole supply, within `MAX_SUPPLY`, and that it holds `sale`, then moves it to Active. The backend registers the addresses ([5.1](#51-deploying-an-offering)).
+1. **Deploy.** The platform hot key, a deployer on the Offer factory, calls `create_offer`. In that one call the factory deploys `offer-token`, which mints the whole supply to the sale contract's address, deploys `offer-sale` there, grants it `sale` on the allowlist and activates it: `activate` checks that the token names the sale contract as initial holder, that it holds the whole supply, within `MAX_SUPPLY`, and that it holds `sale`, then moves it from Preparing to Active. The backend registers the two addresses the call returns ([5.1](#51-deploying-an-offering)). In T1 the deploy script did the same in four transactions.
 2. **Allowlist.** After KYC, the platform hot key, as `allocator`, writes the investor's cap, in stroops, to the global allowlist, and rewrites it only when compliance changes it. Usage is counted per UTC calendar month inside the contract, so nothing is reset and no job runs ([5.2](#52-allowlist)).
 3. **Buy.** The investor signs an authorization for `buy(investor, amount)` and BWB submits it. The sale contract pulls the USDC into escrow, reserves tokens for the investor and consumes allowlist room, which leaves a receipt. Each purchase has its own cooling-off window ([5.3](#53-investing)).
 4. **Cooling-off.** The investor may call `cooling_off_refund` to get back every purchase still inside its own window, while the offering is Active or Closing ([5.7](#57-cooling-off)).
@@ -82,16 +84,18 @@ sequenceDiagram
   participant HK as Platform hot key<br/>(BWB backend)
   participant INV as Investor
   participant IT as Tokenizer's treasury
+  participant F as offer-factory
   participant S as offer-sale
   participant A as offer-allowlist
   participant T as offer-token
   participant U as USDC
 
-  Note over HK,T: Deploy (5.1). T1 by script (deployer key), T2 by the L8 factory
-  HK->>T: deploy offer-token
-  HK->>S: deploy offer-sale
-  HK->>A: grant sale to the sale contract
-  HK->>S: activate (Preparing to Active)
+  Note over HK,T: Deploy (5.1), one call to the Offer factory
+  HK->>F: create_offer(salt, treasury, metadata, supply, config)
+  F->>T: deploy offer-token, supply minted to the sale's address
+  F->>S: deploy offer-sale
+  F->>A: grant sale to the sale contract
+  F->>S: activate (Preparing to Active)
 
   Note over HK,A: Allowlist (5.2)
   HK->>A: set_allocations(cap in stroops, enabled)
@@ -138,6 +142,8 @@ Vocabulary follows the glossary of BWB's Base application and this repository's 
 - **Offering:** one `offer-token` contract plus one `offer-sale` contract.
 - **Platform multisig:** BWB's own threshold account. It is used rarely.
 - **Platform hot key:** a single BWB key held by the backend, which signs without a human.
+- **Offer factory:** `offer-factory`, the one contract per network through which the backend creates an offering's token and sale contract. **Distributor factory:** `offer-distributor-factory` or `offer-holdings-distributor-factory`, which create an offering's two distributors ([offer-factory.md](offer-factory.md)).
+- **Deployer:** an account allowed to call a factory's create function; the platform hot key.
 
 | Role | Contract | Held by | Can |
 |---|---|---|---|
@@ -149,8 +155,10 @@ Vocabulary follows the glossary of BWB's Base application and this repository's 
 | owner (stored address) | `offer-holdings-distributor` | the issuer's treasury | deposit returns from its own account, withdraw any balance into its own account, pause and unpause |
 | `pauser` (stored address) | `offer-token`, `offer-sale`, `offer-distributor`, `offer-holdings-distributor` | platform multisig | pause only, never unpause (ADR 0003, flagged for the team) |
 | `upgrader` (stored address) | `offer-token`, `offer-sale`, `offer-distributor`, `offer-holdings-distributor`; on `offer-allowlist` the access-control admin itself | platform multisig | replace the contract's code |
-| `allocator` | `offer-allowlist` | platform hot key | write allocations; grant and revoke `sale`. Granted only by the admin |
+| `allocator` | `offer-allowlist` | platform hot key; the Offer factory | write allocations; grant and revoke `sale`. Granted only by the admin. The Offer factory uses it only to grant `sale` to the sale contract it has just created |
 | `sale` | `offer-allowlist` | each offering's `offer-sale` | consume room, nothing else. Restoring its own receipts needs no role, so revoking `sale` stops a sale contract's purchases, never its refunds |
+| `owner` (stored address) | the three factories | platform multisig | add and remove deployers, set the WASM hashes and the stored values, replace the factory's code. No transfer function |
+| `deployer` | the three factories | platform hot key | call the factory's create function, nothing else |
 
 The stored addresses have no setter: they are fixed at construction, as Base's `transferAdmin` is. Rotating the treasury's officers keeps the same account address, so no setter is needed.
 
@@ -160,10 +168,10 @@ The stored addresses have no setter: they are fixed at construction, as Base's `
 
 Two choices here deliberately differ from what a reader might expect:
 
-- **The platform holds upgrades, not the offering's admin.** In Base, the tokenizer's Safe owns its offering, but the code changes through the factory's beacon, which only the platform Safe controls. Since protocol 28 (CAP-85) Soroban has a beacon equivalent: a contract can take its code from a Wasm-hash entry owned by another contract, so one write upgrades every instance. It needs soroban-sdk ≥ 28, so the T1 contracts (sdk 26) upgrade one by one with `update_current_contract_wasm`. Keeping the split means a fix doesn't need a signing ceremony from every tokenizer. Whether the L8 factory should own the executable reference is an [open point](#11-open-points).
+- **The platform holds upgrades, not the offering's admin.** In Base, the tokenizer's Safe owns its offering, but the code changes through the factory's beacon, which only the platform Safe controls. Since protocol 28 (CAP-85) Soroban has a beacon equivalent: a contract can take its code from a Wasm-hash entry owned by another contract, so one write upgrades every instance. It needs soroban-sdk ≥ 28, so the contracts (sdk 26) upgrade one by one with `update_current_contract_wasm`. Keeping the split means a fix doesn't need a signing ceremony from every tokenizer. The L8 factories have no beacon: a new WASM hash in a factory changes only the contracts it creates afterwards. A fleet upgrade through CAP-85 goes with the sdk 28 move ([11](#11-open-points)).
 - **The platform can pause any offering, but only the tokenizer unpauses.** Implemented on both contracts (ADR 0003) and flagged for the team, since it is a governance change. In Base, only the offering's owner pauses token transfers, and the sale contract has no pause. The platform could still stop purchases there by revoking the sale contract's allowlist `controller` role or disabling allocations. Stellar makes this explicit with `pauser`.
 
-`allocator` is the admin role of `sale`, so the hot key grants `sale` to each new sale contract itself, as Base's `setControllerFromController` lets it; offering deployment depends on it. A sale contract holds no other power, which closes the Base audit's NF-01 (every controller could escalate) that BWB had accepted. Only the admin grants `allocator`. The containment runbook for a leaked hot key is in [offer-allowlist.md](offer-allowlist.md#roles).
+`allocator` is the admin role of `sale`, so an allocator grants `sale` to each new sale contract without the admin, as Base's `setControllerFromController` lets the backend; offering deployment depends on it. Since L8 the allocator that does it is the Offer factory, inside `create_offer`, which is why the admin grants it `allocator` once per network. A sale contract holds no other power, which closes the Base audit's NF-01 (every controller could escalate) that BWB had accepted. Only the admin grants `allocator`. The containment runbook for a leaked hot key is in [offer-allowlist.md](offer-allowlist.md#roles).
 
 **Base and Stellar side by side.** The split of power is the same. A Safe becomes a native multisig account. The upgrade path changes in T1 because the contracts are on sdk 26, which can't use CAP-85.
 
@@ -193,28 +201,32 @@ flowchart LR
     PM[Platform multisig<br/>native account]
     HK[Platform hot key]
     IT[Tokenizer's treasury<br/>native multisig]
+    SF[Offer factory]
     SAL[offer-allowlist]
     ST[offer-token]
     SS[offer-sale]
     PM -->|admin, upgrader| SAL
+    PM -->|owner| SF
     PM -->|pauser, upgrader| ST
     PM -->|pauser, upgrader| SS
     HK -->|allocator, submits txs| SAL
-    HK -.->|deploys in T1 via the script| ST
-    HK -.->|deploys in T1 via the script| SS
+    HK -->|deployer| SF
+    SF -->|allocator| SAL
+    SF -->|creates| ST
+    SF -->|creates| SS
     IT -->|admin, xfer_admin| ST
     IT -->|owner| SS
     SS -->|sale| SAL
   end
 ```
 
-In T2 the L8 factory deploys both contracts instead of the script.
+The two Distributor factories, not drawn, have the same owner and deployer and create the distributors. In T1 the deploy script, signed by the deployer key, deployed the token and the sale contract instead of the factory.
 
 **Recommended custody.** The decision is BWB's.
 
 - **Platform multisig:** 2 of 3, at the account's medium threshold. Soroban authorization checks the medium threshold (a native account's signer-weight threshold, see [R1](#r1-stellar-terms)).
 - **Threshold setup.** A native account starts with low, medium and high thresholds of **0**, which means any single signer authorizes everything. Set the medium threshold to the quorum, the high threshold at or above it (high governs adding or removing signers and changing thresholds), and the master key's weight to 0 or count it in the weights. Circle's USDC issuer, for reference, uses low = medium = high = 2.
-- **Platform hot key:** a single key, limited to `allocator` and to submitting transactions. On testnet it is also the T1 deploy script's deployer key. It can't move funds. A leaked key lets an attacker change allocations, revoke the sale contracts' `sale` role (which stops their purchases until the role is granted back; their refunds keep working) and grant `sale` to accomplices; it cannot add allocators or upgrade. The runbook is in [offer-allowlist.md](offer-allowlist.md#roles).
+- **Platform hot key:** a single key, limited to `allocator`, `deployer` on the factories, and submitting transactions. On testnet it is also the T1 deploy script's deployer key. It can't move funds. A leaked key lets an attacker change allocations, revoke the sale contracts' `sale` role (which stops their purchases until the role is granted back; their refunds keep working), grant `sale` to accomplices and create contracts through the factories until the owner removes it as deployer; it cannot add allocators or deployers, or upgrade. The runbook is in [offer-allowlist.md](offer-allowlist.md#roles).
 - **Treasuries:** whatever threshold the organization configures, with the same threshold setup. Soroban checks only the medium threshold. Base's app sets its own quorum per approval type (every signer for finalize and distribution, the Safe threshold for deployment), which can be stricter than the Safe's; on Stellar any stricter quorum stays an app-level rule.
 - **Testnet (Tranche 1):** single keys for every role.
 
@@ -225,7 +237,7 @@ The Base backend's layer, part by part, and what each part becomes.
 | Part | Base today | Stellar | Verdict |
 |---|---|---|---|
 | Who signs, who submits | The investor's Privy wallet signs a UserOp hash and the platform relays it through Notus; the investor pays gas in BRLA. A treasury's signers sign a Safe hash and the platform executes. | The investor or treasury signs a Soroban authorization, and BWB submits: pattern (B), recommended ([4.1](#41-two-patterns)). BWB pays every fee. | Same shape, new fee model |
-| Deploying an offering | One atomic batch of 11 calls through factories (token, sale and a per-offering TokenDistributor, plus seeding, wiring and three ownership transfers), approved in-app by the tokenizer's officers and driven by the backend | T1: the repository's deploy script, and the backend only registers addresses. T2: one call to the L8 factory, driven by the backend ([5.1](#51-deploying-an-offering)). Base's TokenDistributor has no counterpart in T1; T2 adds [`offer-distributor`](offer-distributor.md), deployed with each offering once the L8 factory exists. | Changes |
+| Deploying an offering | One atomic batch of 11 calls through factories (token, sale and a per-offering TokenDistributor, plus seeding, wiring and three ownership transfers), approved in-app by the tokenizer's officers and driven by the backend | One call to the Offer factory creates the token and the sale contract, grants the role and activates; one call to each Distributor factory creates a distributor. Three factories instead of Base's four, signed by the platform hot key as deployer ([5.1](#51-deploying-an-offering), [offer-factory.md](offer-factory.md#differences-from-base)). T1 offerings were deployed by the repository's script, and the backend only registered addresses. | Changes |
 | Allowlist writes | `setAllocations` after KYC, `resetConsumed` monthly | `set_allocations` after KYC and when compliance changes a limit. No reset and no periodic job: usage is counted per UTC month inside the contract (ADR 0007). The cap is in USDC stroops. Who converts it from the BRL limit, or whether a separate dollar limit applies, is pending the team ([3](#3-premises), [11](#11-open-points)). | Reset removed, new unit |
 | Investing | `approve` + `buyWithBrla` | One `buy`. The investor's authorization covers the USDC transfer inside it. | Simpler |
 | Finalize | `finalizeSale`, by the owner, at once | `close` by the owner (or the sell-out purchase), a Closing state while the cooling-off windows run out, then `finalize` by anyone into Successful; `close` needs the minimum, `cancel` is the only way to Failed; `reopen` from Closing | Changes |
@@ -314,43 +326,57 @@ Each step names its signer. The per-contract documents list each call's precondi
 
 ### 5.1 Deploying an offering
 
-**Who deploys.**
+**Who deploys.** The platform hot key, a deployer on the Offer factory, creates an offering with one call, `create_offer`, signed and submitted by the backend. The factory deploys the token and the sale contract, wires them and activates the sale contract in that call, so the offering is Active when it returns ([offer-factory.md](offer-factory.md)). The backend's deployment flow is built on this call: `StellarOfferingDeployment` in bwb-tokenization goes from four steps to one and drops the address precomputation. That switch is backend work and not part of L8.
 
-- **In Tranche 1, the repository's deploy script deploys offerings, not the backend.** The backend doesn't automate deployment in T1. It registers the addresses the script records in [`deployments/testnet.json`](../deployments/testnet.json).
-- **From Tranche 2, the factories (L8) deploy and wire an offering in one call.** The backend's automated deployment flow is built then, on top of the factory, and replaces the script.
-- This saves the team from building a multi-transaction flow that the factory would retire in T2.
+**Why one call.** Soroban runs one top-level contract invocation (one `InvokeHostFunction` operation) per transaction; nested cross-contract calls are unlimited within the budget. Batching, which Base does through the Kernel smart account, needs a contract to do it, and the Offer factory is that contract. One `create_offer` measured 7.1 M of 400 M instructions, 9 of 200 write entries and 2,064 of 16,384 event bytes ([offer-factory.md](offer-factory.md#cost)).
 
-**Why T1 needs several transactions.** Soroban runs one top-level contract invocation (one `InvokeHostFunction` operation) per transaction; nested cross-contract calls are unlimited within the budget. Batching, which Base does through the Kernel smart account, needs a contract to do it, and that contract is the L8 factory. Without it, the script runs a sequence of transactions.
+**Addresses are known in advance.** A contract's address is `sha256(XDR(HashIdPreimage::ContractId { networkID, CONTRACT_ID_PREIMAGE_FROM_ADDRESS { address: deployer, salt } }))`. It doesn't depend on the code or the constructor arguments. The deployer here is the Offer factory itself, so the addresses follow from the factory and the salt alone, whoever calls. This replaces Base's prediction from the factory nonce, which breaks when two deployments race.
 
-**Addresses are known in advance.** A contract's address is `sha256(XDR(HashIdPreimage::ContractId { networkID, CONTRACT_ID_PREIMAGE_FROM_ADDRESS { address: deployer, salt } }))`. It doesn't depend on the code or the constructor arguments, so every address is computed before anything is deployed (`stellar contract id wasm --salt … --source …`, or the SDK's `deployer().with_address(..).deployed_address()`). This replaces Base's prediction from the factory nonce, which breaks when two deployments race.
+- **The salt.** The backend passes `salt = sha256("bwb:<offering-id>:offer")`, so the offering identifier alone reproduces it. The network is not in the salt: the address already includes the network ID, and the CLI's name for a network is local configuration that differs between operators.
+- **The two addresses.** The factory derives the token's salt as `sha256(salt ‖ "token")` and the sale's as `sha256(salt ‖ "sale")`. `offer_addresses(salt)` returns both, before or after the creation.
 
-The script's sequence:
+**The call.** `create_offer(salt, treasury, metadata, supply, config, caller)`, with the hot key as `caller`. The hot key signs one authorization entry, the call alone with no sub-invocation, and is also the transaction's source. In that call the factory:
 
-1. **Compute addresses.** One salt for the token and one for the sale contract, each `sha256("bwb:<offering-id>:<role>")` with role `token` or `sale`, so the offering identifier alone reproduces them. The network is not in the salt: the address already includes the network ID, and the CLI's name for a network is local configuration that differs between operators. Both addresses derive from the deployer key. `scripts/offering-addresses.sh <offering-id>` prints them. On testnet in T1 the deployer key is the platform hot key; this is testnet-only, not a rule for mainnet.
-2. **Deploy `offer-token`.** Signed by the deployer key. The constructor sets:
-   - `admin` and `xfer_admin`: the tokenizer's treasury;
-   - `pauser` and `upgrader`: the platform multisig;
-   - name, symbol, supply and offering URI;
-   - the initial holder: the precomputed sale address, which receives the whole supply and is whitelisted automatically;
-   - further accounts to whitelist, if any.
-3. **Deploy `offer-sale`.** Signed by the deployer key. The constructor sets:
-   - owner: the tokenizer's treasury;
-   - `pauser` and `upgrader`: the platform multisig;
-   - the token, the payment asset, the allowlist;
-   - the terms: price, cooling-off seconds, minimum success percent.
-4. **Grant `sale` to the sale contract** on the allowlist. Signed by the platform hot key, as an allocator (the role-admin of `sale`).
-5. **Activate the sale contract.** Anyone may; the script does, with the deployer key. The sale contract checks that the token names it as initial holder (6227), that it holds the whole supply (6204), within `MAX_SUPPLY` (6216), and that it holds `sale` on the allowlist (6219, the on-chain answer to audit NF-06), then moves from Preparing to Active. So step 5 must follow step 4.
+1. **Checks the caller** is a deployer (6500). It checks nothing else.
+2. **Deploys `offer-token`.** The constructor sets:
+   - `admin` and `xfer_admin`: `treasury`, the tokenizer's treasury;
+   - `pauser` and `upgrader`: the platform address stored in the factory, the platform multisig;
+   - name, symbol, supply and offering URI, from `metadata` and `supply`;
+   - the initial holder: the sale's address, which receives the whole supply and is whitelisted automatically; no further accounts are whitelisted.
+3. **Deploys `offer-sale`** at that address. The constructor sets:
+   - owner: `treasury`;
+   - `pauser` and `upgrader`: the stored platform address;
+   - the new token, and the payment asset and the allowlist stored in the factory;
+   - the terms from `config`: price, cooling-off seconds, minimum success percent.
+4. **Grants `sale` to the sale contract** on the allowlist. The factory holds `allocator` there and is the allowlist's direct caller, so this needs no signature of anyone's.
+5. **Activates the sale contract.** It checks that the token names it as initial holder (6227), that it holds the whole supply (6204), within `MAX_SUPPLY` (6216), and that it holds `sale` on the allowlist (6219), then moves from Preparing to Active.
+6. **Returns `(token, sale)`** and emits `offer_created {salt, token, sale}`, the last event of the call.
 
-Ownership is final from the constructors, so nothing transfers ownership afterwards.
+If any step fails, the whole call fails and nothing is created. Ownership is final from the constructors, so nothing transfers ownership afterwards. The backend registers the two addresses. The L5 indexer tracks the three factories and sees `offer_created`. The token and the sale contract emit their first events in this same transaction, so the backend reads their addresses from `offer_addresses(salt)` and inserts both into the indexer's tracked-contract tables before it sends `create_offer` ([6.3](#63-ingestion)).
+
+**The distributors.** Each is one more call by the hot key, with no wiring afterwards: `offer-distributor-factory.create(salt, owner, caller)` with `salt = sha256("bwb:<offering-id>:distributor")` and the paying treasury as `owner`, and `offer-holdings-distributor-factory.create(salt, owner, token, caller)` with `salt = sha256("bwb:<offering-id>:holdings_distributor")`, the issuer's treasury as `owner` and the token `create_offer` returned. Each emits `created {salt, distributor}` ([offer-distributor-factory.md](offer-distributor-factory.md), [offer-holdings-distributor-factory.md](offer-holdings-distributor-factory.md)).
+
+**What the factory stores.** The allowlist, the payment asset and the platform address are set by the factory's owner, the platform multisig, and are not passed by the caller. A change reaches only the offerings created after it.
 
 **Requirements on inventory** (decided in L2, ADR 0006). Both are new relative to Base:
 
 - no key ever holds the offering's tokens;
 - deployment adds no signature for the tokenizer.
 
-In Base the platform server wallet receives the whole supply at mint, seeds the sale and stays whitelisted on every token forever; and the tokenizer's officers approve the deployment in-app (a Safe hash at threshold, 2-hour window) before the platform wallet runs the batch. Stellar drops both. The T1 script has no officer approval step; whether T2 keeps an in-app approval before the factory call is decided with L8. The token's constructor mints the whole supply straight to the sale's precomputed address. Until the sale is deployed there, the tokens are inert: only the same deployer with the same salt can ever place code at that address, and `xfer_admin` can move them if it never is. Activation only checks facts, so it needs no particular signer. The same requirements apply to the L8 factory, which computes the address inside its single call.
+In Base the platform server wallet receives the whole supply at mint, seeds the sale and stays whitelisted on every token forever; and the tokenizer's officers approve the deployment in-app (a Safe hash at threshold, 2-hour window) before the platform wallet runs the batch. Stellar drops both. The token's constructor mints the whole supply straight to the sale contract's address, which the factory computed in the same call, and the sale contract is deployed there before the call ends, so the tokens never sit at an address with no contract. Activation only checks facts. Whether the officers approve in the app before the factory call is a backend and product decision, left to the backend's issue ([11](#11-open-points)).
 
-**Retrying a step.** The script is re-runnable. Deploying to an address that is already taken fails, so a retried step first checks whether its contract exists. If step 3 fails after step 2 succeeded, the tokens wait at the sale's address until step 3 is retried with the same salt. The script validates the offering identifier, requires the token's `initial_holder` to be the sale's computed address, refuses to run when the manifest already records different addresses for the offering (another deployer), skips a step whose contract exists and is recorded, and stops with a message when a contract exists but was never recorded.
+**Retrying.** A salt is used once: a second `create_offer` with the same salt fails in the host with `Error(Storage, ExistingValue)`, which the simulation shows before anything is sent, and the first offering is left as it was. So a retried call cannot create a second token and sale, and when a response was lost, `offer_addresses(salt)` gives the addresses and a read on them shows whether the creation went through. A failed creation creates nothing and leaves the salt free, so the corrected call uses the same salt. A parameter the token's or the sale's constructor refuses fails as `Error(Context, InvalidAction)`, without the contract's code ([7.2](#72-reading-a-failure)).
+
+**One creation at a time.** Two `create_offer` calls simulated before either lands cannot both succeed. The allowlist keeps each role's members in a numbered list, and granting `sale` writes the next free position, which the simulation fixes in the transaction's footprint. With 7 sales, both simulations declare position 7; the first lands, the second now needs position 8, which it never declared, and fails once included, with its fee charged. Nothing is created and the salt stays free. The backend sends one `create_offer` at a time and waits for its result, or simulates again and resubmits when one fails this way. `create` on the two distributor factories grants no role and has no such limit.
+
+**One-time setup per network** (`scripts/deploy-factories.sh`):
+
+1. Upload the token, sale and two distributor WASMs.
+2. Deploy the three factories with their owner, stored values and hashes.
+3. The allowlist's admin grants `allocator` to the Offer factory.
+4. The owner adds the platform hot key as deployer on each factory.
+
+**Before L8.** The Tranche 1 offerings (`t1-demo-4`, `t1-demo-5`) were deployed by the repository's script, `scripts/deploy.sh`, in four transactions signed by the deployer key (on testnet, the platform hot key): the token and the sale contract at addresses precomputed from the deployer key and `sha256("bwb:<offering-id>:token")` and `sha256("bwb:<offering-id>:sale")` (`scripts/offering-addresses.sh`), then the role grant by the hot key as allocator, then `activate`. If a later step failed, the tokens waited at the sale's address until it was retried with the same salt. The backend registers the addresses the script recorded in [`deployments/testnet.json`](../deployments/testnet.json).
 
 ### 5.2 Allowlist
 
@@ -412,6 +438,7 @@ The investor signs `cooling_off_refund(investor)` themselves, while the offering
   - A paused sale contract blocks purchases, releases and withdrawals: `buy`, `release`, `withdraw_payment`, `withdraw_tokens`. Refunds (`cooling_off_refund`, `refund`) and the decision (`close`, `reopen`, `cancel`, `finalize`) always work. Decided in L4, flagged for the team ([11](#11-open-points)). A paused sale or a paused token holds release; both levers belong to the tokenizer.
 - **Admin transfer.** The tokenizer's treasury (`xfer_admin`) moves tokens between any two accounts, even while paused, for court orders, lost keys or estates. It can also move the sale contract's balance ([5.5](#55-after-success), leftover tokens).
 - **Upgrade.** The platform multisig first uploads the new Wasm (`UploadContractWasm`, its own transaction), then calls `upgrade` on each contract, one call per contract. The new code takes effect only after the `upgrade` call completes, so the old code emits `upgraded` with the new code hash and the schema version *before* the upgrade (`from_schema_version`). Any data migration runs in a separate, versioned call. Between the two transactions the new code runs against the old schema, so it must read the old layout, or the contract stays paused until the migration lands. Beacon-style updates through CAP-85 (not available in T1) emit no per-instance event.
+  - A factory is upgraded by its owner, the platform multisig, with `upgrade(new_wasm_hash)`, which takes no `operator`. It leaves the contracts the factory created untouched. To change what later offerings are built from, the owner calls `set_wasm_hash` on the factory; existing contracts keep their code and are upgraded one by one as above ([offer-factory.md](offer-factory.md#shared-functions)).
 
 ## 6. Events
 
@@ -423,7 +450,7 @@ The investor signs `cooling_off_refund(investor)` themselves, while the offering
 - **Additive rule.** New fields may appear in an event at any time, and consumers ignore fields they don't know. SEP-41 sets the same rule for token events. A change that would break a consumer gets a new event name instead. Batch limits must leave room for this rule: a new field in a per-investor event grows every batch ([6.4](#64-batch-sizes)).
 - **Amounts** are `i128`. Payment amounts are in stroops of the payment asset (USDC, 7 decimals). Token amounts are whole tokens (0 decimals). Events don't repeat decimals; the backend registry holds them per deployment.
 - **Timestamps** are ledger close times in seconds.
-- **Upgrade event.** Every contract emits `upgraded { new_wasm_hash, from_schema_version }` on upgrade. The old code emits it, because the new Wasm takes effect only after the `upgrade` call completes, so the field is the schema version *before* the upgrade; the new version is known once the separate migration call runs ([5.8](#58-pause-admin-transfer-and-upgrade)). Stellar also emits a system event, `executable_update`, which has no version. A beacon-style update through CAP-85 (not available in T1) emits neither per instance.
+- **Upgrade event.** Every contract emits `upgraded { new_wasm_hash, from_schema_version }` on upgrade, the factories included. The old code emits it, because the new Wasm takes effect only after the `upgrade` call completes, so the field is the schema version *before* the upgrade; the new version is known once the separate migration call runs ([5.8](#58-pause-admin-transfer-and-upgrade)). Stellar also emits a system event, `executable_update`, which has no version. A beacon-style update through CAP-85 (not available in T1) emits neither per instance.
 
 ### 6.2 Events the contracts inherit
 
@@ -434,6 +461,8 @@ The two `transfer` formats differ. **A consumer of payment events handles transf
 ### 6.3 Ingestion
 
 The RPC keeps events for about 7 days, on both public RPCs. That is the RPC software's stock default, and another provider may keep more or less. The backend has to ingest continuously from a stored cursor, and can't rely on RPC history. In T2 the L5 indexer takes over this role, so the 7-day constraint is a T1 constraint.
+
+**New contracts come from the factories' events.** `offer_created {salt, token, sale}` on the Offer factory and `created {salt, distributor}` on each Distributor factory name every contract created, with the salt that ties it to its offering. The L5 indexer tracks the three factories. Those events are a record, not the way to start tracking: a contract emits its first events in the transaction that creates it, so the backend inserts each new token and sale contract into the indexer's tracked-contract tables before it sends the creation, with the addresses `offer_addresses(salt)` gives ([offer-factory.md](offer-factory.md#events)).
 
 A filter takes at most 5 contract IDs, and a request takes at most 5 filters. With many offerings, the backend either pages over contract IDs, or filters by topic and keeps only contracts in its registry. Exact limits are in [R7](#r7-network-limits).
 
@@ -469,6 +498,7 @@ A missing or invalid signature is not a contract code. It fails as `Error(Auth, 
 
 - **Before submitting:** simulation returns the error code. This is where most rejections should be caught.
 - **After submitting:** a contract or authorization failure shows in the transaction's result as `INVOKE_HOST_FUNCTION_TRAPPED`. The code is in the transaction's **diagnostic events**, which RPC returns as `diagnosticEventsXdr` when the node keeps them (the public RPCs do today). Explorers show them. Diagnostic events also say which contract raised the error. Two other results mean the declared resources were short, not that the contract rejected the call: `RESOURCE_LIMIT_EXCEEDED` (state drifted since simulation) and `INSUFFICIENT_REFUNDABLE_FEE` (more events or rent than simulated). The backend re-simulates and retries those. Under pattern (A) all of these sit inside `txFEE_BUMP_INNER_FAILED`. Transaction-level failures (`txBAD_SEQ`, `txTOO_LATE`, `txINSUFFICIENT_FEE`, `txBAD_AUTH`) never reach the contract.
+- **A factory's creation refused by a constructor** comes back without the constructor's code. The Soroban host hides a constructor's error from the contract that deployed it (soroban-env-host, `lifecycle.rs`), so when the token's or the sale's constructor refuses a parameter, `create_offer` fails with `Error(Context, InvalidAction)`, not with the token's 6007 or 6008 or the sale's 6216. The original code appears only in the diagnostic events of the simulation. Whether the factory should validate parameters itself is an [open point](#11-open-points). A refusal by the allowlist (OpenZeppelin's 2000, when the Offer factory is not an allocator) or by the sale's `activate` (for example 6216 for a supply above `MAX_SUPPLY`) reaches the caller unchanged, since those are ordinary calls. A salt already used fails as `Error(Storage, ExistingValue)` ([offer-factory.md](offer-factory.md#errors)).
 
 ### 7.3 Rejections as evidence
 
@@ -490,7 +520,7 @@ The demonstration script at the end of L4 builds these failing transactions with
 
 | D2 term | Events |
 |---|---|
-| Issuance | `offer-token` `mint` at construction; `offer-sale` `activated` |
+| Issuance | `offer-token` `mint` at construction; `offer-sale` `activated`; `offer-factory` `offer_created`, in the same transaction |
 | Allocation | `offer-allowlist` `allocation_set`, `allocation_consumed`, `allocation_restored` |
 | Investment | `offer-sale` `purchased` |
 | Pause / unpause | `pause_changed` (carries the caller, so it tells the treasury's pause from the platform's) on `offer-token` and `offer-sale`; OpenZeppelin's `paused` / `unpaused` accompany it |
@@ -534,6 +564,7 @@ On Stellar, every piece of contract data has a lifetime, its *TTL* (time to live
 | Transfer whitelist, one entry per account | persistent | `offer-token` |
 | Roles | persistent (OpenZeppelin) | `offer-allowlist` |
 | State, configuration, accounting, powers, the latest purchase's time, pause flag | instance | all |
+| A factory's owner, deployers, WASM hashes and stored values | instance | the three factories |
 | Authorization nonces, OpenZeppelin allowances and pending admin transfers | temporary | host, `offer-token`, all |
 
 *Persistent* storage keeps one entry per key, each with its own TTL. *Instance* storage is a single entry that lives with the contract. *Temporary* storage is deleted, not archived, when its TTL runs out.
@@ -553,6 +584,8 @@ The Base application's registry knows Stellar mainnet only. For Tranche 1 on tes
 - **A USDC currency.** Base's registry has no USDC at all: its currency codes are BRL, BRLA and XLM, its money validator rejects USDC, and settled values are hard-wired to BRL. USDC needs a new currency code with 7 decimals and Money and validator support, not just a deployment entry.
 - **The USDC testnet deployment:** its contract ID, its asset code and issuer account, and its 7 decimals.
 - **The allowlist** and each offering's token and sale contract, from [`deployments/testnet.json`](../deployments/testnet.json). It holds the allowlist and each offering deployed so far.
+- **The three factories:** `offer-factory`, `offer-distributor-factory` and `offer-holdings-distributor-factory`, one each per network, from the same manifest. The backend calls them to create offerings.
+- **Per offering created through the factories:** the salt it passed and the addresses the call returned, the token and the sale contract from `create_offer`, each distributor from its `create`. `offer_addresses(salt)` and `distributor_address(salt)` give them again from the salt.
 
 The values are in [R8](#r8-registry-ids). Testnet resets periodically, so these contract IDs change with every redeploy.
 
@@ -570,7 +603,10 @@ Decided later. Each one changes this document through the changelog. The first r
 | **Buying closes by itself on a sell-out** | The purchase that sells the last token moves to Closing ([5.4](#54-closing-an-offering)). Base keeps a sold-out offering open until the owner finalizes. | Confirm. | The team |
 | **BRL → USDC cap** (team item 3) | The backend converts the CVM 88 BRL limit into USDC stroops when it writes an allocation, at KYC approval and when compliance changes the limit; nothing is rewritten on a schedule ([3](#3-premises)). | Convert BRL in the backend, or set a separate dollar limit for Stellar? Is the CVM 88 limit shared across chains, given that the Base and Stellar allowlists are separate? Who chooses the price per quota, at what exchange rate, and how is the valuation set? | The team |
 | **One payment asset** | The allowlist cap is one number in USDC stroops across offerings ([3](#3-premises)); the sale takes any SEP-41 asset. | If offerings may settle in other assets (BRL stablecoins), the cap needs a per-asset design. | The team |
-| Upgrades through CAP-85 | T1 contracts (sdk 26) upgrade one by one with `update_current_contract_wasm` ([1](#1-parties-roles-and-keys), [5.8](#58-pause-admin-transfer-and-upgrade)). | Should the L8 factory own the executable reference, so one write upgrades every offering? The owner contract then controls every instance, and beacon-style updates emit no per-instance event. | L8, with the sdk 28 move |
+| Upgrades through CAP-85 | The contracts (sdk 26) upgrade one by one with `update_current_contract_wasm`. The L8 factories have no beacon: a new WASM hash reaches only the contracts created afterwards ([1](#1-parties-roles-and-keys), [5.8](#58-pause-admin-transfer-and-upgrade)). | Should a factory own the executable reference, so one write upgrades every offering? The owner contract then controls every instance, and beacon-style updates emit no per-instance event. | [#82](https://github.com/BWB-Labs/bwb-stellar/issues/82), with the sdk 28 move |
+| **Parameter validation in the factory** | The Offer factory checks only its caller. A parameter the token's or the sale's constructor refuses fails `create_offer` with `Error(Context, InvalidAction)`, its code only in the simulation's diagnostic events ([7.2](#72-reading-a-failure)). | Should the factory validate the parameters itself, so the backend gets a contract code? | The team |
+| **Officers' approval before a creation** | The hot key creates an offering with no signature from the tokenizer ([5.1](#51-deploying-an-offering)). Base's officers approve the deployment in the app first. | Do the officers approve in the app before the factory call? | The backend and product, with the backend's issue |
+| **`create_offer` grants the role and activates** | One call grants `sale` and activates; Base's backend sends those as separate transactions. This reverses the team's answer to Base audit finding NF-06 ([5.1](#51-deploying-an-offering)). | Confirm. Recorded on [#59](https://github.com/BWB-Labs/bwb-stellar/issues/59). | The team |
 | Definition of AUM | Inputs listed in [8.2](#82-what-moves-value) | Does money still in escrow count? | The team |
 | Custody of each key | Recommendation in [1](#1-parties-roles-and-keys) | | BWB |
 
@@ -698,6 +734,10 @@ Each contract's block:
 | `offer-sale` | 6200–6299 |
 | `offer-distributor` | 6300–6399 |
 | `offer-holdings-distributor` | 6400–6499 |
+| `factory-core`, shared by the three factories | 6500–6599: 6500 `NotDeployer`, 6501 `WasmHashNotSet`, 6502 `UnknownWasmName` |
+| `offer-factory` | 6600–6699, kept; no code of its own today |
+| `offer-distributor-factory` | 6700–6799, kept; no code of its own today |
+| `offer-holdings-distributor-factory` | 6800–6899, kept; no code of its own today |
 
 OpenZeppelin codes the backend will meet:
 
@@ -711,7 +751,7 @@ OpenZeppelin codes the backend will meet:
 | 2000 | `Unauthorized` | the caller lacks the role (contracts with OpenZeppelin access control) |
 | 2007 | `RoleNotHeld` | revoking a role the account doesn't hold (same) |
 
-`offer-token`, `offer-sale` and the two distributors never return 2000 or 2007: a signed but wrong caller gets the power's own code, 6003–6006 on the token, 6222–6224 on the sale, 6300–6302 on the distributor and 6400–6402 on the holdings distributor ([offer-token.md](offer-token.md#errors), [offer-sale.md](offer-sale.md#errors), [offer-distributor.md](offer-distributor.md#errors), [offer-holdings-distributor.md](offer-holdings-distributor.md#errors)). `offer-allowlist` returns them unchanged, and 2000 also for a non-admin operator on `upgrade` ([offer-allowlist.md](offer-allowlist.md#errors)); a sale contract whose `sale` was revoked surfaces 2000 from `buy`.
+`offer-token`, `offer-sale` and the two distributors never return 2000 or 2007: a signed but wrong caller gets the power's own code, 6003–6006 on the token, 6222–6224 on the sale, 6300–6302 on the distributor and 6400–6402 on the holdings distributor ([offer-token.md](offer-token.md#errors), [offer-sale.md](offer-sale.md#errors), [offer-distributor.md](offer-distributor.md#errors), [offer-holdings-distributor.md](offer-holdings-distributor.md#errors)). `offer-allowlist` returns them unchanged, and 2000 also for a non-admin operator on `upgrade` ([offer-allowlist.md](offer-allowlist.md#errors)); a sale contract whose `sale` was revoked surfaces 2000 from `buy`, and an Offer factory that does not hold `allocator` surfaces it from `create_offer`. The factories return no OpenZeppelin code of their own: a signed caller that is not a deployer gets 6500, and an owner function signed by anyone but the owner fails at authorization ([offer-factory.md](offer-factory.md#errors)).
 
 USDC (Stellar Asset Contract) codes the backend will meet. They come back unchanged as `Error(Contract, #n)` and don't collide with the blocks above:
 
@@ -765,9 +805,20 @@ Read live on 2026-10-02 and re-read on 2026-10-06 under protocol 29; the per-tra
   - contract `CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`;
   - asset `USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`;
   - 7 decimals.
-- **Offerings and the allowlist:** [`deployments/testnet.json`](../deployments/testnet.json). These IDs change with every testnet redeploy.
+- **Offerings, the allowlist and the three factories:** [`deployments/testnet.json`](../deployments/testnet.json). These IDs change with every testnet redeploy.
 
 ## Changelog
+
+**1.3, 2026-12-04.** The factories delivered (L8): `offer-factory`, `offer-distributor-factory` and `offer-holdings-distributor-factory`, on a shared library, `factory-core`. Changes here:
+
+- **An offering in one call.** The platform hot key calls `create_offer(salt, treasury, metadata, supply, config, caller)` on the Offer factory, which deploys the token and the sale contract, mints the supply to the sale contract, grants it `sale` on the allowlist and activates it; nothing is created if any step fails. Each distributor is one `create` on its Distributor factory. Three factories instead of Base's four, since the token and the sale contract each need the other's address at construction. Section 5.1 is rewritten; the T1 script's four transactions are kept as history ([5.1](#51-deploying-an-offering), [offer-factory.md](offer-factory.md)).
+- **Roles:** each factory's `owner` is the platform multisig, one stored address with no transfer function; `deployer` is the platform hot key and can only create. No pauser and no separate upgrader on a factory. The Offer factory holds `allocator` on the allowlist, granted once per network by the admin ([1](#1-parties-roles-and-keys)).
+- **Salts:** the backend passes `sha256("bwb:<offering-id>:<role>")` with role `offer`, `distributor` or `holdings_distributor`. The Offer factory derives the token's and the sale's salts from it. A used salt fails as `Error(Storage, ExistingValue)`; `offer_addresses(salt)` and `distributor_address(salt)` give the addresses again.
+- **Stored in the factory, not passed:** the allowlist, the payment asset and the platform address that becomes `pauser` and `upgrader` of every contract created. A change reaches only later creations. `set_wasm_hash` likewise; there is no beacon, and the fleet upgrade through CAP-85 moves to [#82](https://github.com/BWB-Labs/bwb-stellar/issues/82) ([11](#11-open-points)).
+- **Events:** `offer_created {salt, token, sale}` and `created {salt, distributor}` carry only the salt and the new addresses; the L5 indexer tracks the factories ([6.3](#63-ingestion)).
+- **Errors:** block 6500–6599 shared by the factories (6500 `NotDeployer`, 6501 `WasmHashNotSet`, 6502 `UnknownWasmName`); 6600, 6700 and 6800 kept for the three factories, which have no code of their own today. A constructor's refusal reaches the caller as `Error(Context, InvalidAction)`, its code only in the diagnostic events, because the host hides it from the deploying contract; this deviates from the L8 spec, which expected the original code ([7.2](#72-reading-a-failure), [R6](#r6-error-codes)).
+- **Open points:** parameter validation in the factory, the officers' approval before a creation, and `create_offer` granting the role and activating (against the team's answer to NF-06) are added; the CAP-85 point moves to #82 ([11](#11-open-points)).
+- **Not in this version:** the backend switch in bwb-tokenization (`StellarOfferingDeployment` from four steps to one call).
 
 **1.2, 2026-11-26.** `offer-holdings-distributor` delivered (L7). Changes here:
 

@@ -11,8 +11,13 @@
 # The network is deliberately not in the salt: the contract address already
 # includes the network ID, and the CLI's name for a network is local config
 # (mainnet, public, or any alias), which would give one offering different
-# addresses depending on who runs the script. The L8 factory is expected to
-# use the same rule.
+# addresses depending on who runs the script.
+#
+# These are the addresses of contracts deployed directly by scripts/deploy.sh.
+# An offering created through the factories lives elsewhere: its addresses
+# derive from the factory, not from the deployer, with the role `offer` for
+# the token and sale together (the offer factory's `offer_addresses`, a
+# distributor factory's `distributor_address`).
 
 # require_offering_id <offering-id>: lowercase letters, digits and dashes
 # only, so one offering can't get several addresses from spelling variants,

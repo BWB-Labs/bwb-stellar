@@ -1,0 +1,20 @@
+[package]
+name = "offer-distributor-factory"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["lib", "cdylib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+factory-core = { path = "../factory-core" }
+
+# The distributor is deployed from its WASM, in the tests too, so this WASM
+# exports nothing of its.
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

@@ -43,6 +43,12 @@ transforms:
     backend_entity_name: testnet_tracked_assets
     secret_name: BWB_INDEXER_POSTGRES
     max_connections: 2
+  tracked_factories:
+    type: dynamic_table
+    backend_type: Postgres
+    backend_entity_name: testnet_tracked_factories
+    secret_name: BWB_INDEXER_POSTGRES
+    max_connections: 2
   bwb_contract_events:
     type: sql
     primary_key: id
@@ -57,6 +63,7 @@ transforms:
           WHEN dynamic_table_check('tracked_sales', contract_id) THEN 'sale'
           WHEN dynamic_table_check('tracked_allowlists', contract_id) THEN 'allowlist'
           WHEN dynamic_table_check('tracked_assets', contract_id) THEN 'asset'
+          WHEN dynamic_table_check('tracked_factories', contract_id) THEN 'factory'
         END AS contract_kind
       FROM stellar_events
       WHERE type = 'contract'
@@ -65,6 +72,7 @@ transforms:
           OR dynamic_table_check('tracked_sales', contract_id)
           OR dynamic_table_check('tracked_allowlists', contract_id)
           OR dynamic_table_check('tracked_assets', contract_id)
+          OR dynamic_table_check('tracked_factories', contract_id)
         )
   heartbeat:
     type: sql

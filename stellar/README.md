@@ -12,7 +12,7 @@ performed yet.
 | Path | What | Owner |
 |---|---|---|
 | `contracts/` | Soroban contracts, one crate each (see table below) | contracts |
-| `scripts/` | `deploy.sh`: build, upload, deploy, record | contracts |
+| `scripts/` | `deploy.sh`: build, upload, deploy, record; `deploy-factories.sh`: the factories' one-time setup per network | contracts |
 | `deployments/` | Per-network manifests with contract IDs and WASM hashes | contracts |
 | `docs/` | Backend ↔ contracts interface document and one doc per contract | contracts |
 | `sdk/` | `@bwb-labs/sdk`: wallet provisioning, sponsored reserves, channel-sourced and fee-bumped envelopes, treasury multisigs, offering deployment ([docs](sdk/README.md)) | BWB team |
@@ -33,15 +33,18 @@ semantics, built on [OpenZeppelin Stellar Contracts](https://github.com/OpenZepp
 | `offer-sale` | `OfferTokenSale` | Escrow and lifecycle: reserve, close, finalize, cancel, cooling-off, refund, release ([docs](docs/offer-sale.md)) | 1 |
 | `offer-distributor` | `TokenDistributor` | A list of recipients paid in one call from the owner's account; an id is paid at most once ([docs](docs/offer-distributor.md)) | 2 |
 | `offer-holdings-distributor` | `TokenDistributorByHoldings` | An offering's returns, deposited by the issuer and claimed per holder by quota balance ([docs](docs/offer-holdings-distributor.md)) | 2 |
+| `factory-core` | none | Library: the owner, the deployers, the WASM hashes and the `Factory` trait every factory shares ([docs](docs/offer-factory.md#roles)) | 2 |
+| `offer-factory` | `OfferTokenFactory`, `OfferTokenSaleFactory` | Creates an offering's token and sale contract in one call, wired and Active; one global instance ([docs](docs/offer-factory.md)) | 2 |
+| `offer-distributor-factory` | `TokenDistributorFactory` | Creates an offering's `offer-distributor`; one global instance ([docs](docs/offer-distributor-factory.md)) | 2 |
+| `offer-holdings-distributor-factory` | `TokenDistributorByHoldingsFactory` | Creates an offering's `offer-holdings-distributor`; one global instance ([docs](docs/offer-holdings-distributor-factory.md)) | 2 |
 
 `offer-token-upgrade-fixture`, `offer-allowlist-upgrade-fixture`, `offer-sale-upgrade-fixture`,
-`offer-distributor-upgrade-fixture` and `offer-holdings-distributor-upgrade-fixture` (each under its crate's `upgrade-fixture/`) are test-only second versions of the contracts, used by their upgrade tests. They are never deployed.
-
-The factories follow in Tranche 2.
+`offer-distributor-upgrade-fixture`, `offer-holdings-distributor-upgrade-fixture`, `offer-factory-upgrade-fixture`,
+`offer-distributor-factory-upgrade-fixture` and `offer-holdings-distributor-factory-upgrade-fixture` (each under its crate's `upgrade-fixture/`) are test-only second versions of the contracts, used by their upgrade tests. They are never deployed.
 
 ### Testnet
 
-From [`deployments/testnet.json`](deployments/testnet.json). The allowlist is global; each offering has a token and a sale contract, and `t1-demo-4` also has a distributor and a holdings distributor. `t1-demo-4` and `t1-demo-5` are the demonstration's offerings; `l2-demo-3` is L2's, whose sale address was never deployed. The allowlist and the four contracts of `t1-demo-4` and `t1-demo-5` were deployed fresh on 2026-10-27 from commit `e888a22`; on 2026-10-28 both sale contracts were upgraded in place to the WASM of the branch head, so `stellar contract build` of the head gives every hash below. The two sales still report `schema_version` 2: the constructor stored it under the earlier build, and the head's constant is 1; nothing else differs.
+From [`deployments/testnet.json`](deployments/testnet.json). The allowlist and the three factories are global; each offering has a token and a sale contract, and `t1-demo-4` also has a distributor and a holdings distributor. `l8-demo-1` and `l8-demo-2` were created through the factories on 2026-12-04, each with a token, a sale contract and both distributors; their addresses, salts and creation transactions are in the manifest. `t1-demo-4` and `t1-demo-5` are the demonstration's offerings; `l2-demo-3` is L2's, whose sale address was never deployed. The allowlist and the four contracts of `t1-demo-4` and `t1-demo-5` were deployed fresh on 2026-10-27 from commit `e888a22`; on 2026-10-28 both sale contracts were upgraded in place to the WASM of the branch head, so `stellar contract build` of the head gives every hash below. The two sales still report `schema_version` 2: the constructor stored it under the earlier build, and the head's constant is 1; nothing else differs.
 
 | Contract | Contract ID | WASM hash | Deploy |
 |---|---|---|---|
@@ -52,10 +55,13 @@ From [`deployments/testnet.json`](deployments/testnet.json). The allowlist is gl
 | `offer-holdings-distributor` t1-demo-4 (0.2.0) | [`CCJ5MOSXNJUXANFVQS7JKYC7UCMNUDLZ7EOAPXKOU2CXQGDZV365EYGG`](https://stellar.expert/explorer/testnet/contract/CCJ5MOSXNJUXANFVQS7JKYC7UCMNUDLZ7EOAPXKOU2CXQGDZV365EYGG) | `df93ec9f7ea7b08ed57aff5bc430affc9b77100afb13d32911d9a086f7073d18` | [`86be887f…`](https://stellar.expert/explorer/testnet/tx/86be887f9ac12cd218f9d0c09aadbc237c571ea80a19bde154809fd8a27cf109), upgraded in place by [`65e15934…`](https://stellar.expert/explorer/testnet/tx/65e15934ca37cd52e219a2e8b5019c2c0febae794e0e06dc35b3f7cbcfba031c) |
 | `offer-token` t1-demo-5 (0.2.0) | [`CDSY2PJZUBY5EQCYEP2QGZE7GP3NF3IUFRQ2A7CTJLZQHN2Y7F343653`](https://stellar.expert/explorer/testnet/contract/CDSY2PJZUBY5EQCYEP2QGZE7GP3NF3IUFRQ2A7CTJLZQHN2Y7F343653) | `a209117501d643638a1b434b38a5d8bb203394bdb98daa8678e82b6e231cadd0` | [`80fccdd7…`](https://stellar.expert/explorer/testnet/tx/80fccdd77e86435110c654ce909b0613f37151f424c5bbe894472b0c160e2a32) |
 | `offer-sale` t1-demo-5 (0.2.0) | [`CAGFA4RWRBBATYCJQAE5O5GECPTOKMLDVHM4R5BR454JN6UOCIKYDFER`](https://stellar.expert/explorer/testnet/contract/CAGFA4RWRBBATYCJQAE5O5GECPTOKMLDVHM4R5BR454JN6UOCIKYDFER) | `49edfc275630882ce01e9a190a84f0f833ad3e48183ddd17ea2487463b0af6bd` (upgraded in place from `7a6d8026…`, [tx](https://stellar.expert/explorer/testnet/tx/65e74d917e0c2f7033e3289a7d19ee9aad79391e8cd461f8cb69b70f21cd9ade)) | [`4ea3f9a8…`](https://stellar.expert/explorer/testnet/tx/4ea3f9a8e90919308d15d6b63eea91eec0168a7d0abc5081e3244bdda659b1a1) |
+| `offer-factory` 0.1.0 | [`CATUZ53TYYB7GWEDL2ZYDVGUJKXFW6UUATPFLQJTGV5G7F2DOVZRBFEE`](https://stellar.expert/explorer/testnet/contract/CATUZ53TYYB7GWEDL2ZYDVGUJKXFW6UUATPFLQJTGV5G7F2DOVZRBFEE) | `12aa587212bbb3fffdf2b7842c984f896a52dfb1db11a075e5f40e56d2d31f64` (upgraded in place from `6fe76199…`, [tx](https://stellar.expert/explorer/testnet/tx/2ae8a65c6ca6b1a5565a56fd1ec95f93fad8b79b80e6a24ddf7edae289abd78e)) | [`be5f9001…`](https://stellar.expert/explorer/testnet/tx/be5f900129a7334d5720d881e54d13ceb94ee0fa8053ca64f59e58386bff76f8) |
+| `offer-distributor-factory` 0.1.0 | [`CAL5KHJIOAGD6PNJZFC5YO7LNGG3EOFNMEYKBF7UXHTM5ZLT4W67DMWZ`](https://stellar.expert/explorer/testnet/contract/CAL5KHJIOAGD6PNJZFC5YO7LNGG3EOFNMEYKBF7UXHTM5ZLT4W67DMWZ) | `0431552e4ac9beea12445e051ed38db59fb7a1e7b522b5a8c80500a6c2775529` (upgraded in place from `3970085a…`, [tx](https://stellar.expert/explorer/testnet/tx/e514005b267436825168f93cc8e848d68cb5cfa22b4b16cf9e7cf7e23941ac8e)) | [`0358fdff…`](https://stellar.expert/explorer/testnet/tx/0358fdff3efed29ecfc8d26bea14bf79ebb891afdfe568b089e6673168183862) |
+| `offer-holdings-distributor-factory` 0.1.0 | [`CARVXX3KDBHYQ6SDMCXYUVVK3CYT4HL4G32UZOH5LIJEKNCKFTCWGRJJ`](https://stellar.expert/explorer/testnet/contract/CARVXX3KDBHYQ6SDMCXYUVVK3CYT4HL4G32UZOH5LIJEKNCKFTCWGRJJ) | `fdb4c01bf4ed7addf2192959ddc44ab0ca27dfd33069cb7bd71f7b4a07bf36c1` (upgraded in place from `d53fa4f7…`, [tx](https://stellar.expert/explorer/testnet/tx/255dfb248b05cd4b3f72fc72116f8525699b859b17a36ad70a94cdc9c8475fc6)) | [`e1f6caf9…`](https://stellar.expert/explorer/testnet/tx/e1f6caf9ed6907dfd9cef63d0e056edd9b56afef1e1d10819a06cd8157524413) |
 | demo USDC (payment asset) | [`CCW4PRV5CXNVX3NBPXL5GJ4AEGRNCGQAE3TYBXXK3E6E3HPR3DTXNJGY`](https://stellar.expert/explorer/testnet/contract/CCW4PRV5CXNVX3NBPXL5GJ4AEGRNCGQAE3TYBXXK3E6E3HPR3DTXNJGY) | a Stellar Asset Contract for `USDC:GDGBRCFA…`, issued by the `bwb-testnet-usdc` identity; not Circle's | — |
 | `offer-token` l2-demo-3 (0.1.0) | [`CBX74ZZUBLYPBNMND7DWTU74I4QWUIQEJZNH2XJVBX3THZ2KDRRFMESM`](https://stellar.expert/explorer/testnet/contract/CBX74ZZUBLYPBNMND7DWTU74I4QWUIQEJZNH2XJVBX3THZ2KDRRFMESM) | `40bf9cc67d2cf9e0d2b3c238f8e5b0f3ed3dfb016998453d4ddfc0069037f385` | [`4a9856e2…`](https://stellar.expert/explorer/testnet/tx/4a9856e2587fe1cfade5a83f359a85260d70abbecb95507e5c8cae79c4888a6f) |
 
-Each token's whole supply is minted to its sale contract's precomputed address. The allowlist's admin is the `bwb-testnet-platform` identity and its only allocator is the deployer hot key; each sale contract is granted `sale` at its own deploy, signed by the allocator. The sale contracts' owner is the `bwb-testnet-treasury` identity, their pauser and upgrader the platform. Earlier allowlist instances are superseded and unused: `CASHJ3GS…WQKZYT6A` (0.6.0, the first `t1` run's; investor A had used its October room there), `CAWQW2XW…IIX3THF` (0.5.0, the first L4 run's, upgraded in place from `c60cbd64…`), `CBQLP3DC…TQQHJ26` (0.3.0, the receipt book still named `Receipts`), `CDMGBEK5…TJTH7JSD` (0.2.0, where `restore` still required the `sale` role), `CBQCDFMM…656AT6LX` (receipts numbered per sale contract, which made concurrent purchases conflict), `CAWUBAUY…ESWRBKF` (restore by period and amount, before per-purchase receipts) and `CBTU5S5V…KC42XU` (the single-role code before the audit).
+Each token's whole supply is minted to its sale contract's precomputed address. The allowlist's admin is the `bwb-testnet-platform` identity and its only allocator is the deployer hot key; each sale contract is granted `sale` at its own deploy, signed by the allocator. The sale contracts' owner is the `bwb-testnet-treasury` identity, their pauser and upgrader the platform. The three factories' owner and stored platform address are the `bwb-testnet-platform` identity, and their only deployer is the hot key; the Offer factory is the allowlist's second allocator, granted by the admin, and grants `sale` to each sale contract it creates. The factories deploy the token at `a2091175…`, the sale at `49edfc27…`, the holdings distributor at `df93ec9f…` and the distributor at `8d523b04…`. Earlier allowlist instances are superseded and unused: `CASHJ3GS…WQKZYT6A` (0.6.0, the first `t1` run's; investor A had used its October room there), `CAWQW2XW…IIX3THF` (0.5.0, the first L4 run's, upgraded in place from `c60cbd64…`), `CBQLP3DC…TQQHJ26` (0.3.0, the receipt book still named `Receipts`), `CDMGBEK5…TJTH7JSD` (0.2.0, where `restore` still required the `sale` role), `CBQCDFMM…656AT6LX` (receipts numbered per sale contract, which made concurrent purchases conflict), `CAWUBAUY…ESWRBKF` (restore by period and amount, before per-purchase receipts) and `CBTU5S5V…KC42XU` (the single-role code before the audit).
 
 Superseded offerings, kept in the manifest: `t1-demo-1` and `t1-demo-3`, the first `t1` run on 2026-10-26, with sale contracts from `a0a9dd8` (`offer-sale` 0.1.0, the accounting still stored as `Totals`, so they cannot be upgraded to 0.2.0); `t1-demo-1` stays in Closing, its stage 2 never run. `l4-demo-1` and `l4-demo-2`, the first L4 run on 2026-10-22, with the 0.5.0 allowlist and sale contracts from before the audit rounds (`7367f872…`); `l4-demo-1` stays in Closing, its stage 2 never run. The offering id `t1-demo-2` is taken on testnet by an L2-era token (`CAWMEO3F…O4TSENQT`, older code), so the failure path runs on `t1-demo-3`; the sale contract deployed at `t1-demo-2`'s address (`CA23WY2X…FP2AWSAL`) points at that token, was never activated and is unused. Neither is in the manifest.
 
@@ -138,6 +144,24 @@ The distributor was first deployed as 0.1.0 (`897653d7…`, from `d38e615`) and 
 
 Each run deposits 880 USDC and pays 330 to investor A and 550 to investor B; the distributor ends holding what it held before, nothing. Two earlier runs against 0.1.0 did the same.
 
+### L8 demonstration
+
+`scripts/deploy-factories.sh` set the factories up on 2026-12-04: it uploaded the four WASMs, deployed the three factories, had the allowlist's admin grant `allocator` to the Offer factory, and had the owner add the hot key as deployer on each. `scripts/demo-offer-factory.sh` then creates a whole offering through them and checks every read itself. The rejected creation is submitted anyway, as in the L4 demonstration. Run on 2026-12-04 for `l8-demo-1`:
+
+| Step | What | Transaction |
+|---|---|---|
+| 1 | Authorization: investor A, not a deployer, tries to create the offering (6500 NotDeployer) | [`c0d4f5e1…`](https://stellar.expert/explorer/testnet/tx/c0d4f5e187397006d930523fe9a2dabb1390d44b984bfe848dcdcc429336f866) |
+| 2 | The hot key creates the token and the sale contract in one transaction: supply minted to the sale, `sale` granted, sale activated | [`621bfa10…`](https://stellar.expert/explorer/testnet/tx/621bfa104b9c5d994f71e10bf2a0e190812503696d8469c231bc7d589f7fb255) |
+| 3 | The reads: the call returned the addresses `offer_addresses` gave before it; the sale holds the whole supply of 1,000; the token's admin is the treasury and its upgrader the platform; the sale is Active, its owner the treasury and its pauser the platform; it holds the allowlist's `sale` role | simulated reads |
+| 4 | The same call again: the salt is used, the simulation refuses it and nothing is sent | simulation only |
+| 5 | The hot key allows investor A 1,000 USDC; A buys 10 tokens from the new sale | [`33b07138…`](https://stellar.expert/explorer/testnet/tx/33b07138941a4023b4383759d5e7faa355dab0b435c43cefe70cf64783ae0ac9), [`ad0a6865…`](https://stellar.expert/explorer/testnet/tx/ad0a6865ece1d140a77ae3d92d4c0c1990759cb0a6a48694414df06d94b181a4) |
+| 6 | The hot key creates the offering's distributor, owned by the treasury, through its factory | [`7190b989…`](https://stellar.expert/explorer/testnet/tx/7190b9892d2692949ecabbf15e513b1b8a154cb01a4b6de71ee74ea59a8c0674) |
+| 7 | The hot key creates the offering's holdings distributor, owned by `bwb-testnet-issuer` and tied to the new token, through its factory | [`94d52389…`](https://stellar.expert/explorer/testnet/tx/94d52389ae4f64823eebf3a847c1a883510e68c5b2d84364fac8715c10dd7c15) |
+
+A second run created `l8-demo-2` the same way. The first creation was charged 37.26 XLM and the second 1.25 XLM: the first paid the rent that extends the token's and the sale's code entries to their maximum lifetime.
+
+On the same day the three factories were upgraded in place by their owner to the code after the review round (`set_wasm_hash` refuses an unknown name with 6502), and the demo ran again against it as `l8-demo-4`. On 2026-12-07 the Offer factory was upgraded once more, after a module rename that changed its WASM hash and nothing else, and the demo ran as `l8-demo-5`.
+
 ## Build and test
 
 Rust toolchain, target and components are pinned in `rust-toolchain.toml`;
@@ -148,17 +172,46 @@ soroban-sdk's spec-shaking feature, which only builds through the CLI.
 ```bash
 rustup show                     # installs the pinned toolchain and wasm32v1-none
 cargo fmt --all -- --check
-scripts/test.sh                 # builds the upgrade fixtures, then cargo test --workspace
+scripts/test.sh                 # builds the fixtures, then cargo test --workspace
 cargo clippy --all-targets --workspace -- -D warnings
 stellar contract build          # WASM to target/wasm32v1-none/release/
 ```
 
 CI runs exactly these four commands on every pull request. Run the tests through
-`scripts/test.sh`: the upgrade tests of the five contracts swap to second
-WASMs that only the Stellar CLI builds. A plain `cargo test` before that fails
-one test per crate with a hint saying so.
+`scripts/test.sh`: the upgrade tests of the five contracts and the three
+factories swap to second WASMs, and the factories' tests deploy the real token,
+sale and distributors from their WASMs, all of which only the Stellar CLI
+builds. The script builds them into `target/fixtures/` first. A plain
+`cargo test` before that fails one test per crate with a hint saying so.
 
 ## Deploy
+
+Offerings are created through the factories. Set them up once per network,
+then create each offering with one call to the Offer factory and each
+distributor with one call to its factory:
+
+```bash
+NETWORK=testnet scripts/deploy-factories.sh   # uploads, deploys the three factories, grants allocator, adds the deployer
+stellar contract invoke --network testnet --source bwb-testnet-deployer --id <offer-factory> -- create_offer \
+  --salt <sha256("bwb:<offering-id>:offer")> --treasury G... \
+  --metadata '{"name":"...","symbol":"...","offer_uri":"ipfs://..."}' --supply 1000 \
+  --config '{"price":"100000000","cooling_off_secs":432000,"min_success_percent":75}' --caller <hot key>
+stellar contract invoke --network testnet --source bwb-testnet-deployer --id <offer-distributor-factory> -- create \
+  --salt <sha256("bwb:<offering-id>:distributor")> --owner G... --caller <hot key>
+stellar contract invoke --network testnet --source bwb-testnet-deployer --id <offer-holdings-distributor-factory> -- create \
+  --salt <sha256("bwb:<offering-id>:holdings_distributor")> --owner G... --token C... --caller <hot key>
+```
+
+`scripts/deploy-factories.sh` is re-runnable: a factory already in the manifest
+is not deployed again, and the role and deployer steps are skipped when a read
+shows them done. Where the owner is a multisig, it prints the last two steps to
+send through it. `scripts/lib/offering.sh` computes the salts
+(`offering_salt <offering-id> <role>`), and `create_offer`'s caller signs
+nothing but that call. `scripts/demo-offer-factory.sh` runs the whole sequence
+on testnet and records the offering in the manifest.
+
+The Tranche 1 offerings were deployed contract by contract, without the
+factories, with `scripts/deploy.sh`:
 
 ```bash
 stellar keys generate <identity> --network testnet --fund

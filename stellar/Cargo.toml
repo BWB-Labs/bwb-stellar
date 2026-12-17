@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "contracts/factory-core",
     "contracts/offer-token",
     "contracts/offer-token/upgrade-fixture",
     "contracts/offer-allowlist",
@@ -11,6 +12,12 @@ members = [
     "contracts/offer-distributor/upgrade-fixture",
     "contracts/offer-holdings-distributor",
     "contracts/offer-holdings-distributor/upgrade-fixture",
+    "contracts/offer-factory",
+    "contracts/offer-factory/upgrade-fixture",
+    "contracts/offer-distributor-factory",
+    "contracts/offer-distributor-factory/upgrade-fixture",
+    "contracts/offer-holdings-distributor-factory",
+    "contracts/offer-holdings-distributor-factory/upgrade-fixture",
 ]
 
 [workspace.package]

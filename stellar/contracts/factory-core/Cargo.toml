@@ -1,0 +1,19 @@
+[package]
+name = "factory-core"
+version = "0.1.0"
+description = "What every BWB factory shares: the owner, the deployers, the WASM hashes and the Factory trait. A library, never deployed on its own."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["lib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+stellar-contract-utils = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
