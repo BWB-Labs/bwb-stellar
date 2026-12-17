@@ -29,6 +29,9 @@ export const SALE_REFUSAL = {
   UNEXPECTED_RESPONSE: 'unexpectedResponse',
   UNREADABLE_TRANSACTION: 'unreadableTransaction',
   PURCHASE_NOT_FOUND: 'purchaseNotFound',
+  COOLING_OFF_CLOSED: 'coolingOffClosed',
+  NOTHING_RESERVED: 'nothingReserved',
+  SALE_DECIDED: 'saleDecided',
   CONTRACT_REFUSED: 'contractRefused',
 } as const
 
@@ -88,6 +91,16 @@ export type Investment = {
   refundableUntil: number
 }
 
+export type PreparedRefund = {
+  chainId: StellarChainId
+  buyer: string
+  entry: string
+  entryHash: string
+  expirationLedger: number
+}
+
+export type AuthorizedRefund = AuthorizedPurchase
+
 export type SaleView = {
   state: SaleState
   finalizableAt?: number
@@ -106,4 +119,6 @@ export type Sale = {
   purchaseReceipt(settled: { buyer: string; transaction: SettledTransaction }): Result<PurchaseReceipt, SaleRefusal>
   read(): Promise<Result<SaleView, SaleRefusal>>
   investments(holder: { buyer: string }): Promise<Result<Array<Investment>, SaleRefusal>>
+  coolingOffRefund(refund: { buyer: string }): Promise<Result<PreparedRefund, SaleRefusal>>
+  authorizeRefund(signed: { prepared: PreparedRefund; signature: string }): Promise<Result<AuthorizedRefund, SaleRefusal>>
 }

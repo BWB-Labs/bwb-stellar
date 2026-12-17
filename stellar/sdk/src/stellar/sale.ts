@@ -43,7 +43,10 @@ const CONTRACT_REFUSALS: Record<string, SaleRefusalCode> = {
   6201: SALE_REFUSAL.SALE_NOT_ACTIVE,
   6206: SALE_REFUSAL.NOT_WHOLE_QUOTAS,
   6207: SALE_REFUSAL.EXCEEDS_SUPPLY,
+  6212: SALE_REFUSAL.COOLING_OFF_CLOSED,
+  6213: SALE_REFUSAL.NOTHING_RESERVED,
   6220: SALE_REFUSAL.TOO_MANY_PURCHASES,
+  6225: SALE_REFUSAL.SALE_DECIDED,
   6228: SALE_REFUSAL.BELOW_MINIMUM,
 }
 
@@ -96,14 +99,17 @@ function coversPurchase(
   )
 }
 
-function coversClose({ rootInvocation }: xdr.SorobanAuthorizationEntry, { sale, treasury }: { sale: string; treasury: string }) {
+function coversCall(
+  { rootInvocation }: xdr.SorobanAuthorizationEntry,
+  { sale, method, account }: { sale: string; method: string; account: string },
+) {
   const root = contractCallOf(rootInvocation)
   return (
     rootInvocation.subInvocations.length === 0 &&
     root?.contract === sale &&
-    root.method === 'close' &&
+    root.method === method &&
     root.args.length === 1 &&
-    root.args[0] === treasury
+    root.args[0] === account
   )
 }
 
@@ -205,7 +211,7 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
   function closeEntryOf(entry: string, treasury: string): xdr.SorobanAuthorizationEntry | undefined {
     try {
       const unsigned = xdr.SorobanAuthorizationEntry.fromXDR(entry, 'base64')
-      return inspectAuthEntry(unsigned).address === treasury && coversClose(unsigned, { sale: address, treasury })
+      return inspectAuthEntry(unsigned).address === treasury && coversCall(unsigned, { sale: address, method: 'close', account: treasury })
         ? unsigned
         : undefined
     } catch {
@@ -231,6 +237,10 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
       args: [scv.address(buyer), scv.i128(amount)],
       auth,
     })
+  }
+
+  function refundOperation(account: string, auth: Array<xdr.SorobanAuthorizationEntry>) {
+    return Operation.invokeContractFunction({ contract: address, function: 'cooling_off_refund', args: [scv.address(account)], auth })
   }
 
   async function onChain<T>(call: (server: Server) => Promise<Result<T, SaleRefusal>>): Promise<Result<T, SaleRefusal>> {
@@ -291,7 +301,7 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
           expirationLedgerFor(server, validUntil),
           requestedEntry(server, closeOperation(treasury, []), {
             signer: treasury,
-            covers: (entry) => coversClose(entry, { sale: address, treasury }),
+            covers: (entry) => coversCall(entry, { sale: address, method: 'close', account: treasury }),
           }),
         ])
         if (!expiration.success) return expiration
@@ -391,6 +401,40 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
           ? refused(SALE_REFUSAL.UNEXPECTED_RESPONSE, `${address} did not answer like a sale`)
           : succeed(investments, `Investments of ${buyer} read from the chain`)
       })
+    },
+
+    coolingOffRefund: async ({ buyer }) => {
+      if (!StrKey.isValidEd25519PublicKey(buyer)) {
+        return refused(SALE_REFUSAL.INVALID_BUYER, `${buyer} is not an account address`)
+      }
+      return onChain(async (server) => {
+        const requested = await requestedEntry(server, refundOperation(buyer, []), {
+          signer: buyer,
+          covers: (entry) => coversCall(entry, { sale: address, method: 'cooling_off_refund', account: buyer }),
+        })
+        if (!requested.success) return requested
+        const { entry, latestLedger } = requested.data
+        return succeed(
+          { chainId, buyer, ...signable(entry, latestLedger + ENTRY_LIFETIME_LEDGERS) },
+          'Refund prepared for the buyer to sign',
+        )
+      })
+    },
+
+    async authorizeRefund({ prepared: { buyer, entry, expirationLedger }, signature }) {
+      let signed: xdr.SorobanAuthorizationEntry
+      try {
+        signed = await authorizeEntry(
+          xdr.SorobanAuthorizationEntry.fromXDR(entry, 'base64'),
+          async () => ({ signature: fromHex(signature), publicKey: buyer }),
+          expirationLedger,
+          passphrase,
+          buyer,
+        )
+      } catch (error) {
+        return refused(SALE_REFUSAL.SIGNATURE_MISMATCH, `The signature is not of the entry: ${String(error)}`)
+      }
+      return onChain((server) => authorized(server, refundOperation(buyer, [signed]), expirationLedger))
     },
   }
 }
