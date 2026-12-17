@@ -7,6 +7,10 @@ export const BRIDGE_REFUSAL = {
   TRUSTLINE_MISSING: 'trustlineMissing',
   INVALID_RECIPIENT: 'invalidRecipient',
   ALREADY_DELIVERED: 'alreadyDelivered',
+  CHAIN_NOT_SUPPORTED: 'chainNotSupported',
+  CHAIN_UNAVAILABLE: 'chainUnavailable',
+  PROVIDER_UNAVAILABLE: 'providerUnavailable',
+  UNREADABLE_TRANSACTION: 'unreadableTransaction',
 } as const
 
 export type BridgeRefusalCode = (typeof BRIDGE_REFUSAL)[keyof typeof BRIDGE_REFUSAL]
