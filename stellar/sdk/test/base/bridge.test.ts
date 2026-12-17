@@ -228,20 +228,21 @@ describe('authorizeSend', () => {
     return sent.data
   }
 
-  it('returns the batch to submit as one user operation, with its one signature', async () => {
+  it('returns the batch and its one signature as the one submission', async () => {
     const send = await prepared()
 
-    expect(await bridge().authorizeSend({ prepared: send, signatures: [SIGNATURE] })).toEqual({
-      success: true,
-      data: { chainId: CHAIN_ID.BASE_TESTNET, submissions: [send.toSign[0]?.payload] },
-      message: expect.any(String),
-    })
+    const authorized = await bridge().authorizeSend({ prepared: send, signatures: [SIGNATURE] })
+
+    if (!authorized.success) throw new Error(authorized.message)
+    const [submission] = authorized.data.submissions
+    expect(authorized.data.submissions).toHaveLength(1)
+    expect(decodeAbiParameters([{ type: 'bytes' }, { type: 'bytes' }], hex(submission ?? '0x'))).toEqual([send.toSign[0]?.payload, SIGNATURE])
   })
 
   it.each([
     ['no signature', []],
     ['two signatures', [SIGNATURE, SIGNATURE]],
-    ['a signature that is not 65 bytes', ['0x1234']],
+    ['a signature that is not hex', ['signed']],
   ])('refuses %s', async (_, signatures) => {
     expect(await bridge().authorizeSend({ prepared: await prepared(), signatures })).toMatchObject({
       success: false,
@@ -256,6 +257,15 @@ describe('authorizeSend', () => {
       success: false,
       error: { code: BRIDGE_REFUSAL.ENTRY_EXPIRED },
     })
+  })
+
+  it('refuses a burn that does not go to CctpForwarder', async () => {
+    const send = await prepared()
+    const payload = batchWithBurn({ mintRecipient: hex(`0x${'00'.repeat(12)}${HOLDER.slice(2)}`) })
+
+    expect(
+      await bridge().authorizeSend({ prepared: { ...send, toSign: [{ payload, hash: '0x' }] }, signatures: [SIGNATURE] }),
+    ).toMatchObject({ success: false, error: { code: BRIDGE_REFUSAL.INVALID_RECIPIENT } })
   })
 
   it('refuses a batch this strategy did not prepare', async () => {

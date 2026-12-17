@@ -6,6 +6,7 @@ import {
   decodeFunctionData,
   encodeAbiParameters,
   encodeFunctionData,
+  hexToString,
   isAddress,
   isAddressEqual,
   isHex,
@@ -24,7 +25,6 @@ import {
 } from 'viem'
 
 import {
-  ATTESTATION_STATUS,
   BRIDGE_REFUSAL,
   type Attestation,
   type Bridge,
@@ -36,6 +36,7 @@ import {
   type SettledSide,
   type TokenAmount,
 } from '../bridge.js'
+import { CCTP_DOMAIN, IRIS_HOST, readAttestation, type IrisHost } from '../cctp.js'
 import { CHAIN_ID, type ChainId } from '../chains.js'
 import { refuse, succeed, type Result, type ResultError } from '../result.js'
 
@@ -56,26 +57,27 @@ const FINALITY_THRESHOLD = {
   [BRIDGE_SPEED.STANDARD]: 2000,
 } as const satisfies Record<BridgeSpeed, number>
 
-const BASE_DOMAIN = 6
-const STELLAR_DOMAIN = 27
 const USDC_DECIMALS = 6
 const BASIS_POINTS = 10_000n
 const SEND_LIFETIME_MS = 30 * 60_000
-const SIGNATURE = /^0x[0-9a-fA-F]{130}$/
+const SUBMISSION = [
+  { name: 'batch', type: 'bytes' },
+  { name: 'signature', type: 'bytes' },
+] as const
 
 const CCTP = {
   [CHAIN_ID.BASE_TESTNET]: {
     usdc: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
     tokenMessenger: '0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA',
     messageTransmitter: '0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275',
-    circle: 'https://iris-api-sandbox.circle.com',
+    circle: IRIS_HOST.SANDBOX,
     stellar: { chainId: CHAIN_ID.STELLAR_TESTNET, forwarder: 'CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ' },
   },
   [CHAIN_ID.BASE_MAINNET]: {
     usdc: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913',
     tokenMessenger: '0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d',
     messageTransmitter: '0x81D40F21F12A8F0E3252Bccb954D722d4c464B64',
-    circle: 'https://iris-api.circle.com',
+    circle: IRIS_HOST.PRODUCTION,
     stellar: { chainId: CHAIN_ID.STELLAR_MAINNET, forwarder: 'CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T' },
   },
 } as const satisfies Record<
@@ -84,7 +86,7 @@ const CCTP = {
     usdc: Address
     tokenMessenger: Address
     messageTransmitter: Address
-    circle: string
+    circle: IrisHost
     stellar: { chainId: ChainId; forwarder: string }
   }
 >
@@ -149,10 +151,10 @@ function covers(allowance: TokenAmount, amount: bigint): boolean {
   return allowance.units * 10n ** BigInt(USDC_DECIMALS) >= amount * 10n ** BigInt(allowance.decimals)
 }
 
-async function readCircle(url: string): Promise<{ status: number; body: unknown } | undefined> {
+async function readCircle(url: string): Promise<unknown> {
   try {
     const response = await fetch(url)
-    return { status: response.status, body: response.ok ? await response.json() : undefined }
+    return response.ok ? await response.json() : undefined
   } catch {
     return undefined
   }
@@ -162,14 +164,14 @@ async function fastTerms(chainId: BaseChainId): Promise<Result<{ allowance: Toke
   const { circle } = CCTP[chainId]
   const [allowanceRead, feesRead] = await Promise.all([
     readCircle(`${circle}/v2/fastBurn/USDC/allowance`),
-    readCircle(`${circle}/v2/burn/USDC/fees/${BASE_DOMAIN}/${STELLAR_DOMAIN}`),
+    readCircle(`${circle}/v2/burn/USDC/fees/${CCTP_DOMAIN.BASE}/${CCTP_DOMAIN.STELLAR}`),
   ])
-  const allowanceBody = allowanceRead?.body
+  const allowanceBody = allowanceRead
   const allowance =
     typeof allowanceBody === 'object' && allowanceBody !== null && 'allowance' in allowanceBody
       ? decimalOf(allowanceBody.allowance)
       : undefined
-  const fees = feesRead?.body
+  const fees = feesRead
   const fast = Array.isArray(fees)
     ? fees.find((fee) => typeof fee === 'object' && fee !== null && fee.finalityThreshold === FINALITY_THRESHOLD.fast)
     : undefined
@@ -210,15 +212,7 @@ function burnOf(chainId: BaseChainId, payload: string) {
   }
 }
 
-export function checkSendIntoStellar({
-  chainId,
-  payload,
-  recipient,
-}: {
-  chainId: BaseChainId
-  payload: string
-  recipient: string
-}): Result<{ payload: string }, BridgeRefusal> {
+function forwardedRecipient(chainId: BaseChainId, payload: string): Result<string, BridgeRefusal> {
   const burn = burnOf(chainId, payload)
   if (burn === undefined) {
     return refused(BRIDGE_REFUSAL.UNEXPECTED_AUTHORIZATION, 'The batch does not hold exactly one call to the token messenger')
@@ -229,18 +223,37 @@ export function checkSendIntoStellar({
   }
   const forwarder = forwarderOf(chainId)
   const [, destinationDomain, mintRecipient, , destinationCaller, , , hookData] = args
+  const recipient = size(hookData) < 32 ? '' : hexToString(sliceHex(hookData, 32))
   if (
-    destinationDomain !== STELLAR_DOMAIN ||
+    destinationDomain !== CCTP_DOMAIN.STELLAR ||
     mintRecipient !== forwarder ||
     destinationCaller !== forwarder ||
+    !isStellarAddress(recipient) ||
     hookData !== forwardingHookData(recipient)
   ) {
     return refused(
       BRIDGE_REFUSAL.INVALID_RECIPIENT,
-      `The burn must go to domain ${STELLAR_DOMAIN} with CctpForwarder as recipient and destination caller, forwarding to ${recipient}`,
+      `The burn must go to domain ${CCTP_DOMAIN.STELLAR} with CctpForwarder as recipient and destination caller and hook data that only names a Stellar account`,
     )
   }
-  return succeed({ payload }, `The burn forwards to ${recipient} through CctpForwarder`)
+  return succeed(recipient, `The burn forwards to ${recipient} through CctpForwarder`)
+}
+
+export function checkSendIntoStellar({
+  chainId,
+  payload,
+  recipient,
+}: {
+  chainId: BaseChainId
+  payload: string
+  recipient: string
+}): Result<{ payload: string }, BridgeRefusal> {
+  const forwarded = forwardedRecipient(chainId, payload)
+  if (!forwarded.success) return forwarded
+  if (forwarded.data !== recipient) {
+    return refused(BRIDGE_REFUSAL.INVALID_RECIPIENT, `The burn forwards to ${forwarded.data}, not ${recipient}`)
+  }
+  return succeed({ payload }, forwarded.message)
 }
 
 function messageNonce(message: string): { destinationDomain: number; nonce: Hex } | undefined {
@@ -302,7 +315,7 @@ export function baseBridge({ chainId, client }: { chainId: BaseChainId; client: 
           callData: encodeFunctionData({
             abi: CCTP_ABI,
             functionName: 'depositForBurnWithHook',
-            args: [amount, STELLAR_DOMAIN, forwarder, usdc, forwarder, maxFee, FINALITY_THRESHOLD[speed], forwardingHookData(recipient)],
+            args: [amount, CCTP_DOMAIN.STELLAR, forwarder, usdc, forwarder, maxFee, FINALITY_THRESHOLD[speed], forwardingHookData(recipient)],
           }),
         },
       ])
@@ -314,41 +327,28 @@ export function baseBridge({ chainId, client }: { chainId: BaseChainId; client: 
 
     async authorizeSend({ prepared, signatures }): Promise<Result<AuthorizedSend, BridgeRefusal>> {
       const [batch, ...others] = prepared.toSign
-      if (prepared.chainId !== chainId || batch === undefined || others.length > 0 || burnOf(chainId, batch.payload) === undefined) {
-        return refused(BRIDGE_REFUSAL.UNEXPECTED_AUTHORIZATION, `The prepared send is not one burn batch on ${chainId}`)
+      if (prepared.chainId !== chainId || batch === undefined || others.length > 0) {
+        return refused(BRIDGE_REFUSAL.UNEXPECTED_AUTHORIZATION, `The prepared send is not one batch on ${chainId}`)
       }
+      const forwarded = forwardedRecipient(chainId, batch.payload)
+      if (!forwarded.success) return forwarded
       const [signature, ...extra] = signatures
-      if (signature === undefined || extra.length > 0 || !SIGNATURE.test(signature)) {
+      if (signature === undefined || extra.length > 0 || !isHex(signature) || signature === '0x' || !isHex(batch.payload)) {
         return refused(BRIDGE_REFUSAL.SIGNATURE_MISMATCH, 'A send from Base takes one signature, over its user operation')
       }
       if (Date.now() >= prepared.expiresAt) {
         return refused(BRIDGE_REFUSAL.ENTRY_EXPIRED, 'The send expired; prepare it again')
       }
-      return succeed({ chainId, submissions: [batch.payload] }, `The batch on ${chainId} is ready for its user operation`)
+      const submission = encodeAbiParameters(SUBMISSION, [batch.payload, signature])
+      return succeed({ chainId, submissions: [submission] }, `The batch on ${chainId} is ready for its user operation`)
     },
 
     async attestation(source): Promise<Result<Attestation, BridgeRefusal>> {
       if (source.chainId !== chainId) {
         return elsewhere(source)
       }
-      const read = await readCircle(`${circle}/v2/messages/${BASE_DOMAIN}?transactionHash=${source.transactionHash}`)
-      if (read?.status === 404) {
-        return succeed({ status: ATTESTATION_STATUS.PENDING }, `Circle has not seen ${source.transactionHash} yet`)
-      }
-      const body = read?.body
-      const messages = typeof body === 'object' && body !== null && 'messages' in body ? body.messages : undefined
-      if (!Array.isArray(messages)) {
-        return refused(BRIDGE_REFUSAL.PROVIDER_UNAVAILABLE, `Circle did not answer for ${source.transactionHash}`)
-      }
-      if (messages.length !== 1) {
-        return refused(BRIDGE_REFUSAL.UNEXPECTED_RESPONSE, `${source.transactionHash} holds ${messages.length} messages, not one`)
-      }
-      const [{ status, message, attestation }] = messages
       // shortcut: never reports an expired Fast attestation, since its expiration is a Stellar ledger; read it on the Stellar side once a delivery is refused as expired
-      if (status !== 'complete' || !isHex(message) || message === '0x' || !isHex(attestation)) {
-        return succeed({ status: ATTESTATION_STATUS.PENDING }, `Circle is still attesting ${source.transactionHash}`)
-      }
-      return succeed({ status: ATTESTATION_STATUS.READY, message, attestation }, `Circle attested ${source.transactionHash}`)
+      return readAttestation({ host: circle, sourceDomain: CCTP_DOMAIN.BASE, transactionHash: source.transactionHash })
     },
 
     async receive({ message, attestation }): Promise<Result<PreparedDelivery, BridgeRefusal>> {
@@ -356,7 +356,7 @@ export function baseBridge({ chainId, client }: { chainId: BaseChainId; client: 
       if (header === undefined || !isHex(message) || !isHex(attestation)) {
         return refused(BRIDGE_REFUSAL.UNEXPECTED_RESPONSE, 'The message or the attestation is not a CCTP message')
       }
-      if (header.destinationDomain !== BASE_DOMAIN) {
+      if (header.destinationDomain !== CCTP_DOMAIN.BASE) {
         return refused(BRIDGE_REFUSAL.CHAIN_MISMATCH, `The message goes to domain ${header.destinationDomain}, not Base`)
       }
       let used: bigint
