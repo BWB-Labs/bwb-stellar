@@ -18,6 +18,7 @@ import {
   type AuthorizedPurchase,
   type Investment,
   type PurchaseReceipt,
+  type RefundReceipt,
   type Sale,
   type SaleRefusal,
   type SaleRefusalCode,
@@ -32,6 +33,9 @@ import { readSignerSet } from './treasury.js'
 const SIMULATION_SOURCE = StrKey.encodeEd25519PublicKey(new Uint8Array(32))
 const ENTRY_LIFETIME_LEDGERS = 360
 const PURCHASED_EVENT = 'purchased'
+const REFUNDED_EVENT = 'refunded'
+const RESTORE_SKIPPED_EVENT = 'restore_skipped'
+const COOLING_OFF_REASON = 'cooling_off'
 
 const CONTRACT_REFUSALS: Record<string, SaleRefusalCode> = {
   10: SALE_REFUSAL.INSUFFICIENT_BALANCE,
@@ -155,14 +159,29 @@ function eventsOf(resultMeta: string): Array<xdr.ContractEvent> | undefined {
   }
 }
 
-function purchaseIn(event: xdr.ContractEvent, sale: string, buyer: string): PurchaseReceipt | undefined {
+function buyerEventData(event: xdr.ContractEvent, { sale, buyer, name }: { sale: string; buyer: string; name: string }) {
   if (event.contractId === null) return undefined
   if (Address.fromScAddress(xdr.ScAddress.scAddressTypeContract(event.contractId)).toString() !== sale) return undefined
   const { topics, data } = event.body.v0
-  const [name, investor] = topics.map((topic) => scValToNative(topic))
-  if (name !== PURCHASED_EVENT || investor !== buyer) return undefined
-  const { tokens, paid } = scValToNative(data)
+  const [eventName, investor] = topics.map((topic) => scValToNative(topic))
+  return eventName === name && investor === buyer ? scValToNative(data) : undefined
+}
+
+function purchaseIn(event: xdr.ContractEvent, sale: string, buyer: string): PurchaseReceipt | undefined {
+  const { tokens, paid } = buyerEventData(event, { sale, buyer, name: PURCHASED_EVENT }) ?? {}
   return typeof tokens === 'bigint' && typeof paid === 'bigint' ? { quotas: tokens, paid } : undefined
+}
+
+function refundIn(event: xdr.ContractEvent, sale: string, buyer: string): Omit<RefundReceipt, 'chargedReceipts'> | undefined {
+  const { tokens, paid, reason } = buyerEventData(event, { sale, buyer, name: REFUNDED_EVENT }) ?? {}
+  return reason === COOLING_OFF_REASON && typeof tokens === 'bigint' && typeof paid === 'bigint'
+    ? { quotas: tokens, paid }
+    : undefined
+}
+
+function skippedReceiptsIn(event: xdr.ContractEvent, sale: string, buyer: string): Array<number> {
+  const { receipts } = buyerEventData(event, { sale, buyer, name: RESTORE_SKIPPED_EVENT }) ?? {}
+  return Array.isArray(receipts) ? receipts.filter((receipt) => typeof receipt === 'number') : []
 }
 
 export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: string): Sale {
@@ -373,6 +392,15 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
       return purchase === undefined
         ? refused(SALE_REFUSAL.PURCHASE_NOT_FOUND, `No purchase by ${buyer} in this transaction`)
         : succeed(purchase, 'Purchase read from its event')
+    },
+
+    refundReceipt({ buyer, transaction }) {
+      const events = eventsOf(transaction.resultMeta)
+      if (events === undefined) return refused(SALE_REFUSAL.UNREADABLE_TRANSACTION, 'The settled transaction could not be read')
+      const refund = events.map((event) => refundIn(event, address, buyer)).find((found) => found !== undefined)
+      if (refund === undefined) return refused(SALE_REFUSAL.REFUND_NOT_FOUND, `No cooling-off refund to ${buyer} in this transaction`)
+      const chargedReceipts = events.flatMap((event) => skippedReceiptsIn(event, address, buyer))
+      return succeed({ ...refund, chargedReceipts }, 'Refund read from its events')
     },
 
     read: () =>

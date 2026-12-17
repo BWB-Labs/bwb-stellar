@@ -32,6 +32,7 @@ export const SALE_REFUSAL = {
   COOLING_OFF_CLOSED: 'coolingOffClosed',
   NOTHING_RESERVED: 'nothingReserved',
   SALE_DECIDED: 'saleDecided',
+  REFUND_NOT_FOUND: 'refundNotFound',
   CONTRACT_REFUSED: 'contractRefused',
 } as const
 
@@ -101,6 +102,12 @@ export type PreparedRefund = {
 
 export type AuthorizedRefund = AuthorizedPurchase
 
+export type RefundReceipt = {
+  quotas: bigint
+  paid: bigint
+  chargedReceipts: Array<number>
+}
+
 export type SaleView = {
   state: SaleState
   finalizableAt?: number
@@ -121,4 +128,5 @@ export type Sale = {
   investments(holder: { buyer: string }): Promise<Result<Array<Investment>, SaleRefusal>>
   coolingOffRefund(refund: { buyer: string }): Promise<Result<PreparedRefund, SaleRefusal>>
   authorizeRefund(signed: { prepared: PreparedRefund; signature: string }): Promise<Result<AuthorizedRefund, SaleRefusal>>
+  refundReceipt(settled: { buyer: string; transaction: SettledTransaction }): Result<RefundReceipt, SaleRefusal>
 }

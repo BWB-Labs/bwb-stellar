@@ -10,6 +10,7 @@ import {
   Networks,
   scValToNative,
   SorobanDataBuilder,
+  StrKey,
   Transaction,
   xdr,
 } from '@stellar/stellar-sdk/base'
@@ -962,5 +963,90 @@ describe('authorizeRefund', () => {
     expect(
       await theSale().authorizeRefund({ prepared: refund, signature: signatureOver(refund.entryHash) }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.COOLING_OFF_CLOSED } })
+  })
+})
+
+function saleEvent(contract: string, name: string, investor: string, data: xdr.ScVal) {
+  return new xdr.ContractEvent({
+    ext: xdr.ExtensionPoint.v0(),
+    contractId: xdr.ContractId.fromXdrObject(StrKey.decodeContract(contract)),
+    type: xdr.ContractEventType.contract,
+    body: xdr.ContractEventBody.v0(new xdr.ContractEventV0({ topics: [scv.symbol(name), scv.address(investor)], data })),
+  })
+}
+
+function refunded({ contract = SALE, investor = BUYER.publicKey(), reason = 'cooling_off' } = {}) {
+  return saleEvent(
+    contract,
+    'refunded',
+    investor,
+    scv.struct({
+      paid: scv.i128(500_000_000n),
+      tokens: scv.i128(5n),
+      reason: scv.symbol(reason),
+      raised: scv.i128(0n),
+      sold_tokens: scv.i128(0n),
+    }),
+  )
+}
+
+function settledWith(events: Array<xdr.ContractEvent>) {
+  const meta = xdr.TransactionMeta.fromXDR(RECEIPT, 'base64')
+  if (meta.type !== 'v4') throw new Error('The fixture is not a v4 meta')
+  const [operation] = meta.v4.operations
+  return {
+    chainId: CHAIN_ID.STELLAR_TESTNET,
+    resultMeta: xdr.TransactionMeta.v4(
+      new xdr.TransactionMetaV4({ ...meta.v4, operations: [new xdr.OperationMetaV2({ ...operation, events })] }),
+    ).toXDR('base64'),
+  }
+}
+
+describe('refundReceipt', () => {
+  it('reads the quotas and the amount returned from the cooling-off refund event', () => {
+    expect(theSale().refundReceipt({ buyer: BUYER.publicKey(), transaction: settledWith([refunded()]) })).toMatchObject({
+      success: true,
+      data: { quotas: 5n, paid: 500_000_000n, chargedReceipts: [] },
+    })
+  })
+
+  it('names the receipts left charged when the allowlist refused the restore', () => {
+    const skipped = saleEvent(
+      SALE,
+      'restore_skipped',
+      BUYER.publicKey(),
+      scv.struct({ receipts: scv.vec([scv.u32(3), scv.u32(7)]) }),
+    )
+
+    expect(theSale().refundReceipt({ buyer: BUYER.publicKey(), transaction: settledWith([skipped, refunded()]) })).toMatchObject({
+      success: true,
+      data: { quotas: 5n, paid: 500_000_000n, chargedReceipts: [3, 7] },
+    })
+  })
+
+  it.each([
+    ['a failed-sale refund', refunded({ reason: 'failed' })],
+    ['a refund to another investor', refunded({ investor: Keypair.random().publicKey() })],
+    ['a refund another contract emitted', refunded({ contract: USDC })],
+  ])('finds no cooling-off refund in %s', (_, event) => {
+    expect(theSale().refundReceipt({ buyer: BUYER.publicKey(), transaction: settledWith([event]) })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.REFUND_NOT_FOUND },
+    })
+  })
+
+  it('finds no refund in a purchase', () => {
+    expect(
+      theSale().refundReceipt({ buyer: RECEIPT_BUYER, transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: RECEIPT } }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.REFUND_NOT_FOUND } })
+  })
+
+  it('says so when the transaction cannot be read, rather than reporting no refund', () => {
+    expect(
+      theSale().refundReceipt({
+        buyer: BUYER.publicKey(),
+        transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: 'bm90IHhkcg==' },
+      }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNREADABLE_TRANSACTION } })
   })
 })
