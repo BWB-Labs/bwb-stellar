@@ -10,12 +10,22 @@ import {
   Networks,
   scValToNative,
   SorobanDataBuilder,
+  StrKey,
   Transaction,
   xdr,
 } from '@stellar/stellar-sdk/base'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { CHAIN_ID, createBwbSdk, SALE_REFUSAL, SALE_STATE, type PreparedPurchase, type Sale, type StellarChainId } from '../../src/index.js'
+import {
+  CHAIN_ID,
+  createBwbSdk,
+  SALE_REFUSAL,
+  SALE_STATE,
+  type PreparedPurchase,
+  type PreparedRefund,
+  type Sale,
+  type StellarChainId,
+} from '../../src/index.js'
 import { connect, NETWORK, type Network } from '../../src/stellar/network.js'
 import { createRelay } from '../../src/stellar/relay.js'
 import { fromHex, keypairSigner, toHex } from '../../src/stellar/signing.js'
@@ -458,31 +468,31 @@ describe('close', () => {
   })
 })
 
-describe('authorizeClose', () => {
-  const officer = (seed: number) => Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(seed))
-  const FIRST = officer(3)
-  const SECOND = officer(9)
-  const THIRD = officer(1)
-  const OFFICERS = [FIRST, SECOND, THIRD]
+const officer = (seed: number) => Keypair.fromRawEd25519Seed(new Uint8Array(32).fill(seed))
+const FIRST = officer(3)
+const SECOND = officer(9)
+const THIRD = officer(1)
+const OFFICERS = [FIRST, SECOND, THIRD]
 
+function stubTreasury(simulation: Record<string, unknown> = simulated([])) {
+  return stubChain({
+    accounts: [
+      accountEntry(TREASURY, 1n, { thresholds: [0, 2, 2, 2], signers: OFFICERS.map((signer) => [signer.publicKey(), 1]) }),
+    ],
+    simulated: simulation,
+  })
+}
+
+function signedBy(entryHash: string, officers: Array<Keypair>) {
+  return officers.map((officer) => ({ address: officer.publicKey(), signature: signatureOver(entryHash, officer) }))
+}
+
+describe('authorizeClose', () => {
   async function preparedClose() {
     stubCloseChain(simulated([closeEntry()]))
     const closing = await theSale().close({ treasury: TREASURY, validUntil: VALID_UNTIL })
     if (!closing.success) throw new Error(closing.message)
     return closing.data
-  }
-
-  function stubTreasury(simulation: Record<string, unknown> = simulated([])) {
-    return stubChain({
-      accounts: [
-        accountEntry(TREASURY, 1n, { thresholds: [0, 2, 2, 2], signers: OFFICERS.map((signer) => [signer.publicKey(), 1]) }),
-      ],
-      simulated: simulation,
-    })
-  }
-
-  function signedBy(entryHash: string, officers: Array<Keypair>) {
-    return officers.map((officer) => ({ address: officer.publicKey(), signature: signatureOver(entryHash, officer) }))
   }
 
   it('refuses fewer officers than the treasury’s threshold, without simulating', async () => {
@@ -695,5 +705,483 @@ describe('read', () => {
     stubSimulation({ latestLedger: LATEST_LEDGER, error: 'HostError: Error(Contract, #6201)', events: [] })
 
     expect(await theSale().read()).toMatchObject({ success: false, error: { code: SALE_REFUSAL.SALE_NOT_ACTIVE } })
+  })
+})
+
+function simulatedMethod(params: unknown): { method: string; args: Array<xdr.ScVal> } {
+  if (typeof params !== 'object' || params === null || !('transaction' in params) || typeof params.transaction !== 'string') {
+    throw new Error('No transaction simulated')
+  }
+  const [operation] = new Transaction(params.transaction, Networks.TESTNET).operations
+  if (operation?.type !== 'invokeHostFunction' || operation.func.type !== 'hostFunctionTypeInvokeContract') {
+    throw new Error('No contract call simulated')
+  }
+  const { functionName, args } = operation.func.invokeContract
+  return { method: functionName.toString(), args }
+}
+
+function stubViews(answers: Record<string, xdr.ScVal>) {
+  return stubJsonRpc(({ method, params }) =>
+    method === 'getNetwork'
+      ? { passphrase: Networks.TESTNET, protocolVersion: 23 }
+      : {
+          latestLedger: LATEST_LEDGER,
+          minResourceFee: '100',
+          transactionData: new SorobanDataBuilder().build().toXDR('base64'),
+          results: [{ xdr: answers[simulatedMethod(params).method]?.toXDR('base64'), auth: [] }],
+          events: [],
+        },
+  )
+}
+
+const FIVE_DAYS = 432_000n
+const COOLING_OFF_CONFIG = scv.struct({
+  price: scv.i128(100_000_000n),
+  cooling_off_secs: scv.u64(FIVE_DAYS),
+  min_success_percent: scv.u32(75),
+})
+
+function purchaseAt(tokens: bigint, at: bigint) {
+  return scv.struct({ tokens: scv.i128(tokens), paid: scv.i128(tokens * 100_000_000n), at: scv.u64(at) })
+}
+
+function reservationOf(purchases: Array<[number, xdr.ScVal]>) {
+  return scv.struct({
+    schema: scv.u32(1),
+    tokens: scv.i128(5n),
+    paid: scv.i128(500_000_000n),
+    purchases: xdr.ScVal.scvMap(purchases.map(([receipt, purchase]) => new xdr.ScMapEntry({ key: scv.u32(receipt), val: purchase }))),
+  })
+}
+
+describe('investments', () => {
+  it('lists each live purchase with its receipt, quotas, amount paid, time and the end of its cooling-off window', async () => {
+    const requests = stubViews({
+      reservation: reservationOf([
+        [3, purchaseAt(2n, 1_793_000_000n)],
+        [7, purchaseAt(3n, 1_793_400_000n)],
+      ]),
+      config: COOLING_OFF_CONFIG,
+    })
+
+    const investments = await theSale().investments({ buyer: BUYER.publicKey() })
+
+    expect(investments).toEqual({
+      success: true,
+      data: [
+        { receipt: 3, quotas: 2n, paid: 200_000_000n, purchasedAt: 1_793_000_000_000, refundableUntil: 1_793_432_000_000 },
+        { receipt: 7, quotas: 3n, paid: 300_000_000n, purchasedAt: 1_793_400_000_000, refundableUntil: 1_793_832_000_000 },
+      ],
+      message: expect.any(String),
+    })
+    const reservationCall = requests
+      .filter(({ method }) => method === 'simulateTransaction')
+      .map(({ params }) => simulatedMethod(params))
+      .find(({ method }) => method === 'reservation')
+    expect(reservationCall?.args.map((arg) => Address.fromScVal(arg).toString())).toEqual([BUYER.publicKey()])
+  })
+
+  it('lists nothing for a buyer with nothing reserved', async () => {
+    stubViews({ reservation: xdr.ScVal.scvVoid(), config: COOLING_OFF_CONFIG })
+
+    expect(await theSale().investments({ buyer: BUYER.publicKey() })).toMatchObject({ success: true, data: [] })
+  })
+
+  it('refuses a buyer that is not an account address, without asking the chain', async () => {
+    const requests = stubViews({ reservation: xdr.ScVal.scvVoid(), config: COOLING_OFF_CONFIG })
+
+    expect(await theSale().investments({ buyer: 'GNOTANADDRESS' })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.INVALID_BUYER },
+    })
+    expect(requests).toEqual([])
+  })
+
+  it('says the response was unexpected when a purchase does not read like one', async () => {
+    stubViews({
+      reservation: reservationOf([[3, scv.struct({ tokens: scv.i128(2n) })]]),
+      config: COOLING_OFF_CONFIG,
+    })
+
+    expect(await theSale().investments({ buyer: BUYER.publicKey() })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.UNEXPECTED_RESPONSE },
+    })
+  })
+
+  it('says the response was unexpected when the address does not answer like a sale', async () => {
+    stubSimulation(simulated([]))
+
+    expect(await theSale().investments({ buyer: BUYER.publicKey() })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.UNEXPECTED_RESPONSE },
+    })
+  })
+})
+
+function refundEntry({
+  buyer = BUYER.publicKey(),
+  signer = BUYER.publicKey(),
+  method = 'cooling_off_refund',
+  subInvocations = [],
+}: { buyer?: string; signer?: string; method?: string; subInvocations?: Array<xdr.SorobanAuthorizedInvocation> } = {}) {
+  return unsignedEntry(
+    signer,
+    new xdr.SorobanAuthorizedInvocation({ function: contractCall(SALE, method, [scv.address(buyer)]), subInvocations }),
+  )
+}
+
+async function preparedRefund(): Promise<PreparedRefund> {
+  stubSimulation(simulated([refundEntry()]))
+  const refund = await theSale().coolingOffRefund({ buyer: BUYER.publicKey() })
+  if (!refund.success) throw new Error(refund.message)
+  return refund.data
+}
+
+describe('coolingOffRefund', () => {
+  it('returns the one entry covering the refund, with its hash and expiration ledger', async () => {
+    const refund = await preparedRefund()
+    const entry = xdr.SorobanAuthorizationEntry.fromXDR(refund.entry, 'base64')
+    const expectedHash = hash(buildAuthorizationEntryPreimage(entry, EXPIRATION_LEDGER, Networks.TESTNET).toXDR())
+
+    expect(refund).toEqual({
+      chainId: CHAIN_ID.STELLAR_TESTNET,
+      buyer: BUYER.publicKey(),
+      entry: refundEntry().toXDR('base64'),
+      entryHash: toHex(expectedHash),
+      expirationLedger: EXPIRATION_LEDGER,
+    })
+  })
+
+  it.each([
+    ['asks for another call', refundEntry({ method: 'refund' })],
+    ['refunds another investor', refundEntry({ buyer: Keypair.random().publicKey() })],
+    ['another address would sign', refundEntry({ signer: Keypair.random().publicKey() })],
+    [
+      'also authorizes a payment',
+      refundEntry({
+        subInvocations: [
+          new xdr.SorobanAuthorizedInvocation({
+            function: contractCall(USDC, 'transfer', [scv.address(BUYER.publicKey()), scv.address(SALE), scv.i128(AMOUNT)]),
+            subInvocations: [],
+          }),
+        ],
+      }),
+    ],
+  ])('refuses an entry that %s', async (_, entry) => {
+    stubSimulation(simulated([entry]))
+
+    expect(await theSale().coolingOffRefund({ buyer: BUYER.publicKey() })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION },
+    })
+  })
+
+  it('refuses a simulation asking for more than one entry', async () => {
+    stubSimulation(simulated([refundEntry(), refundEntry()]))
+
+    expect(await theSale().coolingOffRefund({ buyer: BUYER.publicKey() })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION },
+    })
+  })
+
+  it('refuses a buyer that is not an account address, without asking the chain', async () => {
+    const requests = stubSimulation(simulated([refundEntry()]))
+
+    expect(await theSale().coolingOffRefund({ buyer: 'GNOTANADDRESS' })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.INVALID_BUYER },
+    })
+    expect(requests).toEqual([])
+  })
+
+  it.each([
+    [6212, SALE_REFUSAL.COOLING_OFF_CLOSED],
+    [6213, SALE_REFUSAL.NOTHING_RESERVED],
+    [6225, SALE_REFUSAL.SALE_DECIDED],
+    [11, SALE_REFUSAL.BALANCE_FROZEN],
+    [13, SALE_REFUSAL.TRUSTLINE_MISSING],
+    [6229, SALE_REFUSAL.CONTRACT_REFUSED],
+  ])('names contract error %i as %s', async (contractError, code) => {
+    stubSimulation({ latestLedger: LATEST_LEDGER, error: `HostError: Error(Contract, #${contractError})`, events: [] })
+
+    expect(await theSale().coolingOffRefund({ buyer: BUYER.publicKey() })).toMatchObject({
+      success: false,
+      error: { code },
+    })
+  })
+
+  it('says the chain is unavailable when no endpoint answers', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new Error('offline'))))
+
+    expect(await theSale().coolingOffRefund({ buyer: BUYER.publicKey() })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.CHAIN_UNAVAILABLE },
+    })
+  })
+})
+
+describe('authorizeRefund', () => {
+  it('refuses a signature made by another key', async () => {
+    const refund = await preparedRefund()
+
+    expect(
+      await theSale().authorizeRefund({ prepared: refund, signature: signatureOver(refund.entryHash, Keypair.random()) }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.SIGNATURE_MISMATCH } })
+  })
+
+  it('simulates the signed refund again and returns its invocation for the relay', async () => {
+    const refund = await preparedRefund()
+    const requests = stubSimulation(simulated([]))
+
+    const authorized = await theSale().authorizeRefund({ prepared: refund, signature: signatureOver(refund.entryHash) })
+
+    if (!authorized.success) throw new Error(authorized.message)
+    const simulation = requests.find(({ method }) => method === 'simulateTransaction')
+    const [entry] = simulatedEntries(simulation?.params)
+    const invocation = xdr.Operation.fromXDR(authorized.data.invocation, 'base64')
+    const call = invocation.body.type === 'invokeHostFunction' ? invocation.body.value.hostFunction.value : undefined
+    expect(entry?.credentials.type).toBe('sorobanCredentialsAddressV2')
+    expect(call instanceof xdr.InvokeContractArgs ? call.functionName.toString() : undefined).toBe('cooling_off_refund')
+    expect(authorized.data.chainId).toBe(CHAIN_ID.STELLAR_TESTNET)
+  })
+
+  it('refuses an entry whose expiration ledger has been reached', async () => {
+    const refund = await preparedRefund()
+    stubSimulation(simulated([], EXPIRATION_LEDGER))
+
+    expect(
+      await theSale().authorizeRefund({ prepared: refund, signature: signatureOver(refund.entryHash) }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.ENTRY_EXPIRED } })
+  })
+
+  it('names the contract’s refusal of the signed refund once every window has closed', async () => {
+    const refund = await preparedRefund()
+    stubSimulation({ latestLedger: LATEST_LEDGER, error: 'HostError: Error(Contract, #6212)', events: [] })
+
+    expect(
+      await theSale().authorizeRefund({ prepared: refund, signature: signatureOver(refund.entryHash) }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.COOLING_OFF_CLOSED } })
+  })
+})
+
+const treasuryRefundEntry = (overrides: Parameters<typeof refundEntry>[0] = {}) =>
+  refundEntry({ buyer: TREASURY, signer: TREASURY, ...overrides })
+
+async function preparedTreasuryRefund() {
+  stubCloseChain(simulated([treasuryRefundEntry()]))
+  const refund = await theSale().treasuryCoolingOffRefund({ treasury: TREASURY, validUntil: VALID_UNTIL })
+  if (!refund.success) throw new Error(refund.message)
+  return refund.data
+}
+
+describe('treasuryCoolingOffRefund', () => {
+  it('returns the one entry the treasury’s officers sign, valid until the moment the caller names', async () => {
+    const refund = await preparedTreasuryRefund()
+
+    const entry = xdr.SorobanAuthorizationEntry.fromXDR(refund.entry, 'base64')
+    const expectedHash = hash(buildAuthorizationEntryPreimage(entry, EXPIRATION_LEDGER, Networks.TESTNET).toXDR())
+    expect(refund).toEqual({
+      chainId: CHAIN_ID.STELLAR_TESTNET,
+      treasury: TREASURY,
+      entry: treasuryRefundEntry().toXDR('base64'),
+      entryHash: toHex(expectedHash),
+      expirationLedger: EXPIRATION_LEDGER,
+    })
+  })
+
+  it.each([
+    ['refunds another account', treasuryRefundEntry({ buyer: Keypair.random().publicKey() })],
+    ['another address would sign', treasuryRefundEntry({ signer: Keypair.random().publicKey() })],
+    ['closes the sale', closeEntry()],
+  ])('refuses an entry that %s', async (_, entry) => {
+    stubCloseChain(simulated([entry]))
+
+    expect(await theSale().treasuryCoolingOffRefund({ treasury: TREASURY, validUntil: VALID_UNTIL })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION },
+    })
+  })
+
+  it('refuses a treasury that is not an account address, without asking the chain', async () => {
+    const requests = stubCloseChain(simulated([treasuryRefundEntry()]))
+
+    expect(await theSale().treasuryCoolingOffRefund({ treasury: SALE, validUntil: VALID_UNTIL })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.INVALID_TREASURY },
+    })
+    expect(requests).toEqual([])
+  })
+
+  it.each([
+    [6212, SALE_REFUSAL.COOLING_OFF_CLOSED],
+    [6213, SALE_REFUSAL.NOTHING_RESERVED],
+    [6225, SALE_REFUSAL.SALE_DECIDED],
+  ])('names contract error %i as %s', async (contractError, code) => {
+    stubCloseChain({ latestLedger: LATEST_LEDGER, error: `HostError: Error(Contract, #${contractError})`, events: [] })
+
+    expect(await theSale().treasuryCoolingOffRefund({ treasury: TREASURY, validUntil: VALID_UNTIL })).toMatchObject({
+      success: false,
+      error: { code },
+    })
+  })
+
+  it('refuses a moment the chain has already passed', async () => {
+    stubCloseChain(simulated([treasuryRefundEntry()]))
+
+    expect(
+      await theSale().treasuryCoolingOffRefund({ treasury: TREASURY, validUntil: LATEST_CLOSE_TIME * 1_000 }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.VALID_UNTIL_PASSED } })
+  })
+})
+
+describe('authorizeTreasuryRefund', () => {
+  it('signs the refund with the officers’ signatures in raw public key order and simulates it again', async () => {
+    const refund = await preparedTreasuryRefund()
+    const requests = stubTreasury()
+
+    const authorized = await theSale().authorizeTreasuryRefund({ prepared: refund, signatures: signedBy(refund.entryHash, OFFICERS) })
+
+    if (!authorized.success) throw new Error(authorized.message)
+    const [entry] = simulatedEntries(requests.find(({ method }) => method === 'simulateTransaction')?.params)
+    if (entry?.credentials.type !== 'sorobanCredentialsAddressV2') throw new Error('No address entry simulated')
+    const signers: Array<{ public_key: Uint8Array }> = scValToNative(entry.credentials.addressV2.signature)
+    expect(signers.map(({ public_key }) => toHex(public_key))).toEqual([THIRD, FIRST, SECOND].map((key) => toHex(key.rawPublicKey())))
+    const relayed = xdr.Operation.fromXDR(authorized.data.invocation, 'base64').body
+    if (relayed.type !== 'invokeHostFunction') throw new Error('No contract call relayed')
+    const call = relayed.invokeHostFunctionOp.hostFunction
+    expect(call.type === 'hostFunctionTypeInvokeContract' ? call.invokeContract.functionName.toString() : undefined).toBe(
+      'cooling_off_refund',
+    )
+  })
+
+  it('refuses fewer officers than the treasury’s threshold, without simulating', async () => {
+    const refund = await preparedTreasuryRefund()
+    const requests = stubTreasury()
+
+    expect(
+      await theSale().authorizeTreasuryRefund({ prepared: refund, signatures: signedBy(refund.entryHash, [FIRST]) }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.BELOW_THRESHOLD } })
+    expect(requests.map(({ method }) => method)).not.toContain('simulateTransaction')
+  })
+
+  it('refuses a prepared refund whose entry was swapped for the treasury’s close, without asking the chain', async () => {
+    const refund = await preparedTreasuryRefund()
+    const requests = stubTreasury()
+
+    expect(
+      await theSale().authorizeTreasuryRefund({
+        prepared: { ...refund, entry: closeEntry().toXDR('base64') },
+        signatures: signedBy(refund.entryHash, [FIRST, SECOND]),
+      }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION } })
+    expect(requests).toEqual([])
+  })
+
+  it('refuses a signature by someone who is not an officer', async () => {
+    const refund = await preparedTreasuryRefund()
+    stubTreasury()
+
+    expect(
+      await theSale().authorizeTreasuryRefund({
+        prepared: refund,
+        signatures: signedBy(refund.entryHash, [FIRST, SECOND, Keypair.random()]),
+      }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.SIGNATURE_MISMATCH } })
+  })
+
+  it('names the contract’s refusal of the signed refund once every window has closed', async () => {
+    const refund = await preparedTreasuryRefund()
+    stubTreasury({ latestLedger: LATEST_LEDGER, error: 'HostError: Error(Contract, #6212)', events: [] })
+
+    expect(
+      await theSale().authorizeTreasuryRefund({ prepared: refund, signatures: signedBy(refund.entryHash, [FIRST, SECOND]) }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.COOLING_OFF_CLOSED } })
+  })
+})
+
+function saleEvent(contract: string, name: string, investor: string, data: xdr.ScVal) {
+  return new xdr.ContractEvent({
+    ext: xdr.ExtensionPoint.v0(),
+    contractId: xdr.ContractId.fromXdrObject(StrKey.decodeContract(contract)),
+    type: xdr.ContractEventType.contract,
+    body: xdr.ContractEventBody.v0(new xdr.ContractEventV0({ topics: [scv.symbol(name), scv.address(investor)], data })),
+  })
+}
+
+function refunded({ contract = SALE, investor = BUYER.publicKey(), reason = 'cooling_off' } = {}) {
+  return saleEvent(
+    contract,
+    'refunded',
+    investor,
+    scv.struct({
+      paid: scv.i128(500_000_000n),
+      tokens: scv.i128(5n),
+      reason: scv.symbol(reason),
+      raised: scv.i128(0n),
+      sold_tokens: scv.i128(0n),
+    }),
+  )
+}
+
+function settledWith(events: Array<xdr.ContractEvent>) {
+  const meta = xdr.TransactionMeta.fromXDR(RECEIPT, 'base64')
+  if (meta.type !== 'v4') throw new Error('The fixture is not a v4 meta')
+  const [operation] = meta.v4.operations
+  return {
+    chainId: CHAIN_ID.STELLAR_TESTNET,
+    resultMeta: xdr.TransactionMeta.v4(
+      new xdr.TransactionMetaV4({ ...meta.v4, operations: [new xdr.OperationMetaV2({ ...operation, events })] }),
+    ).toXDR('base64'),
+  }
+}
+
+describe('refundReceipt', () => {
+  it('reads the quotas and the amount returned from the cooling-off refund event', () => {
+    expect(theSale().refundReceipt({ buyer: BUYER.publicKey(), transaction: settledWith([refunded()]) })).toMatchObject({
+      success: true,
+      data: { quotas: 5n, paid: 500_000_000n, chargedReceipts: [] },
+    })
+  })
+
+  it('names the receipts left charged when the allowlist refused the restore', () => {
+    const skipped = saleEvent(
+      SALE,
+      'restore_skipped',
+      BUYER.publicKey(),
+      scv.struct({ receipts: scv.vec([scv.u32(3), scv.u32(7)]) }),
+    )
+
+    expect(theSale().refundReceipt({ buyer: BUYER.publicKey(), transaction: settledWith([skipped, refunded()]) })).toMatchObject({
+      success: true,
+      data: { quotas: 5n, paid: 500_000_000n, chargedReceipts: [3, 7] },
+    })
+  })
+
+  it.each([
+    ['a failed-sale refund', refunded({ reason: 'failed' })],
+    ['a refund to another investor', refunded({ investor: Keypair.random().publicKey() })],
+    ['a refund another contract emitted', refunded({ contract: USDC })],
+  ])('finds no cooling-off refund in %s', (_, event) => {
+    expect(theSale().refundReceipt({ buyer: BUYER.publicKey(), transaction: settledWith([event]) })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.REFUND_NOT_FOUND },
+    })
+  })
+
+  it('finds no refund in a purchase', () => {
+    expect(
+      theSale().refundReceipt({ buyer: RECEIPT_BUYER, transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: RECEIPT } }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.REFUND_NOT_FOUND } })
+  })
+
+  it('says so when the transaction cannot be read, rather than reporting no refund', () => {
+    expect(
+      theSale().refundReceipt({
+        buyer: BUYER.publicKey(),
+        transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: 'bm90IHhkcg==' },
+      }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNREADABLE_TRANSACTION } })
   })
 })
