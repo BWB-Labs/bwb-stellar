@@ -80,6 +80,14 @@ export type PurchaseReceipt = {
   paid: bigint
 }
 
+export type Investment = {
+  receipt: number
+  quotas: bigint
+  paid: bigint
+  purchasedAt: number
+  refundableUntil: number
+}
+
 export type SaleView = {
   state: SaleState
   finalizableAt?: number
@@ -97,4 +105,5 @@ export type Sale = {
   authorizeClose(signed: { prepared: PreparedClose; signatures: Array<AddressSignature> }): Promise<Result<AuthorizedClose, SaleRefusal>>
   purchaseReceipt(settled: { buyer: string; transaction: SettledTransaction }): Result<PurchaseReceipt, SaleRefusal>
   read(): Promise<Result<SaleView, SaleRefusal>>
+  investments(holder: { buyer: string }): Promise<Result<Array<Investment>, SaleRefusal>>
 }

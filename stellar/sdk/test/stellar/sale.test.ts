@@ -697,3 +697,114 @@ describe('read', () => {
     expect(await theSale().read()).toMatchObject({ success: false, error: { code: SALE_REFUSAL.SALE_NOT_ACTIVE } })
   })
 })
+
+function simulatedMethod(params: unknown): { method: string; args: Array<xdr.ScVal> } {
+  if (typeof params !== 'object' || params === null || !('transaction' in params) || typeof params.transaction !== 'string') {
+    throw new Error('No transaction simulated')
+  }
+  const [operation] = new Transaction(params.transaction, Networks.TESTNET).operations
+  if (operation?.type !== 'invokeHostFunction' || operation.func.type !== 'hostFunctionTypeInvokeContract') {
+    throw new Error('No contract call simulated')
+  }
+  const { functionName, args } = operation.func.invokeContract
+  return { method: functionName.toString(), args }
+}
+
+function stubViews(answers: Record<string, xdr.ScVal>) {
+  return stubJsonRpc(({ method, params }) =>
+    method === 'getNetwork'
+      ? { passphrase: Networks.TESTNET, protocolVersion: 23 }
+      : {
+          latestLedger: LATEST_LEDGER,
+          minResourceFee: '100',
+          transactionData: new SorobanDataBuilder().build().toXDR('base64'),
+          results: [{ xdr: answers[simulatedMethod(params).method]?.toXDR('base64'), auth: [] }],
+          events: [],
+        },
+  )
+}
+
+const FIVE_DAYS = 432_000n
+const COOLING_OFF_CONFIG = scv.struct({
+  price: scv.i128(100_000_000n),
+  cooling_off_secs: scv.u64(FIVE_DAYS),
+  min_success_percent: scv.u32(75),
+})
+
+function purchaseAt(tokens: bigint, at: bigint) {
+  return scv.struct({ tokens: scv.i128(tokens), paid: scv.i128(tokens * 100_000_000n), at: scv.u64(at) })
+}
+
+function reservationOf(purchases: Array<[number, xdr.ScVal]>) {
+  return scv.struct({
+    schema: scv.u32(1),
+    tokens: scv.i128(5n),
+    paid: scv.i128(500_000_000n),
+    purchases: xdr.ScVal.scvMap(purchases.map(([receipt, purchase]) => new xdr.ScMapEntry({ key: scv.u32(receipt), val: purchase }))),
+  })
+}
+
+describe('investments', () => {
+  it('lists each live purchase with its receipt, quotas, amount paid, time and the end of its cooling-off window', async () => {
+    const requests = stubViews({
+      reservation: reservationOf([
+        [3, purchaseAt(2n, 1_793_000_000n)],
+        [7, purchaseAt(3n, 1_793_400_000n)],
+      ]),
+      config: COOLING_OFF_CONFIG,
+    })
+
+    const investments = await theSale().investments({ buyer: BUYER.publicKey() })
+
+    expect(investments).toEqual({
+      success: true,
+      data: [
+        { receipt: 3, quotas: 2n, paid: 200_000_000n, purchasedAt: 1_793_000_000_000, refundableUntil: 1_793_432_000_000 },
+        { receipt: 7, quotas: 3n, paid: 300_000_000n, purchasedAt: 1_793_400_000_000, refundableUntil: 1_793_832_000_000 },
+      ],
+      message: expect.any(String),
+    })
+    const reservationCall = requests
+      .filter(({ method }) => method === 'simulateTransaction')
+      .map(({ params }) => simulatedMethod(params))
+      .find(({ method }) => method === 'reservation')
+    expect(reservationCall?.args.map((arg) => Address.fromScVal(arg).toString())).toEqual([BUYER.publicKey()])
+  })
+
+  it('lists nothing for a buyer with nothing reserved', async () => {
+    stubViews({ reservation: xdr.ScVal.scvVoid(), config: COOLING_OFF_CONFIG })
+
+    expect(await theSale().investments({ buyer: BUYER.publicKey() })).toMatchObject({ success: true, data: [] })
+  })
+
+  it('refuses a buyer that is not an account address, without asking the chain', async () => {
+    const requests = stubViews({ reservation: xdr.ScVal.scvVoid(), config: COOLING_OFF_CONFIG })
+
+    expect(await theSale().investments({ buyer: 'GNOTANADDRESS' })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.INVALID_BUYER },
+    })
+    expect(requests).toEqual([])
+  })
+
+  it('says the response was unexpected when a purchase does not read like one', async () => {
+    stubViews({
+      reservation: reservationOf([[3, scv.struct({ tokens: scv.i128(2n) })]]),
+      config: COOLING_OFF_CONFIG,
+    })
+
+    expect(await theSale().investments({ buyer: BUYER.publicKey() })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.UNEXPECTED_RESPONSE },
+    })
+  })
+
+  it('says the response was unexpected when the address does not answer like a sale', async () => {
+    stubSimulation(simulated([]))
+
+    expect(await theSale().investments({ buyer: BUYER.publicKey() })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.UNEXPECTED_RESPONSE },
+    })
+  })
+})

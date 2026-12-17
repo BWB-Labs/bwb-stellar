@@ -16,6 +16,7 @@ import {
   SALE_REFUSAL,
   SALE_STATE,
   type AuthorizedPurchase,
+  type Investment,
   type PurchaseReceipt,
   type Sale,
   type SaleRefusal,
@@ -216,6 +217,13 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     return Operation.invokeContractFunction({ contract: address, function: 'close', args: [scv.address(treasury)], auth })
   }
 
+  function view(server: Server, method: string, args: Array<xdr.ScVal> = []) {
+    return simulateRead(server, passphrase, {
+      source: SIMULATION_SOURCE,
+      operation: Operation.invokeContractFunction({ contract: address, function: method, args }),
+    })
+  }
+
   function buyOperation(buyer: string, amount: bigint, auth: Array<xdr.SorobanAuthorizationEntry>) {
     return Operation.invokeContractFunction({
       contract: address,
@@ -359,23 +367,31 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
 
     read: () =>
       onChain(async (server) => {
-        const view = (method: string) =>
-          simulateRead(server, passphrase, {
-            source: SIMULATION_SOURCE,
-            operation: Operation.invokeContractFunction({ contract: address, function: method, args: [] }),
-          })
         const [state, config, accounting, contracts, finalizableAt] = await Promise.all([
-          view('state'),
-          view('config'),
-          view('accounting'),
-          view('contracts'),
-          view('finalizable_at'),
+          view(server, 'state'),
+          view(server, 'config'),
+          view(server, 'accounting'),
+          view(server, 'contracts'),
+          view(server, 'finalizable_at'),
         ])
         const sale = saleViewOf(state, config, accounting, contracts, finalizableAt)
         return sale === undefined
           ? refused(SALE_REFUSAL.UNEXPECTED_RESPONSE, `${address} did not answer like a sale`)
           : succeed(sale, 'Sale read from the chain')
       }),
+
+    investments: async ({ buyer }) => {
+      if (!StrKey.isValidEd25519PublicKey(buyer)) {
+        return refused(SALE_REFUSAL.INVALID_BUYER, `${buyer} is not an account address`)
+      }
+      return onChain(async (server) => {
+        const [reservation, config] = await Promise.all([view(server, 'reservation', [scv.address(buyer)]), view(server, 'config')])
+        const investments = investmentsOf(reservation, config)
+        return investments === undefined
+          ? refused(SALE_REFUSAL.UNEXPECTED_RESPONSE, `${address} did not answer like a sale`)
+          : succeed(investments, `Investments of ${buyer} read from the chain`)
+      })
+    },
   }
 }
 
@@ -408,4 +424,26 @@ function saleViewOf(
   }
   const terms = { state: saleState, pricePerQuota: price, supply, soldQuotas, raised, paymentAsset }
   return finalizableAt === 0n ? terms : { ...terms, finalizableAt: Number(finalizableAt) * 1_000 }
+}
+
+function investmentOf(receipt: string, purchase: unknown, window: bigint): Investment | undefined {
+  if (!isRecord(purchase)) return undefined
+  const { tokens, paid, at } = purchase
+  if (typeof tokens !== 'bigint' || typeof paid !== 'bigint' || typeof at !== 'bigint') return undefined
+  return {
+    receipt: Number(receipt),
+    quotas: tokens,
+    paid,
+    purchasedAt: Number(at) * 1_000,
+    refundableUntil: Number(at + window) * 1_000,
+  }
+}
+
+function investmentsOf(reservation: unknown, config: unknown): Array<Investment> | undefined {
+  if (!isRecord(config) || typeof config.cooling_off_secs !== 'bigint') return undefined
+  if (reservation === null) return []
+  if (!isRecord(reservation) || !isRecord(reservation.purchases)) return undefined
+  const window = config.cooling_off_secs
+  const investments = Object.entries(reservation.purchases).map(([receipt, purchase]) => investmentOf(receipt, purchase, window))
+  return investments.every((investment) => investment !== undefined) ? investments : undefined
 }
