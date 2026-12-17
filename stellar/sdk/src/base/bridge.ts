@@ -138,8 +138,11 @@ function forwardingHookData(recipient: string): Hex {
 
 function decimalOf(value: unknown): TokenAmount | undefined {
   if (typeof value !== 'number') return undefined
-  const [, whole, fraction = ''] = String(value).match(/^(\d+)(?:\.(\d+))?$/) ?? []
-  return whole === undefined ? undefined : { units: BigInt(whole + fraction), decimals: fraction.length }
+  const [, whole, fraction = '', exponent = '0'] = String(value).match(/^(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/) ?? []
+  if (whole === undefined) return undefined
+  const decimals = fraction.length - Number(exponent)
+  const digits = BigInt(whole + fraction)
+  return decimals >= 0 ? { units: digits, decimals } : { units: digits * 10n ** BigInt(-decimals), decimals: 0 }
 }
 
 function feeAt(amount: bigint, basisPoints: TokenAmount): bigint {
@@ -162,16 +165,14 @@ async function readCircle(url: string): Promise<unknown> {
 
 async function fastTerms(chainId: BaseChainId): Promise<Result<{ allowance: TokenAmount; basisPoints: TokenAmount }, BridgeRefusal>> {
   const { circle } = CCTP[chainId]
-  const [allowanceRead, feesRead] = await Promise.all([
+  const [allowanceBody, fees] = await Promise.all([
     readCircle(`${circle}/v2/fastBurn/USDC/allowance`),
     readCircle(`${circle}/v2/burn/USDC/fees/${CCTP_DOMAIN.BASE}/${CCTP_DOMAIN.STELLAR}`),
   ])
-  const allowanceBody = allowanceRead
   const allowance =
     typeof allowanceBody === 'object' && allowanceBody !== null && 'allowance' in allowanceBody
       ? decimalOf(allowanceBody.allowance)
       : undefined
-  const fees = feesRead
   const fast = Array.isArray(fees)
     ? fees.find((fee) => typeof fee === 'object' && fee !== null && fee.finalityThreshold === FINALITY_THRESHOLD.fast)
     : undefined
@@ -203,10 +204,16 @@ function batchOf(calls: Array<{ target: Address; callData: Hex }>): { payload: H
 function burnOf(chainId: BaseChainId, payload: string) {
   if (!isHex(payload)) return undefined
   try {
-    const [calls] = decodeAbiParameters(EXECUTIONS, payload)
-    const burns = calls.filter(({ target }) => isAddressEqual(target, CCTP[chainId].tokenMessenger))
-    const [burn] = burns
-    return burns.length === 1 && burn !== undefined ? decodeFunctionData({ abi: CCTP_ABI, data: burn.callData }) : undefined
+    const { usdc, tokenMessenger } = CCTP[chainId]
+    const [[allowance, burn, ...others]] = decodeAbiParameters(EXECUTIONS, payload)
+    if (allowance === undefined || burn === undefined || others.length > 0 || allowance.value !== 0n || burn.value !== 0n) return undefined
+    if (!isAddressEqual(allowance.target, usdc) || !isAddressEqual(burn.target, tokenMessenger)) return undefined
+    const approval = decodeFunctionData({ abi: CCTP_ABI, data: allowance.callData })
+    const burned = decodeFunctionData({ abi: CCTP_ABI, data: burn.callData })
+    if (approval.functionName !== 'approve' || burned.functionName !== 'depositForBurnWithHook') return undefined
+    const [spender, approved] = approval.args
+    const [amount, , , burnToken] = burned.args
+    return isAddressEqual(spender, tokenMessenger) && approved === amount && isAddressEqual(burnToken, usdc) ? burned : undefined
   } catch {
     return undefined
   }
@@ -215,14 +222,10 @@ function burnOf(chainId: BaseChainId, payload: string) {
 function forwardedRecipient(chainId: BaseChainId, payload: string): Result<string, BridgeRefusal> {
   const burn = burnOf(chainId, payload)
   if (burn === undefined) {
-    return refused(BRIDGE_REFUSAL.UNEXPECTED_AUTHORIZATION, 'The batch does not hold exactly one call to the token messenger')
-  }
-  const { functionName, args } = burn
-  if (functionName !== 'depositForBurnWithHook') {
-    return refused(BRIDGE_REFUSAL.UNEXPECTED_AUTHORIZATION, `The token messenger call is ${functionName}, not a burn with forwarding hook data`)
+    return refused(BRIDGE_REFUSAL.UNEXPECTED_AUTHORIZATION, 'The batch is not the USDC allowance followed by a burn of that amount')
   }
   const forwarder = forwarderOf(chainId)
-  const [, destinationDomain, mintRecipient, , destinationCaller, , , hookData] = args
+  const [, destinationDomain, mintRecipient, , destinationCaller, , , hookData] = burn.args
   const recipient = size(hookData) < 32 ? '' : hexToString(sliceHex(hookData, 32))
   if (
     destinationDomain !== CCTP_DOMAIN.STELLAR ||
@@ -303,6 +306,9 @@ export function baseBridge({ chainId, client }: { chainId: BaseChainId; client: 
       }
       if (!isStellarAddress(recipient)) {
         return refused(BRIDGE_REFUSAL.INVALID_RECIPIENT, `${recipient} is not a Stellar address`)
+      }
+      if (amount <= 0n || maxFee < 0n || maxFee >= amount) {
+        return refused(BRIDGE_REFUSAL.CONTRACT_REFUSED, `TokenMessengerV2 burns only a positive amount above its fee cap, not ${amount} capped at ${maxFee}`)
       }
       const quote = await quoteOf(chainId, destinationChainId, amount)
       if (!quote.success) return quote

@@ -25,6 +25,8 @@ const FAST_BURN = '0x4e4c899d26857cfb04d47372c8639b84f3eac0191a77f5f227d53705191
 const STANDARD_BURN = '0x284105a0c30051e64a3eaded176c4b3533bb12b4be8444cc607e9b26d24af2b5'
 const DELIVERY = '0xf24a80f71f4ef38927fe3a28eca50d094398e4310fc38adcf0f09ff53e51e845'
 const ABI = parseAbi([
+  'function approve(address spender, uint256 amount) returns (bool)',
+  'function transfer(address to, uint256 amount) returns (bool)',
   'function depositForBurnWithHook(uint256 amount, uint32 destinationDomain, bytes32 mintRecipient, address burnToken, bytes32 destinationCaller, uint256 maxFee, uint32 minFinalityThreshold, bytes hookData)',
   'function receiveMessage(bytes message, bytes attestation) returns (bool)',
 ])
@@ -59,13 +61,13 @@ const STELLAR_MESSAGE = fixture('stellar-burn-messages.json').messages[0]
 const FEES = fixture('fees.json')
 const FAST_ALLOWANCE = fixture('fast-allowance.json')
 
-type Circle = { allowance?: number; messages?: { status: number; body?: unknown } }
+type Circle = { allowance?: number; fees?: unknown; messages?: { status: number; body?: unknown } }
 
 function stubChains({
   circle = {},
   usedNonce = 0n,
 }: { circle?: Circle; usedNonce?: bigint } = {}): Array<string> {
-  const { allowance = FAST_ALLOWANCE.allowance, messages = { status: 200, body: FAST_MESSAGES } } = circle
+  const { allowance = FAST_ALLOWANCE.allowance, fees = FEES, messages = { status: 200, body: FAST_MESSAGES } } = circle
   const asked: Array<string> = []
   vi.stubGlobal(
     'fetch',
@@ -88,7 +90,7 @@ function stubChains({
         return Response.json({ ...FAST_ALLOWANCE, allowance })
       }
       if (url.pathname === '/v2/burn/USDC/fees/6/27') {
-        return Response.json(FEES)
+        return Response.json(fees)
       }
       return messages.body === undefined ? new Response(null, { status: messages.status }) : Response.json(messages.body, { status: messages.status })
     }),
@@ -107,16 +109,27 @@ function burnIn(payload: string) {
   return { calls, burn: decodeFunctionData({ abi: ABI, data: burn.callData }) }
 }
 
-function batchWithBurn(args: { mintRecipient?: Hex; destinationCaller?: Hex; recipient?: string; header?: string }): Hex {
-  const { mintRecipient = FORWARDER, destinationCaller = FORWARDER, recipient = RECIPIENT, header = '00'.repeat(28) } = args
+const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e'
+
+function batchWithBurn(args: {
+  mintRecipient?: Hex
+  destinationCaller?: Hex
+  recipient?: string
+  header?: string
+  extra?: Array<{ target: Hex; value: bigint; callData: Hex }>
+}): Hex {
+  const { mintRecipient = FORWARDER, destinationCaller = FORWARDER, recipient = RECIPIENT, header = '00'.repeat(28), extra = [] } = args
   const strkey = Array.from(new TextEncoder().encode(recipient), (byte) => byte.toString(16).padStart(2, '0')).join('')
   const hookData = hex(`0x${header}${recipient.length.toString(16).padStart(8, '0')}${strkey}`)
   const callData = encodeFunctionData({
     abi: ABI,
     functionName: 'depositForBurnWithHook',
-    args: [2_000_000n, 27, mintRecipient, '0x036CbD53842c5426634e7929541eC2318f3dCF7e', destinationCaller, 500n, 1000, hookData],
+    args: [2_000_000n, 27, mintRecipient, USDC, destinationCaller, 500n, 1000, hookData],
   })
-  return encodeAbiParameters(EXECUTIONS, [[{ target: TOKEN_MESSENGER, value: 0n, callData }]])
+  const approval = encodeFunctionData({ abi: ABI, functionName: 'approve', args: [TOKEN_MESSENGER, 2_000_000n] })
+  return encodeAbiParameters(EXECUTIONS, [
+    [{ target: USDC, value: 0n, callData: approval }, { target: TOKEN_MESSENGER, value: 0n, callData }, ...extra],
+  ])
 }
 
 afterEach(() => {
@@ -130,6 +143,15 @@ describe('quote', () => {
     expect(await bridge().quote({ destinationChainId: CHAIN_ID.STELLAR_TESTNET, amount: 1_000_001n })).toMatchObject({
       success: true,
       data: { speed: BRIDGE_SPEED.FAST, maxFee: 131n, expectedSeconds: 10 },
+    })
+  })
+
+  it('reads a fee Circle writes in exponent notation', async () => {
+    stubChains({ circle: { fees: [{ finalityThreshold: 1000, minimumFee: 5e-7 }] } })
+
+    expect(await bridge().quote({ destinationChainId: CHAIN_ID.STELLAR_TESTNET, amount: 2_000_000n })).toMatchObject({
+      success: true,
+      data: { speed: BRIDGE_SPEED.FAST, maxFee: 1n },
     })
   })
 
@@ -191,6 +213,17 @@ describe('send', () => {
 
     if (!sent.success) throw new Error(sent.message)
     expect(burnIn(sent.data.toSign[0]?.payload ?? '0x').burn.args[6]).toBe(2000)
+  })
+
+  it.each([
+    ['a fee cap equal to the amount', 1n, 1n],
+    ['no amount', 0n, 0n],
+  ])('refuses %s, which the token messenger would revert', async (_, amount, maxFee) => {
+    stubChains()
+
+    expect(
+      await bridge().send({ holder: HOLDER, recipient: RECIPIENT, destinationChainId: CHAIN_ID.STELLAR_TESTNET, amount, maxFee }),
+    ).toMatchObject({ success: false, error: { code: BRIDGE_REFUSAL.CONTRACT_REFUSED } })
   })
 
   it('refuses a holder that is not a Base address', async () => {
@@ -292,6 +325,14 @@ describe('checkSendIntoStellar', () => {
       success: false,
       error: { code: BRIDGE_REFUSAL.INVALID_RECIPIENT },
     })
+  })
+
+  it('refuses a batch that moves the holder\'s USDC anywhere besides the burn', () => {
+    const transfer = encodeFunctionData({ abi: ABI, functionName: 'transfer', args: [HOLDER, 1n] })
+
+    expect(
+      checkSendIntoStellar({ chainId: CHAIN_ID.BASE_TESTNET, payload: batchWithBurn({ extra: [{ target: USDC, value: 0n, callData: transfer }] }), recipient: RECIPIENT }),
+    ).toMatchObject({ success: false, error: { code: BRIDGE_REFUSAL.UNEXPECTED_AUTHORIZATION } })
   })
 
   it('refuses a payload that is not a batch of calls', () => {
