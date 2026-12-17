@@ -147,7 +147,7 @@ describe('quote', () => {
 
     expect(await bridge().quote({ destinationChainId: CHAIN_ID.STELLAR_MAINNET, amount: 1n })).toMatchObject({
       success: false,
-      error: { code: BRIDGE_REFUSAL.CHAIN_NOT_SUPPORTED },
+      error: { code: BRIDGE_REFUSAL.DESTINATION_NOT_SUPPORTED },
     })
   })
 
@@ -193,6 +193,14 @@ describe('send', () => {
     expect(burnIn(sent.data.toSign[0]?.payload ?? '0x').burn.args[6]).toBe(2000)
   })
 
+  it('refuses a holder that is not a Base address', async () => {
+    stubChains()
+
+    expect(
+      await bridge().send({ holder: RECIPIENT, recipient: RECIPIENT, destinationChainId: CHAIN_ID.STELLAR_TESTNET, amount: 2_000_000n, maxFee: 500n }),
+    ).toMatchObject({ success: false, error: { code: BRIDGE_REFUSAL.INVALID_HOLDER } })
+  })
+
   it('refuses a recipient that is not a Stellar address', async () => {
     stubChains()
 
@@ -206,7 +214,56 @@ describe('send', () => {
 
     expect(
       await bridge().send({ holder: HOLDER, recipient: RECIPIENT, destinationChainId: CHAIN_ID.BASE_TESTNET, amount: 2_000_000n, maxFee: 500n }),
-    ).toMatchObject({ success: false, error: { code: BRIDGE_REFUSAL.CHAIN_NOT_SUPPORTED } })
+    ).toMatchObject({ success: false, error: { code: BRIDGE_REFUSAL.DESTINATION_NOT_SUPPORTED } })
+  })
+})
+
+describe('authorizeSend', () => {
+  const SIGNATURE = `0x${'11'.repeat(65)}`
+
+  async function prepared() {
+    stubChains()
+    const sent = await bridge().send({ holder: HOLDER, recipient: RECIPIENT, destinationChainId: CHAIN_ID.STELLAR_TESTNET, amount: 2_000_000n, maxFee: 500n })
+    if (!sent.success) throw new Error(sent.message)
+    return sent.data
+  }
+
+  it('returns the batch to submit as one user operation, with its one signature', async () => {
+    const send = await prepared()
+
+    expect(await bridge().authorizeSend({ prepared: send, signatures: [SIGNATURE] })).toEqual({
+      success: true,
+      data: { chainId: CHAIN_ID.BASE_TESTNET, submissions: [send.toSign[0]?.payload] },
+      message: expect.any(String),
+    })
+  })
+
+  it.each([
+    ['no signature', []],
+    ['two signatures', [SIGNATURE, SIGNATURE]],
+    ['a signature that is not 65 bytes', ['0x1234']],
+  ])('refuses %s', async (_, signatures) => {
+    expect(await bridge().authorizeSend({ prepared: await prepared(), signatures })).toMatchObject({
+      success: false,
+      error: { code: BRIDGE_REFUSAL.SIGNATURE_MISMATCH },
+    })
+  })
+
+  it('refuses a send past its expiry', async () => {
+    const send = await prepared()
+
+    expect(await bridge().authorizeSend({ prepared: { ...send, expiresAt: Date.now() - 1 }, signatures: [SIGNATURE] })).toMatchObject({
+      success: false,
+      error: { code: BRIDGE_REFUSAL.ENTRY_EXPIRED },
+    })
+  })
+
+  it('refuses a batch this strategy did not prepare', async () => {
+    const send = await prepared()
+
+    expect(
+      await bridge().authorizeSend({ prepared: { ...send, toSign: [{ payload: '0x1234', hash: '0x' }] }, signatures: [SIGNATURE] }),
+    ).toMatchObject({ success: false, error: { code: BRIDGE_REFUSAL.UNEXPECTED_AUTHORIZATION } })
   })
 })
 
@@ -230,7 +287,7 @@ describe('checkSendIntoStellar', () => {
   it('refuses a payload that is not a batch of calls', () => {
     expect(checkSendIntoStellar({ chainId: CHAIN_ID.BASE_TESTNET, payload: '0x1234', recipient: RECIPIENT })).toMatchObject({
       success: false,
-      error: { code: BRIDGE_REFUSAL.UNREADABLE_TRANSACTION },
+      error: { code: BRIDGE_REFUSAL.UNEXPECTED_AUTHORIZATION },
     })
   })
 })
@@ -302,7 +359,7 @@ describe('receive', () => {
 
     expect(await bridge().receive({ message: message.message, attestation: message.attestation })).toMatchObject({
       success: false,
-      error: { code: BRIDGE_REFUSAL.CHAIN_NOT_SUPPORTED },
+      error: { code: BRIDGE_REFUSAL.CHAIN_MISMATCH },
     })
   })
 })
@@ -342,7 +399,7 @@ describe('receipts', () => {
 
     expect(await bridge().receivedReceipt({ chainId: CHAIN_ID.BASE_TESTNET, transactionHash: FAST_BURN })).toMatchObject({
       success: false,
-      error: { code: BRIDGE_REFUSAL.UNREADABLE_TRANSACTION },
+      error: { code: BRIDGE_REFUSAL.TRANSFER_NOT_FOUND },
     })
   })
 
@@ -351,7 +408,7 @@ describe('receipts', () => {
 
     expect(await bridge().sentReceipt({ chainId: CHAIN_ID.BASE_TESTNET, transactionHash: `0x${'ab'.repeat(32)}` })).toMatchObject({
       success: false,
-      error: { code: BRIDGE_REFUSAL.UNREADABLE_TRANSACTION },
+      error: { code: BRIDGE_REFUSAL.TRANSACTION_NOT_FOUND },
     })
   })
 })

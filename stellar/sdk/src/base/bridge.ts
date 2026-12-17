@@ -6,6 +6,7 @@ import {
   decodeFunctionData,
   encodeAbiParameters,
   encodeFunctionData,
+  isAddress,
   isAddressEqual,
   isHex,
   keccak256,
@@ -30,6 +31,7 @@ import {
   type BridgeRefusal,
   type BridgeRefusalCode,
   type PreparedDelivery,
+  type AuthorizedSend,
   type PreparedSend,
   type SettledSide,
   type TokenAmount,
@@ -58,6 +60,8 @@ const BASE_DOMAIN = 6
 const STELLAR_DOMAIN = 27
 const USDC_DECIMALS = 6
 const BASIS_POINTS = 10_000n
+const SEND_LIFETIME_MS = 30 * 60_000
+const SIGNATURE = /^0x[0-9a-fA-F]{130}$/
 
 const CCTP = {
   [CHAIN_ID.BASE_TESTNET]: {
@@ -179,7 +183,7 @@ async function fastTerms(chainId: BaseChainId): Promise<Result<{ allowance: Toke
 async function quoteOf(chainId: BaseChainId, destinationChainId: ChainId, amount: bigint): Promise<Result<BridgeQuote, BridgeRefusal>> {
   const { stellar } = CCTP[chainId]
   if (destinationChainId !== stellar.chainId) {
-    return refused(BRIDGE_REFUSAL.CHAIN_NOT_SUPPORTED, `${chainId} bridges only to ${stellar.chainId}`)
+    return refused(BRIDGE_REFUSAL.DESTINATION_NOT_SUPPORTED, `${chainId} bridges only to ${stellar.chainId}`)
   }
   const terms = await fastTerms(chainId)
   if (!terms.success) return terms
@@ -217,11 +221,11 @@ export function checkSendIntoStellar({
 }): Result<{ payload: string }, BridgeRefusal> {
   const burn = burnOf(chainId, payload)
   if (burn === undefined) {
-    return refused(BRIDGE_REFUSAL.UNREADABLE_TRANSACTION, 'The batch does not hold exactly one call to the token messenger')
+    return refused(BRIDGE_REFUSAL.UNEXPECTED_AUTHORIZATION, 'The batch does not hold exactly one call to the token messenger')
   }
   const { functionName, args } = burn
   if (functionName !== 'depositForBurnWithHook') {
-    return refused(BRIDGE_REFUSAL.INVALID_RECIPIENT, `The token messenger call is ${functionName}, not a burn with forwarding hook data`)
+    return refused(BRIDGE_REFUSAL.UNEXPECTED_AUTHORIZATION, `The token messenger call is ${functionName}, not a burn with forwarding hook data`)
   }
   const forwarder = forwarderOf(chainId)
   const [, destinationDomain, mintRecipient, , destinationCaller, , , hookData] = args
@@ -250,7 +254,7 @@ export function baseBridge({ chainId, client }: { chainId: BaseChainId; client: 
   const { usdc, tokenMessenger, messageTransmitter, circle } = CCTP[chainId]
 
   function elsewhere(source: SettledSide) {
-    return refused(BRIDGE_REFUSAL.CHAIN_NOT_SUPPORTED, `This strategy reads ${chainId}, not ${source.chainId}`)
+    return refused(BRIDGE_REFUSAL.CHAIN_MISMATCH, `This strategy reads ${chainId}, not ${source.chainId}`)
   }
 
   async function receiptOf(source: SettledSide) {
@@ -258,18 +262,18 @@ export function baseBridge({ chainId, client }: { chainId: BaseChainId; client: 
       return elsewhere(source)
     }
     if (!isHex(source.transactionHash)) {
-      return refused(BRIDGE_REFUSAL.UNREADABLE_TRANSACTION, `${source.transactionHash} is not a Base transaction hash`)
+      return refused(BRIDGE_REFUSAL.TRANSACTION_NOT_FOUND, `${source.transactionHash} is not a Base transaction hash`)
     }
     try {
       const receipt = await client.getTransactionReceipt({ hash: source.transactionHash })
       if (receipt.status !== 'success') {
-        return refused(BRIDGE_REFUSAL.UNREADABLE_TRANSACTION, `${source.transactionHash} reverted`)
+        return refused(BRIDGE_REFUSAL.TRANSACTION_FAILED, `${source.transactionHash} reverted`)
       }
       const logs = parseEventLogs({ abi: CCTP_ABI, logs: receipt.logs }).filter(({ address }) => isAddressEqual(address, tokenMessenger))
       return succeed(logs, `${source.transactionHash} settled`)
     } catch (error) {
       if (error instanceof TransactionReceiptNotFoundError) {
-        return refused(BRIDGE_REFUSAL.UNREADABLE_TRANSACTION, `${source.transactionHash} is not on ${chainId} yet`)
+        return refused(BRIDGE_REFUSAL.TRANSACTION_NOT_FOUND, `${source.transactionHash} is not on ${chainId} yet`)
       }
       return refused(BRIDGE_REFUSAL.CHAIN_UNAVAILABLE, `${chainId} did not answer for ${source.transactionHash}`)
     }
@@ -280,7 +284,10 @@ export function baseBridge({ chainId, client }: { chainId: BaseChainId; client: 
       return quoteOf(chainId, destinationChainId, amount)
     },
 
-    async send({ recipient, destinationChainId, amount, maxFee }): Promise<Result<PreparedSend, BridgeRefusal>> {
+    async send({ holder, recipient, destinationChainId, amount, maxFee }): Promise<Result<PreparedSend, BridgeRefusal>> {
+      if (!isAddress(holder)) {
+        return refused(BRIDGE_REFUSAL.INVALID_HOLDER, `${holder} is not a Base address`)
+      }
       if (!isStellarAddress(recipient)) {
         return refused(BRIDGE_REFUSAL.INVALID_RECIPIENT, `${recipient} is not a Stellar address`)
       }
@@ -299,7 +306,25 @@ export function baseBridge({ chainId, client }: { chainId: BaseChainId; client: 
           }),
         },
       ])
-      return succeed({ chainId, toSign: [batch] }, `${amount} burns ${speed} on ${chainId} towards ${recipient}`)
+      return succeed(
+        { chainId, toSign: [batch], expiresAt: Date.now() + SEND_LIFETIME_MS },
+        `${amount} burns ${speed} on ${chainId} towards ${recipient}`,
+      )
+    },
+
+    async authorizeSend({ prepared, signatures }): Promise<Result<AuthorizedSend, BridgeRefusal>> {
+      const [batch, ...others] = prepared.toSign
+      if (prepared.chainId !== chainId || batch === undefined || others.length > 0 || burnOf(chainId, batch.payload) === undefined) {
+        return refused(BRIDGE_REFUSAL.UNEXPECTED_AUTHORIZATION, `The prepared send is not one burn batch on ${chainId}`)
+      }
+      const [signature, ...extra] = signatures
+      if (signature === undefined || extra.length > 0 || !SIGNATURE.test(signature)) {
+        return refused(BRIDGE_REFUSAL.SIGNATURE_MISMATCH, 'A send from Base takes one signature, over its user operation')
+      }
+      if (Date.now() >= prepared.expiresAt) {
+        return refused(BRIDGE_REFUSAL.ENTRY_EXPIRED, 'The send expired; prepare it again')
+      }
+      return succeed({ chainId, submissions: [batch.payload] }, `The batch on ${chainId} is ready for its user operation`)
     },
 
     async attestation(source): Promise<Result<Attestation, BridgeRefusal>> {
@@ -316,7 +341,7 @@ export function baseBridge({ chainId, client }: { chainId: BaseChainId; client: 
         return refused(BRIDGE_REFUSAL.PROVIDER_UNAVAILABLE, `Circle did not answer for ${source.transactionHash}`)
       }
       if (messages.length !== 1) {
-        return refused(BRIDGE_REFUSAL.UNREADABLE_TRANSACTION, `${source.transactionHash} holds ${messages.length} messages, not one`)
+        return refused(BRIDGE_REFUSAL.UNEXPECTED_RESPONSE, `${source.transactionHash} holds ${messages.length} messages, not one`)
       }
       const [{ status, message, attestation }] = messages
       // shortcut: never reports an expired Fast attestation, since its expiration is a Stellar ledger; read it on the Stellar side once a delivery is refused as expired
@@ -329,10 +354,10 @@ export function baseBridge({ chainId, client }: { chainId: BaseChainId; client: 
     async receive({ message, attestation }): Promise<Result<PreparedDelivery, BridgeRefusal>> {
       const header = messageNonce(message)
       if (header === undefined || !isHex(message) || !isHex(attestation)) {
-        return refused(BRIDGE_REFUSAL.UNREADABLE_TRANSACTION, 'The message or the attestation is not a CCTP message')
+        return refused(BRIDGE_REFUSAL.UNEXPECTED_RESPONSE, 'The message or the attestation is not a CCTP message')
       }
       if (header.destinationDomain !== BASE_DOMAIN) {
-        return refused(BRIDGE_REFUSAL.CHAIN_NOT_SUPPORTED, `The message goes to domain ${header.destinationDomain}, not Base`)
+        return refused(BRIDGE_REFUSAL.CHAIN_MISMATCH, `The message goes to domain ${header.destinationDomain}, not Base`)
       }
       let used: bigint
       try {
@@ -355,7 +380,7 @@ export function baseBridge({ chainId, client }: { chainId: BaseChainId; client: 
       const burns = logs.data.filter((log) => log.eventName === 'DepositForBurn')
       const [burn] = burns
       if (burns.length !== 1 || burn?.eventName !== 'DepositForBurn') {
-        return refused(BRIDGE_REFUSAL.UNREADABLE_TRANSACTION, `${source.transactionHash} holds ${burns.length} burns, not one`)
+        return refused(BRIDGE_REFUSAL.TRANSFER_NOT_FOUND, `${source.transactionHash} holds ${burns.length} burns, not one`)
       }
       return succeed({ sent: { units: burn.args.amount, decimals: USDC_DECIMALS } }, `${burn.args.amount} left ${chainId}`)
     },
@@ -366,7 +391,7 @@ export function baseBridge({ chainId, client }: { chainId: BaseChainId; client: 
       const mints = logs.data.filter((log) => log.eventName === 'MintAndWithdraw')
       const [mint] = mints
       if (mints.length !== 1 || mint?.eventName !== 'MintAndWithdraw') {
-        return refused(BRIDGE_REFUSAL.UNREADABLE_TRANSACTION, `${destination.transactionHash} holds ${mints.length} deliveries, not one`)
+        return refused(BRIDGE_REFUSAL.TRANSFER_NOT_FOUND, `${destination.transactionHash} holds ${mints.length} deliveries, not one`)
       }
       const { amount, feeCollected } = mint.args
       return succeed(

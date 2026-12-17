@@ -185,10 +185,6 @@ Once value has left the source, the only end is `delivered`, whatever the quote'
 | `trustlineMissing` | The destination account cannot hold the token currency |
 | `invalidRecipient` | The recipient or the account allowed to deliver is not the one the destination requires |
 | `alreadyDelivered` | The destination already accepted this delivery |
-| `chainNotSupported` | The strategy does not bridge to that chain, or the source or message belongs to another chain |
-| `chainUnavailable` | The chain's RPC did not answer |
-| `providerUnavailable` | Circle did not answer, or answered in a shape this version cannot read |
-| `unreadableTransaction` | The transaction is not on chain yet, reverted, or does not hold exactly one burn, delivery or message |
 
 ### Base, through Circle's CCTP
 
@@ -204,8 +200,9 @@ const sent = await bridge.send({ holder, recipient, destinationChainId: CHAIN_ID
 ```
 
 - `quote` asks Circle for its Fast allowance and fee. When the allowance covers the amount it quotes Fast, capped at Circle's fee rounded up to the next unit, in about 10 seconds; otherwise Standard, with no fee, in about 26 minutes.
-- `send` returns one batch for one user operation: the USDC allowance to Circle's token messenger, then `depositForBurnWithHook`. The batch is an ERC-7579 batch execution, `abi.encode((address target, uint256 value, bytes callData)[])`, and its `hash` is the batch's keccak-256, which identifies it and is not what the holder signs. The burn names `CctpForwarder` as both its recipient and its destination caller, and its hook data names the holder's Stellar account. It burns Fast unless the allowance is short or `maxFee` is below the Fast fee.
-- `checkSendIntoStellar({ chainId, payload, recipient })` refuses a batch as `invalidRecipient` unless its one burn goes to Stellar with `CctpForwarder` as recipient and destination caller and hook data that forwards to `recipient` and nothing else, and as `unreadableTransaction` when it is not a batch holding one call to the token messenger. Any other value loses the funds, so the batch is checked again before it is relayed.
+- `send` returns one batch for one user operation: the USDC allowance to Circle's token messenger, then `depositForBurnWithHook`. The batch is an ERC-7579 batch execution, `abi.encode((address target, uint256 value, bytes callData)[])`, and its `hash` is the batch's keccak-256, which identifies it and is not what the holder signs. The burn names `CctpForwarder` as both its recipient and its destination caller, and its hook data names the holder's Stellar account. It burns Fast unless the allowance is short or `maxFee` is below the Fast fee. The send expires 30 minutes after it is prepared, as a Stellar send does.
+- `authorizeSend` takes the one signature over the holder's user operation and returns the batch as the one submission. The wallet provider builds that user operation and its hash, so the SDK checks the signature's count and shape, the batch and the expiry, never the signer.
+- `checkSendIntoStellar({ chainId, payload, recipient })` refuses a batch as `invalidRecipient` unless its one burn goes to Stellar with `CctpForwarder` as recipient and destination caller and hook data that forwards to `recipient` and nothing else, and as `unexpectedAuthorization` when it is not a batch holding one call to the token messenger. Any other value loses the funds, so the batch is checked again before it is relayed.
 - `attestation` reads Circle's message and attestation by the burn's transaction hash; a burn Circle has not seen or not confirmed is `pending`.
 - `receive` prepares `receiveMessage` on Circle's message transmitter as a batch of one call, which anyone may send since a burn into Base leaves the destination caller open. A message whose nonce Base has already used is refused as `alreadyDelivered`.
 - `sentReceipt` reads the burn's amount, and `receivedReceipt` the amount minted and the fee Circle kept, at six decimals, for `reconcile`.
