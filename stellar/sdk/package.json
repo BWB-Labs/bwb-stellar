@@ -28,12 +28,14 @@
     "test": "vitest run"
   },
   "peerDependencies": {
-    "@stellar/stellar-sdk": "^17.4.0"
+    "@stellar/stellar-sdk": "^17.4.0",
+    "viem": "^2.46.0"
   },
   "devDependencies": {
     "@stellar/stellar-sdk": "17.4.0",
     "@types/node": "^22.10.0",
     "typescript": "^5.9.3",
+    "viem": "2.58.14",
     "vitest": "^4.0.16"
   }
 }

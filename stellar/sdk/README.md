@@ -148,7 +148,7 @@ The entry covers `cooling_off_refund(buyer)` alone: the payment back and the all
 
 ## Bridging between chains
 
-A conversion moves a holder's token currency between their own accounts, in one hop or several. A bridge is the hop that takes it from one chain, the source, to another, the destination. The `Bridge` interface has one strategy per chain, reached through `select(chainId)` and then `bridge()`; Stellar's is built on Circle's CCTP:
+A conversion moves a holder's token currency between their own accounts, in one hop or several. A bridge is the hop that takes it from one chain, the source, to another, the destination. The `Bridge` interface has one strategy per chain:
 
 | Method | What it does |
 |---|---|
@@ -214,6 +214,34 @@ Into Stellar, `receive` prepares `mint_and_forward` on Circle's CctpForwarder wi
 |---|---|---|
 | TokenMessengerMinter | `CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP` | `CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL` |
 | CctpForwarder | `CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ` | `CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T` |
+
+### Base, through Circle's CCTP
+
+`baseBridge({ chainId, client })` takes a Base chain id and a viem public client for that chain. It bridges only to the Stellar chain of the same environment, and carries USDC through Circle's CCTP V2.
+
+```ts
+import { baseBridge, CHAIN_ID } from '@bwb-labs/sdk'
+
+const bridge = baseBridge({ chainId: CHAIN_ID.BASE_TESTNET, client })
+const quote = await bridge.quote({ destinationChainId: CHAIN_ID.STELLAR_TESTNET, amount })
+if (!quote.success) return quote
+const sent = await bridge.send({ holder, recipient, destinationChainId: CHAIN_ID.STELLAR_TESTNET, amount, maxFee: quote.data.maxFee })
+```
+
+- `quote` asks Circle for its Fast allowance and fee. When the allowance covers the amount it quotes Fast, capped at Circle's fee rounded up to the next unit, in about 10 seconds; otherwise Standard, with no fee, in about 26 minutes.
+- `send` returns one batch for one user operation: the USDC allowance to Circle's token messenger, then `depositForBurnWithHook`. The batch is an ERC-7579 batch execution, `abi.encode((address target, uint256 value, bytes callData)[])`, and its `hash` is the batch's keccak-256, which identifies it and is not what the holder signs. The burn names `CctpForwarder` as both its recipient and its destination caller, and its hook data names the holder's Stellar account. A burn whose fee cap is not below its amount is refused as `contractRefused`, since the token messenger would revert it. It burns Fast unless the allowance is short or `maxFee` is below the Fast fee. The send expires 30 minutes after it is prepared, as a Stellar send does.
+- `authorizeSend` takes the one signature over the holder's user operation and returns one submission, `abi.encode(bytes batch, bytes signature)`. It refuses a burn that does not go to `CctpForwarder` as `send` built it. The wallet provider builds the user operation and its hash, so the SDK checks the signature's count, the batch and the expiry, never the signer.
+- `checkSendIntoStellar({ chainId, payload, recipient })` refuses a batch as `invalidRecipient` unless its one burn goes to Stellar with `CctpForwarder` as recipient and destination caller and hook data that forwards to `recipient` and nothing else, and as `unexpectedAuthorization` when the batch is anything but the USDC allowance followed by a burn of that same amount. Any other value loses the funds, so the batch is checked again before it is relayed.
+- `attestation` reads Circle's message and attestation by the burn's transaction hash; a burn Circle has not seen or not confirmed is `pending`.
+- `receive` prepares `receiveMessage` on Circle's message transmitter as a batch of one call, which anyone may send since a burn into Base leaves the destination caller open. A message whose nonce Base has already used is refused as `alreadyDelivered`.
+- `sentReceipt` reads the burn's amount, and `receivedReceipt` the amount minted and the fee Circle kept, at six decimals, for `reconcile`.
+
+| Contract | Base Sepolia | Base |
+|---|---|---|
+| USDC | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` |
+| TokenMessengerV2 | `0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA` | `0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d` |
+| MessageTransmitterV2 | `0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275` | `0x81D40F21F12A8F0E3252Bccb954D722d4c464B64` |
+| CctpForwarder, on Stellar | `CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ` | `CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T` |
 
 ## Usage
 
