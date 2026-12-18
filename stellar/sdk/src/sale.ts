@@ -1,12 +1,11 @@
-import type { StellarChainId } from './stellar/network.js'
+import { CHAIN_REFUSAL, TOKEN_REFUSAL, type PreparedEntry, type SettledTransaction } from './chain-call.js'
 import type { Result } from './result.js'
+import type { StellarChainId } from './stellar/network.js'
 import type { AddressSignature } from './stellar/signing.js'
 
 export const SALE_REFUSAL = {
-  CHAIN_NOT_CONFIGURED: 'chainNotConfigured',
-  CHAIN_NOT_SUPPORTED: 'chainNotSupported',
-  CHAIN_MISMATCH: 'chainMismatch',
-  CHAIN_UNAVAILABLE: 'chainUnavailable',
+  ...CHAIN_REFUSAL,
+  ...TOKEN_REFUSAL,
   INVALID_BUYER: 'invalidBuyer',
   INVALID_TREASURY: 'invalidTreasury',
   INVESTOR_NOT_ENABLED: 'investorNotEnabled',
@@ -17,9 +16,6 @@ export const SALE_REFUSAL = {
   NOT_WHOLE_QUOTAS: 'notWholeQuotas',
   EXCEEDS_SUPPLY: 'exceedsSupply',
   TOO_MANY_PURCHASES: 'tooManyPurchases',
-  INSUFFICIENT_BALANCE: 'insufficientBalance',
-  BALANCE_FROZEN: 'balanceFrozen',
-  TRUSTLINE_MISSING: 'trustlineMissing',
   ENTRY_EXPIRED: 'entryExpired',
   VALID_UNTIL_PASSED: 'validUntilPassed',
   VALID_UNTIL_TOO_LATE: 'validUntilTooLate',
@@ -50,13 +46,9 @@ export const SALE_STATE = {
 
 export type SaleState = (typeof SALE_STATE)[keyof typeof SALE_STATE]
 
-export type PreparedPurchase = {
-  chainId: StellarChainId
+export type PreparedPurchase = PreparedEntry & {
   buyer: string
   amount: bigint
-  entry: string
-  entryHash: string
-  expirationLedger: number
 }
 
 export type PreparedClose = {
@@ -73,11 +65,6 @@ export type AuthorizedPurchase = {
 }
 
 export type AuthorizedClose = AuthorizedPurchase
-
-export type SettledTransaction = {
-  chainId: StellarChainId
-  resultMeta: string
-}
 
 export type PurchaseReceipt = {
   quotas: bigint

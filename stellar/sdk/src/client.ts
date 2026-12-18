@@ -1,10 +1,13 @@
 import type { Bridge } from './bridge.js'
 import type { ChainId } from './chains.js'
+import { CHAIN_REFUSAL, type ChainRefusal } from './chain-call.js'
 import { refuse, succeed, type Result } from './result.js'
-import { SALE_REFUSAL, type Sale, type SaleRefusal } from './sale.js'
+import type { Sale, SaleRefusal } from './sale.js'
 import { isStellarChainId, type StellarChainId, type StellarRpc } from './stellar/network.js'
 import { stellarBridge } from './stellar/bridge.js'
 import { stellarSale } from './stellar/sale.js'
+import { stellarYield } from './stellar/yield.js'
+import type { Yield } from './yield.js'
 
 export type StellarChain = { rpc: StellarRpc }
 
@@ -14,25 +17,30 @@ export type BwbSdkConfig = {
 
 export type ChainClient = {
   sale(offering: { address: string }): Sale
+  yield(vault: { vault: string }): Yield
   bridge(): Bridge
 }
 
 export type BwbSdk = {
-  select(chainId: ChainId): Result<ChainClient, SaleRefusal>
+  select(chainId: ChainId): Result<ChainClient, ChainRefusal>
   sale(offering: { chainId: ChainId; address: string }): Result<Sale, SaleRefusal>
 }
 
 export function createBwbSdk({ chains }: BwbSdkConfig): BwbSdk {
   const select: BwbSdk['select'] = (chainId) => {
     if (!isStellarChainId(chainId)) {
-      return refuse({ code: SALE_REFUSAL.CHAIN_NOT_SUPPORTED }, `The SDK has no sale strategy for ${chainId}`)
+      return refuse({ code: CHAIN_REFUSAL.CHAIN_NOT_SUPPORTED }, `The SDK does not support ${chainId}`)
     }
     const chain = chains[chainId]
     if (chain === undefined) {
-      return refuse({ code: SALE_REFUSAL.CHAIN_NOT_CONFIGURED }, `The SDK was not configured for ${chainId}`)
+      return refuse({ code: CHAIN_REFUSAL.CHAIN_NOT_CONFIGURED }, `The SDK was not configured for ${chainId}`)
     }
     return succeed(
-      { sale: ({ address }) => stellarSale(chainId, chain.rpc, address), bridge: () => stellarBridge(chainId, chain.rpc) },
+      {
+        sale: ({ address }) => stellarSale(chainId, chain.rpc, address),
+        yield: ({ vault }) => stellarYield(chainId, chain.rpc, vault),
+        bridge: () => stellarBridge(chainId, chain.rpc),
+      },
       `Client for ${chainId}`,
     )
   }
