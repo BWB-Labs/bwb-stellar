@@ -165,6 +165,54 @@ fn refund_spends_at_most_the_event_budget() {
     assert_eq!(s.usdc.balance(&dave), PRICE);
 }
 
+/// The heaviest batch the unit budget lets through: each purchase adds
+/// its number to `refunded`'s receipt list on top of the unit it is
+/// charged, so two investors with 20 purchases and one with two (48
+/// units) emit the most. Still inside a transaction's event limit, with
+/// the 4 B per payment `transfer` the test SAC saves.
+#[test]
+fn the_heaviest_refund_batch_stays_under_the_event_limit() {
+    let s = setup();
+    for _ in 0..20 {
+        s.buy(&s.alice, 1);
+        s.buy(&s.bob, 1);
+    }
+    let carol = Address::generate(&s.e);
+    s.allow(&carol, 2 * PRICE);
+    s.fund(&carol, 2 * PRICE);
+    s.buy(&carol, 1);
+    s.buy(&carol, 1);
+    s.client.cancel(&s.owner);
+    network_limits(&s);
+    s.client.refund(&s.investors(&[&s.alice, &s.bob, &carol]));
+    let used = s.e.cost_estimate().resources();
+    std::println!(
+        "refund 20+20+2: {} B of events",
+        used.contract_events_size_bytes
+    );
+    assert!(used.contract_events_size_bytes + 3 * 4 <= EVENT_BYTES * 9 / 10);
+}
+
+/// One investor's 20 purchases undone by the owner in one call.
+#[test]
+fn a_full_tokenizer_refund_stays_under_the_event_limit() {
+    let s = setup();
+    let mut receipts = Vec::new(&s.e);
+    for _ in 0..MAX_PURCHASES {
+        receipts.push_back(s.buy(&s.alice, 1));
+    }
+    network_limits(&s);
+    s.client.refund_purchases(&s.alice, &receipts, &s.owner);
+    let used = s.e.cost_estimate().resources();
+    std::println!(
+        "refund_purchases x{MAX_PURCHASES}: {} write entries, {} B of events",
+        used.write_entries,
+        used.contract_events_size_bytes
+    );
+    assert!(used.contract_events_size_bytes + 4 <= EVENT_BYTES / 2);
+    assert!(used.write_entries <= WRITE_ENTRIES);
+}
+
 /// `MAX_REFUND` one-purchase investors in one call: the events stay under
 /// the budget the constants promise. The payment asset here is a test SAC
 /// whose `transfer` encodes 4 B shorter than USDC's (its asset code is

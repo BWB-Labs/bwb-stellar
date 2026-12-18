@@ -112,6 +112,9 @@ needs_signature!(buy_needs_the_investors_signature, |s| s
 needs_signature!(cooling_off_refund_needs_the_investors_signature, |s| { s.buy(&s.alice, 1); }; s
     .client
     .cooling_off_refund(&s.alice));
+needs_signature!(refund_purchases_needs_the_owners_signature, |s| { s.buy(&s.alice, 1); }; s
+    .client
+    .refund_purchases(&s.alice, &soroban_sdk::vec![&s.e, 0], &s.owner));
 needs_signature!(close_needs_the_owners_signature, |s| s
     .client
     .close(&s.owner));
