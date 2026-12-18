@@ -7,6 +7,19 @@ export const BRIDGE_REFUSAL = {
   TRUSTLINE_MISSING: 'trustlineMissing',
   INVALID_RECIPIENT: 'invalidRecipient',
   ALREADY_DELIVERED: 'alreadyDelivered',
+  DESTINATION_NOT_SUPPORTED: 'destinationNotSupported',
+  CHAIN_MISMATCH: 'chainMismatch',
+  CHAIN_UNAVAILABLE: 'chainUnavailable',
+  PROVIDER_UNAVAILABLE: 'providerUnavailable',
+  INVALID_HOLDER: 'invalidHolder',
+  SIGNATURE_MISMATCH: 'signatureMismatch',
+  UNEXPECTED_AUTHORIZATION: 'unexpectedAuthorization',
+  ENTRY_EXPIRED: 'entryExpired',
+  CONTRACT_REFUSED: 'contractRefused',
+  UNEXPECTED_RESPONSE: 'unexpectedResponse',
+  TRANSACTION_NOT_FOUND: 'transactionNotFound',
+  TRANSACTION_FAILED: 'transactionFailed',
+  TRANSFER_NOT_FOUND: 'transferNotFound',
 } as const
 
 export type BridgeRefusalCode = (typeof BRIDGE_REFUSAL)[keyof typeof BRIDGE_REFUSAL]
@@ -30,6 +43,12 @@ export type Attestation =
 export type PreparedSend = {
   chainId: ChainId
   toSign: Array<{ payload: string; hash: string }>
+  expiresAt: number
+}
+
+export type AuthorizedSend = {
+  chainId: ChainId
+  submissions: Array<string>
 }
 
 export type PreparedDelivery = {
@@ -47,6 +66,7 @@ export type Bridge = {
     amount: bigint
     maxFee: bigint
   }): Promise<Result<PreparedSend, BridgeRefusal>>
+  authorizeSend(signed: { prepared: PreparedSend; signatures: Array<string> }): Promise<Result<AuthorizedSend, BridgeRefusal>>
   attestation(source: SettledSide): Promise<Result<Attestation, BridgeRefusal>>
   receive(attested: { message: string; attestation: string }): Promise<Result<PreparedDelivery, BridgeRefusal>>
   sentReceipt(source: SettledSide): Promise<Result<{ sent: TokenAmount }, BridgeRefusal>>
