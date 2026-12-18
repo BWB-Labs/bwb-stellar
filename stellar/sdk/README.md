@@ -84,13 +84,17 @@ const receipt = sale.purchaseReceipt({ buyer, transaction: { chainId: CHAIN_ID.S
 | `insufficientBalance` | The buyer holds too little of the payment asset |
 | `balanceFrozen` | The asset's issuer froze the balance |
 | `trustlineMissing` | The buyer has no trustline for the payment asset |
-| `entryExpired` | The signed entry reached its expiration ledger; prepare the purchase or close again |
-| `validUntilPassed` | The close's `validUntil` has already passed on chain |
-| `validUntilTooLate` | The close's `validUntil` is later than the network lets an entry live |
+| `entryExpired` | The signed entry reached its expiration ledger; prepare the purchase, close or refund again |
+| `validUntilPassed` | The `validUntil` of a close or a treasury's refund has already passed on chain |
+| `validUntilTooLate` | The `validUntil` of a close or a treasury's refund is later than the network lets an entry live |
 | `signatureMismatch` | A signature is not over this entry as prepared, or not by the buyer or a signer of the treasury |
-| `belowThreshold` | Fewer officers signed the close than the treasury's threshold |
-| `unexpectedAuthorization` | The simulation asked for something other than one entry covering this purchase or close, or a prepared close no longer holds it |
+| `belowThreshold` | Fewer officers signed the close or the refund than the treasury's threshold |
+| `unexpectedAuthorization` | The simulation asked for something other than one entry covering this purchase, close or refund, or a prepared close or treasury refund no longer holds it |
 | `purchaseNotFound` | The settled transaction holds no purchase by this buyer in this sale |
+| `coolingOffClosed` | No investment of the buyer is still inside its cooling-off window |
+| `nothingReserved` | The buyer holds no investment in this sale |
+| `saleDecided` | The sale is decided, Successful or Failed, or not yet activated, so nothing can be undone; a failed sale refunds everyone through its own refund |
+| `refundNotFound` | The settled transaction holds no cooling-off refund to this buyer in this sale |
 | `contractRefused` | The contract refused for another reason; the message carries its error |
 
 ## Closing a sale
@@ -109,6 +113,39 @@ if (!authorized.success) return authorized
 `close` simulates the close and returns the one entry the treasury signs. `validUntil` is the moment, in Unix milliseconds, until which the signed entry must stay valid: the platform passes its proposal deadline plus five minutes, so officers who sign at the end of the window still have time for the close to land. The SDK turns it into an expiration ledger from the latest ledger's close time and the network's target ledger time, rounding up to the next ledger. Ledgers that close faster than the target spend the entry early, which the five minutes absorb. A purchase entry keeps its fixed 360 ledgers, about thirty minutes. A moment the chain has already reached, or reaches while the close is prepared, is refused as `validUntilPassed`, and one past the longest lifetime the network allows an entry (`max_entry_ttl`, about 180 days on testnet) as `validUntilTooLate`. `authorizeClose` takes one `{ address, signature }` per officer, each a `0x`-prefixed hex ed25519 signature over the entry hash. Without asking the chain, it refuses an entry that is not this treasury's close of this sale, and a signature that is not over the entry as prepared, expiration ledger included. It then reads the treasury's signers and refuses a signature by anyone else, or fewer distinct officers than the treasury's threshold, before anything is simulated. Last, it puts every signature on the entry in raw public key order and simulates the signed close again.
 
 `read()` reports `finalizableAt` from the sale's first purchase on: the time, in Unix milliseconds, from which the sale can be finalized and its distribution begin. The contract counts it from the latest purchase and keeps it after `finalize`, so a Successful sale still reports its distribution date. While the sale is Active the time moves with each purchase, and a Failed sale distributes nothing. Before any purchase the field is absent.
+
+## Cooling-off refunds
+
+A buyer may undo their investments while each one's cooling-off window is open. `investments` lists what the buyer holds; an investor refunds through `coolingOffRefund` and `authorizeRefund`, as `buy` and `authorize` do; a treasury refunds through `treasuryCoolingOffRefund` and `authorizeTreasuryRefund`, as `close` and `authorizeClose` do; `refundReceipt` reads what came back, for either.
+
+```ts
+const held = await sale.investments({ buyer })
+if (!held.success) return held
+// Each investment: { receipt, quotas, paid, purchasedAt, refundableUntil }, times in Unix milliseconds.
+
+const prepared = await sale.coolingOffRefund({ buyer })
+if (!prepared.success) return prepared
+// The buyer signs prepared.data.entryHash with their wallet.
+const authorized = await sale.authorizeRefund({ prepared: prepared.data, signature })
+if (!authorized.success) return authorized
+// Relay authorized.data.invocation, then read the refund from the settled transaction.
+const refund = sale.refundReceipt({ buyer, transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta } })
+```
+
+```ts
+const refunding = await sale.treasuryCoolingOffRefund({ treasury, validUntil: approvalDeadline })
+if (!refunding.success) return refunding
+// Each officer signs refunding.data.entryHash, within refunding.data.expirationLedger.
+const authorized = await sale.authorizeTreasuryRefund({ prepared: refunding.data, signatures })
+if (!authorized.success) return authorized
+// Relay authorized.data.invocation, then read the refund with refundReceipt({ buyer: treasury, transaction }).
+```
+
+`investments` takes any account, a treasury's included. An investment is refundable while the ledger time is at or before its `refundableUntil`. A buyer with nothing reserved has no investments.
+
+The refund returns every investment still inside its window when the transaction lands, so a prepared refund names no amount. An investment whose window closes in between stays, and `refundReceipt` reports the quotas and amount actually returned. If the allowlist refused to restore the buyer's allocation, the money still comes back and `chargedReceipts` names the receipts whose allocation stays consumed; otherwise it is empty.
+
+The entry covers `cooling_off_refund(buyer)` alone: the payment back and the allowlist restore are the sale's own calls. An investor's entry lives 360 ledgers, as a purchase's does. A treasury's lives until `validUntil`, converted and checked as for a close, and its signatures are checked against the treasury's signers and threshold before the signed refund is simulated. The SDK does not bound `validUntil` by the windows: an approval that outlives the earliest window still refunds the investments inside theirs.
 
 ## Earning yield
 
@@ -165,6 +202,46 @@ Each event carries the vault's total shares and total funds just before it, so e
 The export checks that every event starts from the shares the previous one left and that the last one leaves the vault's current total supply, so shares minted minus shares burned equals the supply. It prints the summary and any break to stderr and exits 1 when the rows do not reconcile. The vault's first deposit mints 1,000 shares to the vault itself (DeFindex's minimum liquidity); the event counts them, so they reconcile. Rows hold ledger, time, transaction, account address and amounts, nothing else.
 
 The RPC keeps events for about seven days. Run the export within a week of the flow and commit the CSV with the evidence.
+
+## Bridging between chains
+
+A conversion moves a holder's token currency between their own accounts, in one hop or several. A bridge is the hop that takes it from one chain, the source, to another, the destination. The `Bridge` interface has one strategy per chain, which no chain implements yet:
+
+| Method | What it does |
+|---|---|
+| `send` | Prepares what the holder signs at the source, capped at `maxFee` |
+| `attestation` | Reads, by the source transaction, the provider's proof that the value left the source |
+| `receive` | Prepares the delivery at the destination from that proof |
+| `sentReceipt` | Reads what left the source |
+| `receivedReceipt` | Reads what arrived at the destination and the fee the provider kept |
+
+The pure rules below need no chain.
+
+`rescale(amount, decimals)` moves an amount between six and seven decimals. Adding a digit is always exact; removing one is refused as `losesPrecision` unless that digit is zero.
+
+`reconcile({ sent, received, fee })` checks that what left the source equals what arrived plus the fee. It compares at the finer of the decimals, so no digit is dropped to make the sides agree, and refuses a mismatch as `amountsDisagree`.
+
+`standingOf({ quoteExpiresAt, now, source })` says where a conversion stands from what the source chain, the provider and each delivery attempt report:
+
+| State | When | Left the source |
+|---|---|---|
+| `awaitingSignature` | Nobody signed and the quote has not expired | No |
+| `expired` | Nobody signed before the quote expired | No |
+| `sending` | Signed and sent, not confirmed yet | No |
+| `failed` | The source refused it; the balance is untouched | No |
+| `inTransit` | Confirmed at the source, waiting on the proof or on a delivery, with the attempts so far | Yes |
+| `awaitingStaff` | Ten delivery attempts failed or timed out; a person retries it | Yes |
+| `delivered` | A delivery landed, or was refused because an earlier one already had | Yes |
+
+Once value has left the source, the only end is `delivered`, whatever the quote's expiry says.
+
+| Refusal | Meaning |
+|---|---|
+| `losesPrecision` | The amount has a digit the target decimals cannot hold |
+| `amountsDisagree` | What left the source differs from what arrived plus the fee |
+| `trustlineMissing` | The destination account cannot hold the token currency |
+| `invalidRecipient` | The recipient or the account allowed to deliver is not the one the destination requires |
+| `alreadyDelivered` | The destination already accepted this delivery |
 
 ## Usage
 

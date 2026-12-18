@@ -25,6 +25,10 @@ export const SALE_REFUSAL = {
   UNEXPECTED_RESPONSE: 'unexpectedResponse',
   UNREADABLE_TRANSACTION: 'unreadableTransaction',
   PURCHASE_NOT_FOUND: 'purchaseNotFound',
+  COOLING_OFF_CLOSED: 'coolingOffClosed',
+  NOTHING_RESERVED: 'nothingReserved',
+  SALE_DECIDED: 'saleDecided',
+  REFUND_NOT_FOUND: 'refundNotFound',
   CONTRACT_REFUSED: 'contractRefused',
 } as const
 
@@ -67,6 +71,38 @@ export type PurchaseReceipt = {
   paid: bigint
 }
 
+export type Investment = {
+  receipt: number
+  quotas: bigint
+  paid: bigint
+  purchasedAt: number
+  refundableUntil: number
+}
+
+export type PreparedRefund = {
+  chainId: StellarChainId
+  buyer: string
+  entry: string
+  entryHash: string
+  expirationLedger: number
+}
+
+export type PreparedTreasuryRefund = {
+  chainId: StellarChainId
+  treasury: string
+  entry: string
+  entryHash: string
+  expirationLedger: number
+}
+
+export type AuthorizedRefund = AuthorizedPurchase
+
+export type RefundReceipt = {
+  quotas: bigint
+  paid: bigint
+  chargedReceipts: Array<number>
+}
+
 export type SaleView = {
   state: SaleState
   finalizableAt?: number
@@ -84,4 +120,13 @@ export type Sale = {
   authorizeClose(signed: { prepared: PreparedClose; signatures: Array<AddressSignature> }): Promise<Result<AuthorizedClose, SaleRefusal>>
   purchaseReceipt(settled: { buyer: string; transaction: SettledTransaction }): Result<PurchaseReceipt, SaleRefusal>
   read(): Promise<Result<SaleView, SaleRefusal>>
+  investments(holder: { buyer: string }): Promise<Result<Array<Investment>, SaleRefusal>>
+  coolingOffRefund(refund: { buyer: string }): Promise<Result<PreparedRefund, SaleRefusal>>
+  authorizeRefund(signed: { prepared: PreparedRefund; signature: string }): Promise<Result<AuthorizedRefund, SaleRefusal>>
+  treasuryCoolingOffRefund(refund: { treasury: string; validUntil: number }): Promise<Result<PreparedTreasuryRefund, SaleRefusal>>
+  authorizeTreasuryRefund(signed: {
+    prepared: PreparedTreasuryRefund
+    signatures: Array<AddressSignature>
+  }): Promise<Result<AuthorizedRefund, SaleRefusal>>
+  refundReceipt(settled: { buyer: string; transaction: SettledTransaction }): Result<RefundReceipt, SaleRefusal>
 }
