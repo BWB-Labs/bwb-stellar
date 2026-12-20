@@ -13,21 +13,22 @@
 //! and open to anyone, the owner withdraws freely, and the unsold tokens
 //! are burned. Until then the owner can also undo chosen purchases of an
 //! investor whatever their windows (`refund_purchases`, the tokenizer
-//! refund). A refund during Closing that drops the offering
-//! below its minimum puts it back to Active, so Closing always holds the
-//! minimum; the owner may also reopen to sell more. Failed comes only from
-//! the owner's `cancel`; everyone is then refunded in batches and the owner
-//! takes the tokens back.
+//! refund). A refund during Closing that drops the offering below its
+//! minimum puts it back to Active, so Closing always holds the minimum; the
+//! owner may also reopen to sell more. Failed comes only from the owner's
+//! `cancel`; everyone is then refunded in batches and the owner takes the
+//! tokens back.
 //!
 //! Three powers, each a stored address fixed at construction with no
 //! setter, as on the token: `owner` (the tokenizer's treasury) closes,
-//! reopens, cancels, refunds purchases, withdraws, pauses and unpauses; `pauser` (the platform
-//! multisig) pauses, never unpauses; `upgrader` (the platform multisig)
-//! replaces the code. A paused sale blocks purchases, releases and
-//! withdrawals (`buy`, `release`, `withdraw_payment`, `withdraw_tokens`);
-//! refunds (`cooling_off_refund`, `refund_purchases`, `refund`) and the decision (`close`,
-//! `reopen`, `cancel`, `finalize`) always work. A paused token holds
-//! release too; both levers belong to the tokenizer.
+//! reopens, cancels, refunds purchases, withdraws, pauses and unpauses;
+//! `pauser` (the platform multisig) pauses, never unpauses; `upgrader` (the
+//! platform multisig) replaces the code. A paused sale blocks purchases,
+//! releases and withdrawals (`buy`, `release`, `withdraw_payment`,
+//! `withdraw_tokens`); refunds (`cooling_off_refund`, `refund_purchases`,
+//! `refund`) and the decision (`close`, `reopen`, `cancel`, `finalize`)
+//! always work. A paused token holds release too; both levers belong to the
+//! tokenizer.
 #![no_std]
 
 mod allowlist;
@@ -97,7 +98,7 @@ pub const MAX_REFUND: u32 = 16;
 /// 324 B before its receipts ≤ 2 × 292) and each live purchase 1. A
 /// purchase also adds 8 B to `refunded`'s receipt list, which the unit
 /// does not count: the heaviest batch (two investors with 20 purchases,
-/// one with two) emits 14,292 B, 87% of the limit.
+/// one with two) emits 14,304 B, 87% of the limit.
 pub const REFUND_UNITS: u32 = 48;
 const UNITS_PER_INVESTOR: u32 = 2;
 
@@ -757,7 +758,9 @@ fn restore_or_report(e: &Env, allowlist: &Address, investor: &Address, receipts:
 /// gives them back: the receipts to the allowlist, the payment to the
 /// investor, the tokens to the supply for sale. A number the reservation
 /// does not hold, or holds no longer because the list repeats it, fails
-/// the call (6230). In Closing, falling below the minimum reopens buying.
+/// the call (6230): only the owner's list can, since cooling-off passes
+/// numbers it has just read from the reservation. In Closing, falling
+/// below the minimum reopens buying.
 fn undo_purchases(
     e: &Env,
     state: SaleState,

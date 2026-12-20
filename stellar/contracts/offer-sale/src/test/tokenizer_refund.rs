@@ -3,7 +3,7 @@
 //! Closing, whatever their cooling-off windows.
 use soroban_sdk::{vec, Vec};
 
-use super::{err, setup, setup_preparing, PRICE, SUCCESS_TOKENS, SUPPLY};
+use super::{err, setup, setup_preparing, Setup, PRICE, SUCCESS_TOKENS, SUPPLY};
 use crate::{OfferSaleError, SaleState, MAX_PURCHASES};
 
 /// Alice bought 300 then 500 and asks for the first back: 300 goes to her
@@ -65,8 +65,11 @@ fn several_purchases_in_one_call_and_the_last_ends_the_reservation() {
     assert_eq!(s.client.accounting().sold_tokens, 0);
 }
 
-/// A receipt the reservation does not hold, another investor's included,
-/// or one named twice, fails the whole call: nothing moves.
+/// A receipt the reservation does not hold, or one named twice, fails
+/// the whole call: nothing moves. Numbers count per investor, so one that
+/// only bob holds is simply unknown to alice; the sale cannot tell whose
+/// a number was meant to be, and the caller names investor and receipts
+/// together.
 #[test]
 fn an_unknown_or_repeated_receipt_fails_the_whole_call() {
     let s = setup();
@@ -144,33 +147,23 @@ fn only_the_owner_refunds_purchases() {
 
 #[test]
 fn before_activation_and_once_decided_it_fails_with_not_open() {
-    let s = setup_preparing();
-    assert_eq!(
-        err(s
+    let refused = |s: &Setup| {
+        let r = s
             .client
-            .try_refund_purchases(&s.alice, &vec![&s.e, 0], &s.owner)),
-        OfferSaleError::NotOpen.into()
-    );
+            .try_refund_purchases(&s.alice, &vec![&s.e, 0], &s.owner);
+        assert_eq!(err(r), OfferSaleError::NotOpen.into());
+    };
+    refused(&setup_preparing());
     let s = setup();
     s.successful();
-    assert_eq!(
-        err(s
-            .client
-            .try_refund_purchases(&s.alice, &vec![&s.e, 0], &s.owner)),
-        OfferSaleError::NotOpen.into()
-    );
+    refused(&s);
     assert_eq!(
         s.client.reservation(&s.alice).unwrap().tokens,
         SUCCESS_TOKENS
     );
     let s = setup();
     s.failed();
-    assert_eq!(
-        err(s
-            .client
-            .try_refund_purchases(&s.alice, &vec![&s.e, 0], &s.owner)),
-        OfferSaleError::NotOpen.into()
-    );
+    refused(&s);
 }
 
 /// In Closing with the windows over, until `finalize` lands: a refund that
@@ -251,6 +244,29 @@ fn a_refused_restore_does_not_hold_the_money() {
     s.client.refund_purchases(&s.alice, &receipts, &s.owner);
     assert_eq!(s.usdc.balance(&s.alice), SUPPLY * PRICE);
     assert!(s.client.reservation(&s.alice).is_none());
+    let accounting = s.client.accounting();
+    assert_eq!((accounting.sold_tokens, accounting.raised), (0, 0));
+}
+
+/// The three refunds compose on one reservation: after the owner undoes
+/// the middle purchase, the failed-offering refund pays the two left and
+/// gives back only their receipts.
+#[test]
+fn the_failed_refund_after_a_tokenizer_refund_pays_only_what_is_left() {
+    let s = setup();
+    s.buy(&s.alice, 10);
+    let middle = s.buy(&s.alice, 5);
+    s.buy(&s.alice, 1);
+    s.client
+        .refund_purchases(&s.alice, &vec![&s.e, middle], &s.owner);
+    assert_eq!(s.usdc.balance(&s.alice), (SUPPLY - 11) * PRICE);
+    s.client.cancel(&s.owner);
+    s.client.refund(&s.investors(&[&s.alice]));
+    assert_eq!(s.usdc.balance(&s.alice), SUPPLY * PRICE);
+    assert_eq!(s.usdc.balance(&s.id), 0);
+    assert_eq!(s.allowlist.remaining(&s.alice), SUPPLY * PRICE);
+    let accounting = s.client.accounting();
+    assert_eq!((accounting.sold_tokens, accounting.raised), (0, 0));
 }
 
 /// A purchase charged to September, undone in November, gives September's

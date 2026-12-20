@@ -2,7 +2,7 @@
 //! the documented order, with the totals after the change.
 use soroban_sdk::{
     testutils::{Address as _, Events as _},
-    xdr, Address, Env, Event as _, Symbol, TryFromVal,
+    vec, xdr, Address, Env, Event as _, Symbol, TryFromVal,
 };
 
 use super::{setup, setup_preparing, COOLING_OFF, PRICE, SUCCESS_TOKENS, SUPPLY, T0};
@@ -186,7 +186,7 @@ fn a_refund_below_the_minimum_in_closing_emits_refunded_then_the_reopen() {
         investor: s.bob.clone(),
         paid: 60 * PRICE,
         tokens: 60,
-        receipts: soroban_sdk::vec![&s.e, 0],
+        receipts: vec![&s.e, 0],
         reason: sym(&s.e, "cooling_off"),
         raised: 700 * PRICE,
         sold_tokens: 700,
@@ -261,7 +261,7 @@ fn cooling_off_refund_emits_refunded_with_its_reason_and_the_totals_after() {
         investor: s.alice.clone(),
         paid: 10 * PRICE,
         tokens: 10,
-        receipts: soroban_sdk::vec![&s.e, 0],
+        receipts: vec![&s.e, 0],
         reason: sym(&s.e, "cooling_off"),
         raised: 20 * PRICE,
         sold_tokens: 20,
@@ -279,7 +279,7 @@ fn refund_purchases_emits_refunded_with_reason_owner_and_the_receipts() {
     let second = s.buy(&s.bob, 15);
     let third = s.buy(&s.bob, 5);
     s.client.close(&s.owner);
-    let receipts = soroban_sdk::vec![&s.e, third, first];
+    let receipts = vec![&s.e, third, first];
     s.client.refund_purchases(&s.bob, &receipts, &s.owner);
     let refunded = Refunded {
         investor: s.bob.clone(),
@@ -304,8 +304,30 @@ fn refund_purchases_emits_refunded_with_reason_owner_and_the_receipts() {
         ]
     );
     s.client
-        .refund_purchases(&s.bob, &soroban_sdk::vec![&s.e, second], &s.owner);
+        .refund_purchases(&s.bob, &vec![&s.e, second], &s.owner);
     assert_eq!(names(&s.e, &s.id), syms(&s.e, &["refunded"]));
+}
+
+/// Cooling-off names every purchase it undid, in ascending receipt order,
+/// and leaves out the one past its window.
+#[test]
+fn cooling_off_refund_names_the_receipts_still_in_their_window() {
+    let s = setup();
+    s.buy(&s.alice, 10);
+    s.advance(COOLING_OFF + 1);
+    let second = s.buy(&s.alice, 5);
+    let third = s.buy(&s.alice, 1);
+    s.client.cooling_off_refund(&s.alice);
+    let refunded = Refunded {
+        investor: s.alice.clone(),
+        paid: 6 * PRICE,
+        tokens: 6,
+        receipts: vec![&s.e, second, third],
+        reason: sym(&s.e, "cooling_off"),
+        raised: 10 * PRICE,
+        sold_tokens: 10,
+    };
+    assert_eq!(emitted(&s.e, &s.id), [refunded.to_xdr(&s.e, &s.id)]);
 }
 
 #[test]
@@ -320,7 +342,7 @@ fn refund_emits_refunded_per_investor_with_the_totals_falling() {
             investor: investor.clone(),
             paid: tokens * PRICE,
             tokens,
-            receipts: soroban_sdk::vec![&s.e, 0],
+            receipts: vec![&s.e, 0],
             reason: sym(&s.e, "failed"),
             raised: raised_after * PRICE,
             sold_tokens: sold_after,
@@ -383,7 +405,7 @@ fn event_sizes_match_the_interface_document() {
         investor: s.alice.clone(),
         paid: 1,
         tokens: 1,
-        receipts: soroban_sdk::vec![&s.e, 1],
+        receipts: vec![&s.e, 1],
         reason: sym(&s.e, "cooling_off"),
         raised: 1,
         sold_tokens: 1,
@@ -407,7 +429,7 @@ fn event_sizes_match_the_interface_document() {
         investor: s.alice.clone(),
         paid: 1,
         tokens: 1,
-        receipts: soroban_sdk::vec![&s.e, 1],
+        receipts: vec![&s.e, 1],
         reason: sym(&s.e, "failed"),
         raised: 1,
         sold_tokens: 1,
@@ -428,6 +450,45 @@ fn event_sizes_match_the_interface_document() {
         sizes.4
     );
     assert_eq!(sizes, (188, 336, 332, 168, 404));
+    let owner = Refunded {
+        investor: s.alice.clone(),
+        paid: 1,
+        tokens: 1,
+        receipts: vec![&s.e, 1],
+        reason: sym(&s.e, "owner"),
+        raised: 1,
+        sold_tokens: 1,
+    };
+    assert_eq!(size(owner.to_xdr(&s.e, &s.id)), 332);
+}
+
+/// The tokenizer refund follows the same rule as the failed-offering one:
+/// a refused restore is named before the money's `refunded`.
+#[test]
+fn a_refused_restore_on_a_tokenizer_refund_emits_restore_skipped_first() {
+    let s = setup();
+    let first = s.buy(&s.alice, 10);
+    s.buy(&s.alice, 5);
+    let receipts = vec![&s.e, first];
+    s.allowlist.restore(&s.alice, &receipts, &s.id);
+    s.client.refund_purchases(&s.alice, &receipts, &s.owner);
+    let skipped = RestoreSkipped {
+        investor: s.alice.clone(),
+        receipts: receipts.clone(),
+    };
+    let refunded = Refunded {
+        investor: s.alice.clone(),
+        paid: 10 * PRICE,
+        tokens: 10,
+        receipts,
+        reason: sym(&s.e, "owner"),
+        raised: 5 * PRICE,
+        sold_tokens: 5,
+    };
+    assert_eq!(
+        emitted(&s.e, &s.id),
+        [skipped.to_xdr(&s.e, &s.id), refunded.to_xdr(&s.e, &s.id)]
+    );
 }
 
 /// When the allowlist refuses the restore, the refund still pays, and
@@ -438,7 +499,7 @@ fn a_refused_restore_emits_restore_skipped_before_refunded() {
     let first = s.buy(&s.alice, 10);
     let second = s.buy(&s.alice, 5);
     s.client.cancel(&s.owner);
-    let receipts = soroban_sdk::vec![&s.e, first, second];
+    let receipts = vec![&s.e, first, second];
     // Empty the allowlist's book for alice behind the sale's back.
     s.allowlist.restore(&s.alice, &receipts, &s.id);
     s.client.refund(&s.investors(&[&s.alice]));

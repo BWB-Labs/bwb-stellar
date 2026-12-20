@@ -213,6 +213,28 @@ fn the_owners_signature_alone_closes() {
     assert_eq!(s.client.state(), SaleState::Closing);
 }
 
+/// The owner signs one call and nothing else: no investor signature, no
+/// sub-invocation to authorize.
+#[test]
+fn the_owners_signature_alone_refunds_a_purchase() {
+    let s = setup();
+    let receipt = s.buy(&s.alice, 10);
+    let receipts = soroban_sdk::vec![&s.e, receipt];
+    let args = (&s.alice, receipts.clone(), &s.owner).into_val(&s.e);
+    s.e.mock_auths(&[MockAuth {
+        address: &s.owner,
+        invoke: &MockAuthInvoke {
+            contract: &s.id,
+            fn_name: "refund_purchases",
+            args,
+            sub_invokes: &[],
+        },
+    }]);
+    s.client.refund_purchases(&s.alice, &receipts, &s.owner);
+    assert!(s.client.reservation(&s.alice).is_none());
+    assert_eq!(s.usdc.balance(&s.id), 0);
+}
+
 #[test]
 fn nobody_can_refund_in_an_investors_name_through_cooling_off() {
     let s = setup();

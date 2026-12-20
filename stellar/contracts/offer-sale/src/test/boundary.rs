@@ -168,8 +168,9 @@ fn refund_spends_at_most_the_event_budget() {
 /// The heaviest batch the unit budget lets through: each purchase adds
 /// its number to `refunded`'s receipt list on top of the unit it is
 /// charged, so two investors with 20 purchases and one with two (48
-/// units) emit the most. Still inside a transaction's event limit, with
-/// the 4 B per payment `transfer` the test SAC saves.
+/// units) emit the most: 14,304 B by the documented sizes. Still inside a
+/// transaction's event limit, with the 8 B per payment `transfer` the
+/// test SAC measures under the documented 244 B.
 #[test]
 fn the_heaviest_refund_batch_stays_under_the_event_limit() {
     let s = setup();
@@ -190,7 +191,9 @@ fn the_heaviest_refund_batch_stays_under_the_event_limit() {
         "refund 20+20+2: {} B of events",
         used.contract_events_size_bytes
     );
-    assert!(used.contract_events_size_bytes + 3 * 4 <= EVENT_BYTES * 9 / 10);
+    // Pinned, so the documented figure cannot go stale unnoticed.
+    assert_eq!(used.contract_events_size_bytes, 14_280);
+    assert!(used.contract_events_size_bytes + 3 * 8 <= EVENT_BYTES * 9 / 10);
 }
 
 /// One investor's 20 purchases undone by the owner in one call.
@@ -214,7 +217,8 @@ fn a_full_tokenizer_refund_stays_under_the_event_limit() {
 }
 
 /// `MAX_REFUND` one-purchase investors in one call: the events stay under
-/// the budget the constants promise. The payment asset here is a test SAC
+/// 48 units of 292 B. That is this batch's figure, not the ceiling: a
+/// batch with more purchases per investor passes it (see the test above). The payment asset here is a test SAC
 /// whose `transfer` encodes 4 B shorter than USDC's (its asset code is
 /// shorter), so the real figure is 16 × 4 B higher. `-- --nocapture`
 /// prints the numbers.
