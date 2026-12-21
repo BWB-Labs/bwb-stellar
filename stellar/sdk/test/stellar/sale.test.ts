@@ -1250,16 +1250,9 @@ describe('tokenizerRefund', () => {
 
     await theSale().tokenizerRefund(TOKENIZER_REFUND)
 
-    const { params } = requests.find(({ method }) => method === 'simulateTransaction') ?? {}
-    if (typeof params !== 'object' || params === null || !('transaction' in params) || typeof params.transaction !== 'string') {
-      throw new Error('No transaction simulated')
-    }
-    const [operation] = new Transaction(params.transaction, Networks.TESTNET).operations
-    if (operation?.type !== 'invokeHostFunction') throw new Error('No contract call simulated')
-    const call = operation.func.value
-    if (!(call instanceof xdr.InvokeContractArgs)) throw new Error('No contract call simulated')
-    expect(call.functionName.toString()).toBe('refund_purchases')
-    expect(call.args.map((arg) => scValToNative(arg))).toEqual([BUYER.publicKey(), REFUNDED_RECEIPTS, TREASURY])
+    const { method, args } = simulatedMethod(requests.find(({ method }) => method === 'simulateTransaction')?.params)
+    expect(method).toBe('refund_purchases')
+    expect(args.map((arg) => scValToNative(arg))).toEqual([BUYER.publicKey(), REFUNDED_RECEIPTS, TREASURY])
   })
 
   it.each([
@@ -1277,6 +1270,31 @@ describe('tokenizerRefund', () => {
     ],
     ['is the treasury’s own cooling-off refund', treasuryRefundEntry()],
     ['closes the sale', closeEntry()],
+    [
+      'carries a fourth argument',
+      entryFor(
+        contractCall(SALE, 'refund_purchases', [
+          scv.address(BUYER.publicKey()),
+          scv.vec(REFUNDED_RECEIPTS.map(scv.u32)),
+          scv.address(TREASURY),
+          scv.u32(1),
+        ]),
+        [],
+        TREASURY,
+      ),
+    ],
+    [
+      'refunds on another contract',
+      entryFor(
+        contractCall(USDC, 'refund_purchases', [
+          scv.address(BUYER.publicKey()),
+          scv.vec(REFUNDED_RECEIPTS.map(scv.u32)),
+          scv.address(TREASURY),
+        ]),
+        [],
+        TREASURY,
+      ),
+    ],
   ])('refuses an entry that %s', async (_, entry) => {
     stubCloseChain(simulated([entry]))
 
@@ -1302,11 +1320,48 @@ describe('tokenizerRefund', () => {
     expect(requests).toEqual([])
   })
 
-  it('prepares a refund of the most receipts an investor can hold', async () => {
-    const receipts = Array.from({ length: 20 }, (_, number) => number)
+  it.each([
+    ['the most receipts an investor can hold', Array.from({ length: 20 }, (_, number) => number)],
+    ['one receipt', [4]],
+    ['the largest number the contract counts', [4_294_967_295]],
+  ])('prepares a refund of %s', async (_, receipts) => {
     stubCloseChain(simulated([tokenizerRefundEntry({ receipts })]))
 
     expect(await theSale().tokenizerRefund({ ...TOKENIZER_REFUND, receipts })).toMatchObject({ success: true, data: { receipts } })
+  })
+
+  it.each([
+    ['a list with a gap', [4, , 9]],
+    ['something that is not a list', 'abc'],
+    ['no list at all', undefined],
+  ])('refuses %s from a caller that skips the types, without asking the chain', async (_, receipts) => {
+    const requests = stubCloseChain(simulated([tokenizerRefundEntry()]))
+
+    // @ts-expect-error a JavaScript caller can pass what the types forbid
+    expect(await theSale().tokenizerRefund({ ...TOKENIZER_REFUND, receipts })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.INVALID_RECEIPTS },
+    })
+    expect(requests).toEqual([])
+  })
+
+  it('refuses a simulation asking for more than one entry', async () => {
+    stubCloseChain(simulated([tokenizerRefundEntry(), tokenizerRefundEntry()]))
+
+    expect(await theSale().tokenizerRefund(TOKENIZER_REFUND)).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION },
+    })
+  })
+
+  it('keeps the receipts as they were asked, whatever the caller does to its list afterwards', async () => {
+    const receipts = [...REFUNDED_RECEIPTS]
+    stubCloseChain(simulated([tokenizerRefundEntry()]))
+
+    const refund = await theSale().tokenizerRefund({ ...TOKENIZER_REFUND, receipts })
+    receipts.push(7)
+
+    expect(refund).toMatchObject({ success: true, data: { receipts: REFUNDED_RECEIPTS } })
   })
 
   it.each([
@@ -1376,6 +1431,50 @@ describe('authorizeTokenizerRefund', () => {
         signatures: signedBy(refund.entryHash, [FIRST, SECOND]),
       }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION } })
+    expect(requests).toEqual([])
+  })
+
+  it('refuses a prepared refund that lost its receipts, without asking the chain', async () => {
+    const { receipts: _, ...refund } = await preparedTokenizerRefund()
+    const requests = stubTreasury()
+
+    expect(
+      // @ts-expect-error a stored prepared refund can come back without a field
+      await theSale().authorizeTokenizerRefund({ prepared: refund, signatures: signedBy(refund.entryHash, [FIRST, SECOND]) }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION } })
+    expect(requests).toEqual([])
+  })
+
+  it('refuses signatures over a refund whose expiration was changed after it was prepared, without asking the chain', async () => {
+    const refund = await preparedTokenizerRefund()
+    const requests = stubTreasury()
+
+    expect(
+      await theSale().authorizeTokenizerRefund({
+        prepared: { ...refund, expirationLedger: refund.expirationLedger + 1 },
+        signatures: signedBy(refund.entryHash, [FIRST, SECOND]),
+      }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.SIGNATURE_MISMATCH } })
+    expect(requests).toEqual([])
+  })
+
+  it('counts an officer who signed twice once', async () => {
+    const refund = await preparedTokenizerRefund()
+    stubTreasury()
+
+    expect(
+      await theSale().authorizeTokenizerRefund({ prepared: refund, signatures: signedBy(refund.entryHash, [FIRST, FIRST]) }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.BELOW_THRESHOLD } })
+  })
+
+  it('is not taken for a close or for the treasury’s own cooling-off refund', async () => {
+    const refund = await preparedTokenizerRefund()
+    const requests = stubTreasury()
+    const signatures = signedBy(refund.entryHash, [FIRST, SECOND])
+    const refusal = { success: false, error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION } }
+
+    expect(await theSale().authorizeClose({ prepared: refund, signatures })).toMatchObject(refusal)
+    expect(await theSale().authorizeTreasuryRefund({ prepared: refund, signatures })).toMatchObject(refusal)
     expect(requests).toEqual([])
   })
 

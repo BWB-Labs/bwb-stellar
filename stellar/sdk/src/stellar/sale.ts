@@ -35,7 +35,7 @@ const RESTORE_SKIPPED_EVENT = 'restore_skipped'
 const COOLING_OFF_REASON = 'cooling_off'
 const TOKENIZER_REASON = 'owner'
 const MAX_REFUNDED_RECEIPTS = 20
-const MAX_RECEIPT = 4_294_967_295
+const U32_MAX = 4_294_967_295
 
 const CONTRACT_REFUSALS: Record<string, SaleRefusalCode> = {
   ...TOKEN_CONTRACT_REFUSALS,
@@ -124,16 +124,18 @@ function coversTokenizerRefund(
     investor === buyer &&
     caller === treasury &&
     Array.isArray(named) &&
+    Array.isArray(receipts) &&
     named.length === receipts.length &&
     named.every((receipt, position) => receipt === receipts[position])
   )
 }
 
-function areRefundable(receipts: Array<number>): boolean {
+function isReceiptList(receipts: unknown): receipts is Array<number> {
   return (
+    Array.isArray(receipts) &&
     receipts.length >= 1 &&
     receipts.length <= MAX_REFUNDED_RECEIPTS &&
-    receipts.every((receipt) => Number.isInteger(receipt) && receipt >= 0 && receipt <= MAX_RECEIPT) &&
+    Array.from(receipts).every((receipt) => Number.isInteger(receipt) && receipt >= 0 && receipt <= U32_MAX) &&
     new Set(receipts).size === receipts.length
   )
 }
@@ -162,10 +164,9 @@ function refundIn(
   event: xdr.ContractEvent,
   { sale, buyer, reason }: { sale: string; buyer: string; reason: string },
 ): Omit<RefundReceipt, 'chargedReceipts'> | undefined {
-  const refunded = buyerEventData(event, { sale, buyer, name: REFUNDED_EVENT }) ?? {}
-  const { tokens, paid } = refunded
-  return refunded.reason === reason && typeof tokens === 'bigint' && typeof paid === 'bigint'
-    ? { quotas: tokens, paid, receipts: receiptNumbers(refunded.receipts) }
+  const { tokens, paid, reason: given, receipts } = buyerEventData(event, { sale, buyer, name: REFUNDED_EVENT }) ?? {}
+  return given === reason && typeof tokens === 'bigint' && typeof paid === 'bigint'
+    ? { quotas: tokens, paid, receipts: receiptNumbers(receipts) }
     : undefined
 }
 
@@ -211,14 +212,14 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
       : succeed(expirationLedger, `The entry expires at ledger ${expirationLedger}`)
   }
 
-  function treasuryEntryOf(entry: string, treasury: string, { covers }: TreasuryCall): xdr.SorobanAuthorizationEntry | undefined {
+  function treasuryEntryOf(entry: string, treasury: string, covers: TreasuryCall['covers']): xdr.SorobanAuthorizationEntry | undefined {
     const unsigned = entryOf(entry)
     return unsigned !== undefined && inspectAuthEntry(unsigned).address === treasury && covers(unsigned, treasury)
       ? unsigned
       : undefined
   }
 
-  function aloneCovers(method: string) {
+  function coversTreasuryCall(method: string) {
     return (entry: xdr.SorobanAuthorizationEntry, treasury: string) => coversCall(entry, { sale: address, method, account: treasury })
   }
 
@@ -268,10 +269,9 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
 
   async function authorizedByOfficers(
     { treasury, entry, expirationLedger, signatures }: PreparedForOfficers & { signatures: Array<AddressSignature> },
-    call: TreasuryCall,
+    { method, operation, covers, authorized }: TreasuryCall,
   ): Promise<Result<AuthorizedPurchase, SaleRefusal>> {
-    const { method, operation, authorized } = call
-    const unsigned = treasuryEntryOf(entry, treasury, call)
+    const unsigned = treasuryEntryOf(entry, treasury, covers)
     if (unsigned === undefined) {
       return refused(SALE_REFUSAL.UNEXPECTED_AUTHORIZATION, `The entry is not ${treasury}'s ${method} on ${address}`)
     }
@@ -322,15 +322,15 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     })
   }
 
-  const closing: TreasuryCall = { method: 'close', operation: closeOperation, covers: aloneCovers('close'), authorized: 'Close authorized' }
+  const closing: TreasuryCall = { method: 'close', operation: closeOperation, covers: coversTreasuryCall('close'), authorized: 'Close authorized' }
   const refunding: TreasuryCall = {
     method: 'cooling_off_refund',
     operation: refundOperation,
-    covers: aloneCovers('cooling_off_refund'),
+    covers: coversTreasuryCall('cooling_off_refund'),
     authorized: 'Refund authorized',
   }
 
-  function refundingPurchases(buyer: string, receipts: Array<number>): TreasuryCall {
+  function tokenizerRefunding(buyer: string, receipts: Array<number>): TreasuryCall {
     return {
       method: 'refund_purchases',
       operation: (treasury, auth) =>
@@ -345,7 +345,7 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     }
   }
 
-  function refundRead(
+  function readRefund(
     { buyer, transaction }: { buyer: string; transaction: { resultMeta: string } },
     { reason, missing }: { reason: string; missing: string },
   ): Result<RefundReceipt, SaleRefusal> {
@@ -399,10 +399,10 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     },
 
     refundReceipt: (settled) =>
-      refundRead(settled, { reason: COOLING_OFF_REASON, missing: `No cooling-off refund to ${settled.buyer} in this transaction` }),
+      readRefund(settled, { reason: COOLING_OFF_REASON, missing: `No cooling-off refund to ${settled.buyer} in this transaction` }),
 
     tokenizerRefundReceipt: (settled) =>
-      refundRead(settled, { reason: TOKENIZER_REASON, missing: `No tokenizer refund to ${settled.buyer} in this transaction` }),
+      readRefund(settled, { reason: TOKENIZER_REASON, missing: `No tokenizer refund to ${settled.buyer} in this transaction` }),
 
     read: () =>
       onChain(async (server) => {
@@ -466,18 +466,18 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
       if (!StrKey.isValidEd25519PublicKey(buyer)) {
         return refused(SALE_REFUSAL.INVALID_BUYER, `${buyer} is not an account address`)
       }
-      if (!areRefundable(receipts)) {
+      if (!isReceiptList(receipts)) {
         return refused(
           SALE_REFUSAL.INVALID_RECEIPTS,
           `A tokenizer refund names 1 to ${MAX_REFUNDED_RECEIPTS} receipt numbers, each once`,
         )
       }
-      const prepared = await preparedForOfficers({ treasury, validUntil }, refundingPurchases(buyer, receipts))
-      return prepared.success ? succeed({ ...prepared.data, buyer, receipts }, prepared.message) : prepared
+      const prepared = await preparedForOfficers({ treasury, validUntil }, tokenizerRefunding(buyer, receipts))
+      return prepared.success ? succeed({ ...prepared.data, buyer, receipts: [...receipts] }, prepared.message) : prepared
     },
 
     authorizeTokenizerRefund: ({ prepared, signatures }) =>
-      authorizedByOfficers({ ...prepared, signatures }, refundingPurchases(prepared.buyer, prepared.receipts)),
+      authorizedByOfficers({ ...prepared, signatures }, tokenizerRefunding(prepared.buyer, prepared.receipts)),
   }
 }
 
