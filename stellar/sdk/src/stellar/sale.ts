@@ -8,9 +8,12 @@ import {
   type AuthorizedPurchase,
   type Investment,
   type PreparedPurchase,
+  type PreparedRefund,
   type PreparedTreasuryPurchase,
+  type PreparedTreasuryRefund,
   type Purchase,
   type PurchaseReceipt,
+  type Refund,
   type RefundReceipt,
   type Sale,
   type SaleRefusal,
@@ -18,6 +21,7 @@ import {
   type SaleState,
   type SaleView,
   type TreasuryPurchase,
+  type TreasuryRefund,
 } from '../sale.js'
 import {
   contractCallOf,
@@ -370,6 +374,27 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     authorized: 'Refund authorized',
   }
 
+  function coolingOffRefund(refund: TreasuryRefund): Promise<Result<PreparedTreasuryRefund, SaleRefusal>>
+  function coolingOffRefund(refund: Refund): Promise<Result<PreparedRefund, SaleRefusal>>
+  async function coolingOffRefund(
+    refund: Refund | TreasuryRefund,
+  ): Promise<Result<PreparedRefund | PreparedTreasuryRefund, SaleRefusal>> {
+    if ('treasury' in refund) return preparedForOfficers(refund, refunding)
+    const { buyer } = refund
+    if (!StrKey.isValidEd25519PublicKey(buyer)) {
+      return refused(SALE_REFUSAL.INVALID_BUYER, `${buyer} is not an account address`)
+    }
+    return onChain(async (server) => {
+      const prepared = await prepareEntry(server, {
+        operation: refundOperation(buyer, []),
+        signer: buyer,
+        covers: (entry) => coversCall(entry, { sale: address, method: 'cooling_off_refund', account: buyer }),
+        unexpected: 'The refund did not ask the buyer for one entry covering it',
+      })
+      return prepared.success ? succeed({ ...prepared.data, buyer }, 'Refund prepared for the buyer to sign') : prepared
+    })
+  }
+
   function tokenizerRefunding(buyer: string, receipts: Array<number>): TreasuryCall {
     return {
       method: 'refund_purchases',
@@ -464,34 +489,23 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
       })
     },
 
-    coolingOffRefund: async ({ buyer }) => {
-      if (!StrKey.isValidEd25519PublicKey(buyer)) {
-        return refused(SALE_REFUSAL.INVALID_BUYER, `${buyer} is not an account address`)
-      }
-      return onChain(async (server) => {
-        const prepared = await prepareEntry(server, {
-          operation: refundOperation(buyer, []),
-          signer: buyer,
-          covers: (entry) => coversCall(entry, { sale: address, method: 'cooling_off_refund', account: buyer }),
-          unexpected: 'The refund did not ask the buyer for one entry covering it',
-        })
-        return prepared.success ? succeed({ ...prepared.data, buyer }, 'Refund prepared for the buyer to sign') : prepared
-      })
-    },
+    coolingOffRefund,
 
-    authorizeRefund: ({ prepared, signature }) =>
-      authorize({
+    authorizeRefund: (signed) => {
+      if ('signatures' in signed) {
+        const { prepared, signatures } = signed
+        return authorizedByOfficers({ ...prepared, signatures }, refunding)
+      }
+      const { prepared, signature } = signed
+      return authorize({
         prepared,
         signer: prepared.buyer,
         signature,
         covers: (entry) => coversCall(entry, { sale: address, method: 'cooling_off_refund', account: prepared.buyer }),
         call: (auth) => refundOperation(prepared.buyer, auth),
         message: 'Refund authorized',
-      }),
-
-    treasuryCoolingOffRefund: ({ treasury, validUntil }) => preparedForOfficers({ treasury, validUntil }, refunding),
-
-    authorizeTreasuryRefund: ({ prepared, signatures }) => authorizedByOfficers({ ...prepared, signatures }, refunding),
+      })
+    },
 
     tokenizerRefund: async ({ treasury, buyer, receipts, validUntil }) => {
       if (!StrKey.isValidEd25519PublicKey(buyer)) {

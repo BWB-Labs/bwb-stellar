@@ -984,12 +984,12 @@ const treasuryRefundEntry = (overrides: Parameters<typeof refundEntry>[0] = {}) 
 
 async function preparedTreasuryRefund() {
   stubCloseChain(simulated([treasuryRefundEntry()]))
-  const refund = await theSale().treasuryCoolingOffRefund({ treasury: TREASURY, validUntil: VALID_UNTIL })
+  const refund = await theSale().coolingOffRefund({ treasury: TREASURY, validUntil: VALID_UNTIL })
   if (!refund.success) throw new Error(refund.message)
   return refund.data
 }
 
-describe('treasuryCoolingOffRefund', () => {
+describe('coolingOffRefund by a treasury', () => {
   it('returns the one entry the treasury’s officers sign, valid until the moment the caller names', async () => {
     const refund = await preparedTreasuryRefund()
 
@@ -1011,7 +1011,7 @@ describe('treasuryCoolingOffRefund', () => {
   ])('refuses an entry that %s', async (_, entry) => {
     stubCloseChain(simulated([entry]))
 
-    expect(await theSale().treasuryCoolingOffRefund({ treasury: TREASURY, validUntil: VALID_UNTIL })).toMatchObject({
+    expect(await theSale().coolingOffRefund({ treasury: TREASURY, validUntil: VALID_UNTIL })).toMatchObject({
       success: false,
       error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION },
     })
@@ -1020,7 +1020,7 @@ describe('treasuryCoolingOffRefund', () => {
   it('refuses a treasury that is not an account address, without asking the chain', async () => {
     const requests = stubCloseChain(simulated([treasuryRefundEntry()]))
 
-    expect(await theSale().treasuryCoolingOffRefund({ treasury: SALE, validUntil: VALID_UNTIL })).toMatchObject({
+    expect(await theSale().coolingOffRefund({ treasury: SALE, validUntil: VALID_UNTIL })).toMatchObject({
       success: false,
       error: { code: SALE_REFUSAL.INVALID_TREASURY },
     })
@@ -1034,7 +1034,7 @@ describe('treasuryCoolingOffRefund', () => {
   ])('names contract error %i as %s', async (contractError, code) => {
     stubCloseChain({ latestLedger: LATEST_LEDGER, error: `HostError: Error(Contract, #${contractError})`, events: [] })
 
-    expect(await theSale().treasuryCoolingOffRefund({ treasury: TREASURY, validUntil: VALID_UNTIL })).toMatchObject({
+    expect(await theSale().coolingOffRefund({ treasury: TREASURY, validUntil: VALID_UNTIL })).toMatchObject({
       success: false,
       error: { code },
     })
@@ -1044,17 +1044,17 @@ describe('treasuryCoolingOffRefund', () => {
     stubCloseChain(simulated([treasuryRefundEntry()]))
 
     expect(
-      await theSale().treasuryCoolingOffRefund({ treasury: TREASURY, validUntil: LATEST_CLOSE_TIME * 1_000 }),
+      await theSale().coolingOffRefund({ treasury: TREASURY, validUntil: LATEST_CLOSE_TIME * 1_000 }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.VALID_UNTIL_PASSED } })
   })
 })
 
-describe('authorizeTreasuryRefund', () => {
+describe('authorizeRefund by a treasury’s officers', () => {
   it('signs the refund with the officers’ signatures in raw public key order and simulates it again', async () => {
     const refund = await preparedTreasuryRefund()
     const requests = stubTreasury()
 
-    const authorized = await theSale().authorizeTreasuryRefund({ prepared: refund, signatures: signedBy(refund.entryHash, OFFICERS) })
+    const authorized = await theSale().authorizeRefund({ prepared: refund, signatures: signedBy(refund.entryHash, OFFICERS) })
 
     if (!authorized.success) throw new Error(authorized.message)
     const [entry] = simulatedEntries(requests.find(({ method }) => method === 'simulateTransaction')?.params)
@@ -1074,7 +1074,7 @@ describe('authorizeTreasuryRefund', () => {
     const requests = stubTreasury()
 
     expect(
-      await theSale().authorizeTreasuryRefund({ prepared: refund, signatures: signedBy(refund.entryHash, [FIRST]) }),
+      await theSale().authorizeRefund({ prepared: refund, signatures: signedBy(refund.entryHash, [FIRST]) }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.BELOW_THRESHOLD } })
     expect(requests.map(({ method }) => method)).not.toContain('simulateTransaction')
   })
@@ -1084,7 +1084,7 @@ describe('authorizeTreasuryRefund', () => {
     const requests = stubTreasury()
 
     expect(
-      await theSale().authorizeTreasuryRefund({
+      await theSale().authorizeRefund({
         prepared: { ...refund, entry: closeEntry().toXDR('base64') },
         signatures: signedBy(refund.entryHash, [FIRST, SECOND]),
       }),
@@ -1097,7 +1097,7 @@ describe('authorizeTreasuryRefund', () => {
     stubTreasury()
 
     expect(
-      await theSale().authorizeTreasuryRefund({
+      await theSale().authorizeRefund({
         prepared: refund,
         signatures: signedBy(refund.entryHash, [FIRST, SECOND, Keypair.random()]),
       }),
@@ -1109,7 +1109,7 @@ describe('authorizeTreasuryRefund', () => {
     stubTreasury({ latestLedger: LATEST_LEDGER, error: 'HostError: Error(Contract, #6212)', events: [] })
 
     expect(
-      await theSale().authorizeTreasuryRefund({ prepared: refund, signatures: signedBy(refund.entryHash, [FIRST, SECOND]) }),
+      await theSale().authorizeRefund({ prepared: refund, signatures: signedBy(refund.entryHash, [FIRST, SECOND]) }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.COOLING_OFF_CLOSED } })
   })
 })
@@ -1498,7 +1498,7 @@ describe('authorizeTokenizerRefund', () => {
     const refusal = { success: false, error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION } }
 
     expect(await theSale().authorizeClose({ prepared: refund, signatures })).toMatchObject(refusal)
-    expect(await theSale().authorizeTreasuryRefund({ prepared: refund, signatures })).toMatchObject(refusal)
+    expect(await theSale().authorizeRefund({ prepared: refund, signatures })).toMatchObject(refusal)
     expect(requests).toEqual([])
   })
 
@@ -1784,7 +1784,7 @@ describe('authorize by a treasury’s officers', () => {
       ).toMatchObject(refusal)
     }
     expect(await theSale().authorizeClose({ prepared: purchase, signatures })).toMatchObject(refusal)
-    expect(await theSale().authorizeTreasuryRefund({ prepared: purchase, signatures })).toMatchObject(refusal)
+    expect(await theSale().authorizeRefund({ prepared: purchase, signatures })).toMatchObject(refusal)
     expect(
       await theSale().authorizeTokenizerRefund({ prepared: { ...tokenizerRefund, ...purchase }, signatures }),
     ).toMatchObject(refusal)
