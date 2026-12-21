@@ -550,11 +550,24 @@ fn holder() -> impl Strategy<Value = usize> {
     0..HOLDERS
 }
 
-fn quotas() -> impl Strategy<Value = i128> {
-    1i128..=400
+/// Quotas to move, sized against `supply` so holders end up with anything
+/// from a sliver to all of it: a few, any part, an even split give or take
+/// one, or every quota.
+fn quotas(supply: i128) -> impl Strategy<Value = i128> {
+    let even = supply / HOLDERS as i128;
+    prop_oneof![
+        2 => 1i128..=400,
+        3 => 1i128..=supply,
+        2 => (-1i128..=1).prop_map(move |off| (even + off).max(1)),
+        1 => Just(supply),
+    ]
 }
 
-fn op() -> impl Strategy<Value = Op> {
+fn give(supply: i128) -> impl Strategy<Value = Op> {
+    (holder(), quotas(supply)).prop_map(|(to, quotas)| Op::Give { to, quotas })
+}
+
+fn op(supply: i128) -> impl Strategy<Value = Op> {
     prop_oneof![
         4 => (actor(), amount()).prop_map(|(actor, amount)| Op::Deposit { actor, amount }),
         4 => prop::collection::vec(0..=HOLDERS, 1..=5).prop_map(|holders| Op::Claim { holders }),
@@ -562,9 +575,9 @@ fn op() -> impl Strategy<Value = Op> {
         2 => (actor(), amount()).prop_map(|(actor, amount)| Op::Withdraw { actor, amount }),
         1 => actor().prop_map(|actor| Op::Pause { actor }),
         1 => actor().prop_map(|actor| Op::Unpause { actor }),
-        3 => (holder(), quotas()).prop_map(|(to, quotas)| Op::Give { to, quotas }),
-        2 => (holder(), quotas()).prop_map(|(from, quotas)| Op::Return { from, quotas }),
-        1 => (holder(), holder(), quotas())
+        3 => give(supply),
+        2 => (holder(), quotas(supply)).prop_map(|(from, quotas)| Op::Return { from, quotas }),
+        1 => (holder(), holder(), quotas(supply))
             .prop_map(|(from, to, quotas)| Op::Transfer { from, to, quotas }),
         1 => Just(Op::AddTrustline),
     ]
@@ -592,8 +605,9 @@ proptest! {
     /// records stay consistent.
     #[test]
     fn any_sequence_keeps_the_money_and_the_records_consistent(
-        supply in supply(),
-        ops in prop::collection::vec(op(), 1..=12),
+        (supply, ops) in supply().prop_flat_map(|supply| {
+            (Just(supply), prop::collection::vec(op(supply), 1..=12))
+        }),
     ) {
         run(supply, false, &[], &ops);
     }
@@ -602,12 +616,13 @@ proptest! {
     /// operating rule requires; no holder is paid more than its share.
     #[test]
     fn under_the_operating_rule_no_holder_is_paid_more_than_its_share(
-        supply in supply(),
-        gives in prop::collection::vec(
-            (holder(), quotas()).prop_map(|(to, quotas)| Op::Give { to, quotas }),
-            0..=3,
-        ),
-        ops in prop::collection::vec(op(), 1..=10),
+        (supply, gives, ops) in supply().prop_flat_map(|supply| {
+            (
+                Just(supply),
+                prop::collection::vec(give(supply), 0..=3),
+                prop::collection::vec(op(supply), 1..=10),
+            )
+        }),
     ) {
         run(supply, true, &gives, &ops);
     }
