@@ -8,7 +8,7 @@ use super::std::string::String as StdString;
 use proptest::prelude::*;
 use soroban_sdk::{
     testutils::{Address as _, EnvTestConfig},
-    Address, BytesN, Env, String, Symbol,
+    Address, Bytes, BytesN, Env, String, Symbol,
 };
 
 use super::{code, constructor_failed, err, sale, setup_in, Setup, TryResult};
@@ -155,12 +155,26 @@ fn valid_args() -> impl Strategy<Value = Args> {
         )
 }
 
-/// The created token and sale are at the addresses the salt gives and are
-/// wired as `sent` asked, with the factory's stored values for the rest.
+/// Where the host puts a contract the factory deploys for `salt` under
+/// `name`: at sha256(salt ‖ name), worked out here and not by the factory,
+/// as the backend does off-chain.
+fn derived(s: &Setup, salt: &BytesN<32>, name: &[u8]) -> Address {
+    let mut bytes = Bytes::from_array(&s.e, &salt.to_array());
+    bytes.extend_from_slice(name);
+    let sub_salt: BytesN<32> = s.e.crypto().sha256(&bytes).into();
+    s.e.deployer()
+        .with_address(s.id.clone(), sub_salt)
+        .deployed_address()
+}
+
+/// The created token and sale are at the addresses the salt gives, both by
+/// the factory's prediction and by the host's derivation, and are wired as
+/// `sent` asked, with the factory's stored values for the rest.
 fn check_created(s: &Setup, sent: &Sent, created: &(Address, Address)) {
     let (token_id, sale_id) = created;
     assert_eq!(created, &s.client.offer_addresses(&sent.salt));
-    assert_ne!(token_id, sale_id);
+    assert_eq!(*token_id, derived(s, &sent.salt, b"token"));
+    assert_eq!(*sale_id, derived(s, &sent.salt, b"sale"));
 
     let token = s.token(token_id);
     assert_eq!(token.admin(), sent.treasury);
