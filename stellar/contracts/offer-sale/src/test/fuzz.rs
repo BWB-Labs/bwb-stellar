@@ -7,7 +7,8 @@
 //! nothing.
 //!
 //! A sequence starts with a fixed prefix that sets the sale up: nothing,
-//! two large purchases taken to Closing, Successful or Failed, or a crowd
+//! two large purchases taken to Closing, Successful or Failed (some landing
+//! on the minimum or the sell-out, or one token off), or a crowd
 //! of one-token purchases (alice up to `MAX_PURCHASES`, bob and dave enough
 //! that a refund of all three exceeds `REFUND_UNITS`). Prefix steps go
 //! through `apply` like the rest, with the invariants checked after each,
@@ -31,12 +32,13 @@ use soroban_sdk::{
 };
 
 use super::{
-    code, err, setup_in, setup_preparing_in, Setup, COOLING_OFF, MIN_PERCENT, PRICE, SUPPLY,
+    code, err, setup_in, setup_preparing_in, Setup, COOLING_OFF, MIN_PERCENT, PRICE,
+    SUCCESS_TOKENS, SUPPLY,
 };
 use crate::{
     Contracts, OfferSale, OfferSaleError, PowerHolders, SaleConfig, SaleState,
-    MAX_COOLING_OFF_SECS, MAX_PURCHASES, MAX_REFUND, MAX_RELEASE, MIN_COOLING_OFF_SECS,
-    REFUND_UNITS,
+    MAX_COOLING_OFF_SECS, MAX_PAYOUTS, MAX_PURCHASES, MAX_REFUND, MAX_RELEASE,
+    MIN_COOLING_OFF_SECS, REFUND_UNITS,
 };
 
 /// What each investor holds in payment asset at the start: the whole
@@ -46,6 +48,10 @@ const FUNDS: i128 = SUPPLY * PRICE;
 /// alice, bob and dave are on the allowlist; carol is funded but never
 /// allowed.
 const INVESTORS: usize = 4;
+/// dave's allocation per period: well under the supply's worth, so his
+/// purchases run into the allowlist's cap (`AllocationExceeded`) while
+/// alice's and bob's cannot.
+const DAVE_CAP: i128 = 200 * PRICE;
 const ALICE: usize = 0;
 const BOB: usize = 1;
 const CAROL: usize = 2;
@@ -78,6 +84,14 @@ enum Op {
         tokens: i128,
         extra: i128,
     },
+    /// A whole-token purchase that takes the tokens sold to `offset` from
+    /// `mark`, so the minimum and the sell-out are hit exactly and missed
+    /// by one.
+    BuyTo {
+        investor: usize,
+        mark: Mark,
+        offset: i128,
+    },
     CoolingOffRefund(usize),
     Close(Actor),
     Reopen(Actor),
@@ -85,12 +99,11 @@ enum Op {
     Finalize,
     Release(StdVec<usize>),
     Refund(StdVec<usize>),
-    /// One leg of `percent` of the withdrawable amount, to the treasury or
-    /// to the sale itself.
+    /// Payouts in one call: their sum is what must fit the withdrawable
+    /// amount.
     WithdrawPayment {
         caller: Actor,
-        to_sale: bool,
-        percent: i128,
+        legs: StdVec<Leg>,
     },
     /// `percent` of the tokens the sale holds, to the owner.
     WithdrawTokens {
@@ -100,6 +113,31 @@ enum Op {
     Pause(Actor),
     Unpause(Actor),
     Advance(u64),
+}
+
+/// A count of tokens sold that changes what the sale allows.
+#[derive(Clone, Copy, Debug)]
+enum Mark {
+    /// The least that lets the sale close.
+    Minimum,
+    /// Every token: the sale closes itself and cannot reopen.
+    Supply,
+}
+
+/// One payout of `withdraw_payment`, to the treasury or to the sale itself.
+#[derive(Clone, Copy, Debug)]
+struct Leg {
+    to_sale: bool,
+    share: Share,
+}
+
+/// A payout's amount.
+#[derive(Clone, Copy, Debug)]
+enum Share {
+    /// A percentage of the withdrawable amount.
+    Percent(i128),
+    /// `i128::MAX`: two of them overflow the sum.
+    Max,
 }
 
 /// One purchase as the model keeps it. `period` is the allowlist period it
@@ -171,6 +209,15 @@ impl Model {
             .sum()
     }
 
+    /// What the allowlist lets `investor` pay in one period.
+    fn cap(investor: usize) -> i128 {
+        if investor == DAVE {
+            DAVE_CAP
+        } else {
+            FUNDS
+        }
+    }
+
     /// Tokens the sale contract should hold.
     fn held(&self) -> i128 {
         SUPPLY - self.burned - self.released - self.tokens_withdrawn
@@ -199,7 +246,7 @@ impl Fuzz<'_> {
         let carol = Address::generate(&s.e);
         s.fund(&carol, FUNDS);
         let dave = Address::generate(&s.e);
-        s.allow(&dave, FUNDS);
+        s.allow(&dave, DAVE_CAP);
         s.fund(&dave, FUNDS);
         let treasury = Address::generate(&s.e);
         let investors = [s.alice.clone(), s.bob.clone(), carol, dave];
@@ -222,6 +269,26 @@ impl Model {
         (self.raised - self.withdrawn) * percent / 100
     }
 
+    fn leg_amount(&self, leg: &Leg) -> i128 {
+        match leg.share {
+            Share::Percent(percent) => self.payout(percent),
+            Share::Max => i128::MAX,
+        }
+    }
+
+    /// The plain purchase a `BuyTo` comes to with the sale as it stands.
+    fn buy_to(&self, investor: usize, mark: Mark, offset: i128) -> Op {
+        let target = match mark {
+            Mark::Minimum => SUCCESS_TOKENS,
+            Mark::Supply => SUPPLY,
+        };
+        Op::Buy {
+            investor,
+            tokens: target - self.sold + offset,
+            extra: 0,
+        }
+    }
+
     fn token_withdrawal(&self, percent: i128) -> i128 {
         self.held() * percent / 100
     }
@@ -236,6 +303,11 @@ impl Model {
         let mut next = self.clone();
         let open = matches!(self.state, SaleState::Active | SaleState::Closing);
         match op {
+            Op::BuyTo {
+                investor,
+                mark,
+                offset,
+            } => return self.step(&self.buy_to(*investor, *mark, *offset), period),
             Op::Buy {
                 investor,
                 tokens,
@@ -267,7 +339,7 @@ impl Model {
                 if i == CAROL {
                     return Err(OfferAllowlistError::InvestorNotEnabled as u32);
                 }
-                if self.charged(i, period) + amount > FUNDS {
+                if self.charged(i, period) + amount > Model::cap(i) {
                     return Err(OfferAllowlistError::AllocationExceeded as u32);
                 }
                 next.live[i].push(Bought {
@@ -394,12 +466,7 @@ impl Model {
                     next.raised -= live.iter().map(|b| b.paid).sum::<i128>();
                 }
             }
-            Op::WithdrawPayment {
-                caller,
-                to_sale,
-                percent,
-            } => {
-                let amount = self.payout(*percent);
+            Op::WithdrawPayment { caller, legs } => {
                 if self.paused {
                     return Err(ENFORCED_PAUSE);
                 }
@@ -409,16 +476,27 @@ impl Model {
                 if self.state != SaleState::Successful {
                     return fail(E::NotSuccessful);
                 }
-                if amount <= 0 {
-                    return fail(E::NonPositiveAmount);
+                if legs.len() > MAX_PAYOUTS as usize {
+                    return fail(E::BatchTooLarge);
                 }
-                if *to_sale {
-                    return fail(E::InvalidRecipient);
+                let mut total = 0i128;
+                for leg in legs {
+                    let amount = self.leg_amount(leg);
+                    if amount <= 0 {
+                        return fail(E::NonPositiveAmount);
+                    }
+                    if leg.to_sale {
+                        return fail(E::InvalidRecipient);
+                    }
+                    total = match total.checked_add(amount) {
+                        Some(sum) => sum,
+                        None => return fail(E::ExceedsWithdrawable),
+                    };
                 }
-                if amount > self.raised - self.withdrawn {
+                if total > self.raised - self.withdrawn {
                     return fail(E::ExceedsWithdrawable);
                 }
-                next.withdrawn += amount;
+                next.withdrawn += total;
             }
             Op::WithdrawTokens { caller, percent } => {
                 let amount = self.token_withdrawal(*percent);
@@ -494,6 +572,11 @@ impl Fuzz<'_> {
             };
         }
         match op {
+            Op::BuyTo {
+                investor,
+                mark,
+                offset,
+            } => self.call(&m.buy_to(*investor, *mark, *offset)),
             Op::Buy {
                 investor,
                 tokens,
@@ -506,17 +589,19 @@ impl Fuzz<'_> {
             Op::Finalize => passed!(c.try_finalize()),
             Op::Release(list) => passed!(c.try_release(&self.list(list))),
             Op::Refund(list) => passed!(c.try_refund(&self.list(list))),
-            Op::WithdrawPayment {
-                caller,
-                to_sale,
-                percent,
-            } => {
-                let to = if *to_sale {
-                    self.s.id.clone()
-                } else {
-                    self.treasury.clone()
-                };
-                let payouts = self.s.payouts(&[(&to, m.payout(*percent))]);
+            Op::WithdrawPayment { caller, legs } => {
+                let legs: StdVec<(&Address, i128)> = legs
+                    .iter()
+                    .map(|leg| {
+                        let to = if leg.to_sale {
+                            &self.s.id
+                        } else {
+                            &self.treasury
+                        };
+                        (to, m.leg_amount(leg))
+                    })
+                    .collect();
+                let payouts = self.s.payouts(&legs);
                 passed!(c.try_withdraw_payment(&payouts, &self.address(*caller)))
             }
             Op::WithdrawTokens { caller, percent } => {
@@ -540,7 +625,7 @@ impl Fuzz<'_> {
 fn apply(f: &mut Fuzz, op: &Op) {
     // Only a purchase reads the period; skipping the call elsewhere saves
     // time for more steps.
-    let period = if matches!(op, Op::Buy { .. }) {
+    let period = if matches!(op, Op::Buy { .. } | Op::BuyTo { .. }) {
         f.period()
     } else {
         0
@@ -702,6 +787,37 @@ fn percent() -> impl Strategy<Value = i128> {
     prop_oneof![Just(0i128), Just(100), 1i128..=100, 101i128..=150]
 }
 
+/// Payouts for one `withdraw_payment`: mostly one, often a few, among them
+/// two or three that each fit the withdrawable amount while their sum may
+/// not, rarely a batch at the edge of `MAX_PAYOUTS`.
+fn legs() -> impl Strategy<Value = StdVec<Leg>> {
+    let leg = || {
+        (
+            prop::bool::weighted(0.05),
+            prop_oneof![
+                19 => percent().prop_map(Share::Percent),
+                1 => Just(Share::Max),
+            ],
+        )
+            .prop_map(|(to_sale, share)| Leg { to_sale, share })
+    };
+    let part = |percents| {
+        prop::strategy::Strategy::prop_map(percents, |percent| Leg {
+            to_sale: false,
+            share: Share::Percent(percent),
+        })
+    };
+    let small = part(1i128..=3);
+    let split = part(30i128..=70);
+    let batch = MAX_PAYOUTS as usize;
+    prop_oneof![
+        5 => prop::collection::vec(leg(), 1..=1),
+        2 => prop::collection::vec(leg(), 0..=3),
+        3 => prop::collection::vec(split, 2..=3),
+        1 => prop::collection::vec(small, batch - 1..=batch + 1),
+    ]
+}
+
 fn op() -> impl Strategy<Value = Op> {
     let buy = (
         investor(),
@@ -725,18 +841,23 @@ fn op() -> impl Strategy<Value = Op> {
         1u64..=40 * 86_400,
     ]
     .prop_map(Op::Advance);
-    let withdraw_payment =
-        (actor(), prop::bool::weighted(0.1), percent()).prop_map(|(caller, to_sale, percent)| {
-            Op::WithdrawPayment {
-                caller,
-                to_sale,
-                percent,
-            }
+    let buy_to = (
+        investor(),
+        prop_oneof![Just(Mark::Minimum), Just(Mark::Supply)],
+        -1i128..=1,
+    )
+        .prop_map(|(investor, mark, offset)| Op::BuyTo {
+            investor,
+            mark,
+            offset,
         });
+    let withdraw_payment =
+        (actor(), legs()).prop_map(|(caller, legs)| Op::WithdrawPayment { caller, legs });
     let withdraw_tokens =
         (actor(), percent()).prop_map(|(caller, percent)| Op::WithdrawTokens { caller, percent });
     prop_oneof![
-        6 => buy,
+        5 => buy,
+        2 => buy_to,
         4 => advance,
         2 => investor().prop_map(Op::CoolingOffRefund),
         2 => actor().prop_map(Op::Close),
@@ -762,14 +883,24 @@ fn one_token_buys(investor: usize, count: u32) -> impl Iterator<Item = Op> {
 }
 
 /// A start for the random tail. Mostly alice and bob holding at least the
-/// minimum with the sale left Active, Closing, Successful or Failed;
+/// minimum (now and then exactly it, or one token short, where the steps
+/// that need the minimum are refused) with the sale left Active, Closing,
+/// Successful or Failed; sometimes the two selling out, or missing it by
+/// one token;
 /// sometimes nothing; rarely, as it costs 43 purchases, the crowd: alice
 /// at `MAX_PURCHASES`, bob at 12 and dave at 11, so refunding all three
 /// costs 22 + 14 + 13 = 49 units, one more than `REFUND_UNITS`. The crowd
 /// then tries alice's 21st purchase, or is cancelled and refunded in one
 /// call; both must be refused.
 fn prefix() -> impl Strategy<Value = StdVec<Op>> {
-    let buys = (400i128..=500, 350i128..=500).prop_map(|(a, b)| {
+    // bob's purchase sometimes lands the two on the minimum, or one token
+    // off it.
+    let bob = prop_oneof![
+        3 => (350i128..=500).prop_map(|b| (b, None)),
+        1 => (-1i128..=1).prop_map(|off| (0, Some(off))),
+    ];
+    let buys = (400i128..=500, bob).prop_map(|(a, (b, off))| {
+        let b = off.map_or(b, |off| SUCCESS_TOKENS - a + off);
         vec![
             Op::Buy {
                 investor: ALICE,
@@ -812,12 +943,39 @@ fn prefix() -> impl Strategy<Value = StdVec<Op>> {
             Op::Refund(vec![ALICE, BOB, DAVE]),
         ]),
     ];
+    // alice and bob buy every token, or miss by one: at the sell-out the
+    // sale closes itself and cannot reopen.
+    let sell_out = (
+        400i128..=500,
+        -1i128..=1,
+        prop_oneof![
+            2 => Just(vec![Op::Reopen(Actor::Owner)]),
+            1 => Just(vec![Op::Advance(COOLING_OFF + 1), Op::Finalize]),
+        ],
+    )
+        .prop_map(|(a, offset, then)| {
+            let mut ops = vec![
+                Op::Buy {
+                    investor: ALICE,
+                    tokens: a,
+                    extra: 0,
+                },
+                Op::BuyTo {
+                    investor: BOB,
+                    mark: Mark::Supply,
+                    offset,
+                },
+            ];
+            ops.extend(then);
+            ops
+        });
     prop_oneof![
         6 => Just(vec![]),
-        23 => (buys, then).prop_map(|(mut ops, then)| {
+        20 => (buys, then).prop_map(|(mut ops, then)| {
             ops.extend(then);
             ops
         }),
+        3 => sell_out,
         1 => crowd_then.prop_map(move |then| {
             let mut ops = crowd();
             ops.extend(then);
@@ -837,14 +995,26 @@ const TAIL: usize = 10;
 
 /// A prefix and the random steps after it: `TAIL` after a short prefix, up
 /// to 6 after the costly crowd.
+///
+/// A short prefix's tail is drawn whole and then cut to `cut + 1` steps.
+/// Nine draws in ten keep all of it; a failing case shrinks `cut` towards
+/// zero, which drops steps from the end and keeps the earlier ones.
 fn sequence() -> impl Strategy<Value = (StdVec<Op>, StdVec<Op>)> {
     prefix().prop_flat_map(|prefix| {
-        let len = if prefix.len() > SHORT_PREFIX {
-            1..=6
+        if prefix.len() > SHORT_PREFIX {
+            (Just(prefix), prop::collection::vec(op(), 1..=6)).boxed()
         } else {
-            TAIL..=TAIL
-        };
-        (Just(prefix), prop::collection::vec(op(), len))
+            (
+                Just(prefix),
+                prop::collection::vec(op(), TAIL),
+                0..10 * TAIL,
+            )
+                .prop_map(|(prefix, mut tail, cut)| {
+                    tail.truncate(cut + 1);
+                    (prefix, tail)
+                })
+                .boxed()
+        }
     })
 }
 
