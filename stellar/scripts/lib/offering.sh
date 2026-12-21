@@ -1,4 +1,5 @@
-# Shared by deploy.sh and offering-addresses.sh. Sourced, not run.
+# Shared by deploy.sh, offering-addresses.sh and defindex-vault.sh. Sourced,
+# not run.
 #
 # An offering's token, sale contract and two distributors live at addresses
 # derived from the deployer and a salt, known before any is deployed. The
@@ -18,6 +19,26 @@
 # derive from the factory, not from the deployer, with the role `offer` for
 # the token and sale together (the offer factory's `offer_addresses`, a
 # distributor factory's `distributor_address`).
+
+# cli <command...>: runs a CLI command, keeping its stdout; on failure, shows
+# what the CLI said and exits. Its stderr goes to $ERR, a file the caller
+# creates.
+cli() {
+  local out
+  if ! out="$("$@" 2>"$ERR")"; then
+    echo "command failed: $*" >&2
+    cat "$ERR" >&2
+    exit 1
+  fi
+  printf '%s\n' "$out"
+}
+
+# network_passphrase <network> -> the passphrase the CLI's config gives the
+# network, or nothing when the CLI does not know it.
+network_passphrase() {
+  stellar network ls --long 2>/dev/null \
+    | awk -v n="$1" '/^Name: /{found=($2==n)} found && /^Network passphrase: /{sub(/^Network passphrase: /,"");print;exit}'
+}
 
 # require_offering_id <offering-id>: lowercase letters, digits and dashes
 # only, so one offering can't get several addresses from spelling variants,
@@ -41,6 +62,15 @@ resolve_source() {
   case "$1" in
     testnet) SOURCE="${SOURCE:-bwb-testnet-deployer}" ;;
     *) : "${SOURCE:?SOURCE must be set explicitly for $1 (no default identity outside testnet)}" ;;
+  esac
+}
+
+# network_explorer <network> -> the stellar.expert base URL for the
+# network, or nothing for a network it does not index (a local one).
+network_explorer() {
+  case "$1" in
+    testnet) echo "https://stellar.expert/explorer/testnet" ;;
+    mainnet|public) echo "https://stellar.expert/explorer/public" ;;
   esac
 }
 

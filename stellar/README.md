@@ -42,6 +42,8 @@ semantics, built on [OpenZeppelin Stellar Contracts](https://github.com/OpenZepp
 `offer-distributor-upgrade-fixture`, `offer-holdings-distributor-upgrade-fixture`, `offer-factory-upgrade-fixture`,
 `offer-distributor-factory-upgrade-fixture` and `offer-holdings-distributor-factory-upgrade-fixture` (each under its crate's `upgrade-fixture/`) are test-only second versions of the contracts, used by their upgrade tests. They are never deployed.
 
+`defindex/` holds no contract of ours: it is a test-only crate that runs the X2 yield flow (deposit, yield, withdraw all, deposit into a paused strategy) on DeFindex's own vault and factory binaries, fetched from testnet into its `wasm/` folder (provenance in its `src/lib.rs`). It is never deployed.
+
 ### Testnet
 
 From [`deployments/testnet.json`](deployments/testnet.json). The allowlist and the three factories are global; each offering has a token and a sale contract, and `t1-demo-4` also has a distributor and a holdings distributor. `l8-demo-1` and `l8-demo-2` were created through the factories on 2026-12-04, each with a token, a sale contract and both distributors; their addresses, salts and creation transactions are in the manifest. `t1-demo-4` and `t1-demo-5` are the demonstration's offerings; `l2-demo-3` is L2's, whose sale address was never deployed. The allowlist and the four contracts of `t1-demo-4` and `t1-demo-5` were deployed fresh on 2026-10-27 from commit `e888a22`; on 2026-10-28 both sale contracts were upgraded in place to the WASM of the branch head, so `stellar contract build` of the head gives every hash below. The two sales still report `schema_version` 2: the constructor stored it under the earlier build, and the head's constant is 1; nothing else differs.
@@ -172,7 +174,7 @@ soroban-sdk's spec-shaking feature, which only builds through the CLI.
 ```bash
 rustup show                     # installs the pinned toolchain and wasm32v1-none
 cargo fmt --all -- --check
-scripts/test.sh                 # builds the fixtures, then cargo test --workspace
+scripts/test.sh                 # builds the fixtures, runs scripts/defindex-vault.test.sh, then cargo test --workspace
 cargo clippy --all-targets --workspace -- -D warnings
 stellar contract build          # WASM to target/wasm32v1-none/release/
 ```
@@ -182,7 +184,9 @@ CI runs exactly these four commands on every pull request. Run the tests through
 factories swap to second WASMs, and the factories' tests deploy the real token,
 sale and distributors from their WASMs, all of which only the Stellar CLI
 builds. The script builds them into `target/fixtures/` first. A plain
-`cargo test` before that fails one test per crate with a hint saying so.
+`cargo test` before that fails one test per crate with a hint saying so. `scripts/test.sh` also runs
+`scripts/defindex-vault.test.sh`, the offline checks of the DeFindex vault
+script (help, refusals, dry run, manifest written).
 
 ## Deploy
 

@@ -9,6 +9,7 @@ on:
     branches: [main]
     paths:
       - "stellar/contracts/**"
+      - "stellar/defindex/**"
       - "stellar/scripts/**"
       - "stellar/Cargo.toml"
       - "stellar/Cargo.lock"

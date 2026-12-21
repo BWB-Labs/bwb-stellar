@@ -100,7 +100,7 @@ const buyerConfigs: BuyerConfig[] = [
  * 4. Implanta o token BRLA local e monta a allowlist por um proxy ERC1967, dando controle ao owner e suporte a futuras upgrades.
  * 5. Semelhante à allowlist, cada venda é um proxy criado pela OfferTokenSaleFactory com parâmetros (hard cap, BRLA/token, cooldown e % min).
  * 6. Owner aprova o contrato de venda para movimentar o estoque do token e chama `seedInventory` para carregar o inventário antes das compras.
- * 7. Buyers derivados recebem ETH e BRLA, aprovam a BRLA para o contrato da venda e chamam `buyWithBrla`, seguindo as alocações configuradas.
+ * 7. Buyers derivados recebem ETH e BRLA, aprovam a BRLA para o contrato da venda e chamam `buy`, seguindo as alocações configuradas.
  * 8. O script lê o estado final da venda (tokens restantes, vendidos, BRLA coletado e estado) e recomenda persistir os endereços das fábricas.
  */
 async function main() {
@@ -356,7 +356,7 @@ async function main() {
     offerSymbol,
   );
 
-  // 10. Deposita ETH/BRLA para os buyers e executa compras via buyWithBrla, respeitando as alocações da allowlist.
+  // 10. Deposita ETH/BRLA para os buyers e executa compras via buy, respeitando as alocações da allowlist.
   const gasTopUpAmount = ethers.utils.parseEther(buyerGasTopUpEth);
   for (const buyer of buyers) {
     const topUpTx = await wallet.sendTransaction({
@@ -383,13 +383,13 @@ async function main() {
     await approvalTx.wait();
     const buyTx = await offerSale
       .connect(buyer.wallet)
-      .buyWithBrla(buyer.brlaAmount);
-    console.log(`buyWithBrla tx for ${buyer.label} submitted:`, buyTx.hash);
+      .buy(buyer.brlaAmount);
+    console.log(`buy tx for ${buyer.label} submitted:`, buyTx.hash);
     await buyTx.wait();
     const tokensReserved = await offerSale.tokensPurchased(
       buyer.wallet.address,
     );
-    const brlaSpent = await offerSale.brlaSpent(buyer.wallet.address);
+    const brlaSpent = await offerSale.paymentSpent(buyer.wallet.address);
     console.log(
       `${buyer.label} reserved`,
       formatTokens(tokensReserved),
@@ -404,7 +404,7 @@ async function main() {
   const remainingSaleInventory = await offerToken.balanceOf(offerSale.address);
   const totalSold = await offerSale.soldTokens();
   const collectedBrla = await brlaToken.balanceOf(offerSale.address);
-  const totalBrlaRaised = await offerSale.totalBrlaRaised();
+  const totalBrlaRaised = await offerSale.totalRaised();
   const currentSaleState = saleStateLabel(await offerSale.saleState());
   console.log(
     "Sale contract remaining offer balance:",

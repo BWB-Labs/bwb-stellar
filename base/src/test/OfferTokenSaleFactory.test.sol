@@ -14,7 +14,7 @@ import "../OfferTokenSaleFactory.sol";
 interface IOfferTokenSale {
     function owner() external view returns (address);
     function offerToken() external view returns (IERC20);
-    function brlaToken() external view returns (IERC20);
+    function paymentToken() external view returns (IERC20);
     function totalTokensForSale() external view returns (uint256);
 }
 
@@ -52,7 +52,7 @@ contract OfferTokenSaleFactoryTest is Test {
         IOfferTokenSale saleContract = IOfferTokenSale(sale);
         assertEq(saleContract.owner(), initialOwner);
         assertEq(address(saleContract.offerToken()), address(offer));
-        assertEq(address(saleContract.brlaToken()), address(brla));
+        assertEq(address(saleContract.paymentToken()), address(brla));
         assertEq(saleContract.totalTokensForSale(), offer.totalSupply());
     }
 
@@ -62,8 +62,8 @@ contract OfferTokenSaleFactoryTest is Test {
         factory.createOfferTokenSale(
             address(0), address(brla), 1e18, address(allowlist), address(this), _defaultSaleConfig()
         );
-        // zero BRLA token
-        vm.expectRevert("BRLA token required");
+        // zero payment token
+        vm.expectRevert("Payment token required");
         factory.createOfferTokenSale(
             address(offer), address(0), 1e18, address(allowlist), address(this), _defaultSaleConfig()
         );
