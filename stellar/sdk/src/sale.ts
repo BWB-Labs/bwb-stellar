@@ -161,6 +161,18 @@ export type RefundReceipt = {
   chargedReceipts: Array<number>
 }
 
+export type FailedSaleRefundReceipt = RefundReceipt & { buyer: string }
+
+export type SettledRefund = {
+  buyer: string
+  transaction: SettledTransaction
+}
+
+export type SettledFailedSaleRefund = {
+  buyers: Array<string>
+  transaction: SettledTransaction
+}
+
 export const UNPAYABLE_REASON = {
   TRUSTLINE_MISSING: TOKEN_REFUSAL.TRUSTLINE_MISSING,
   BALANCE_FROZEN: TOKEN_REFUSAL.BALANCE_FROZEN,
@@ -198,7 +210,8 @@ export type Sale = {
   coolingOffRefund(refund: TreasuryRefund): Promise<Result<PreparedTreasuryRefund, SaleRefusal>>
   coolingOffRefund(refund: Refund): Promise<Result<PreparedRefund, SaleRefusal>>
   authorizeRefund(signed: SignedRefund | SignedTreasuryRefund): Promise<Result<AuthorizedRefund, SaleRefusal>>
-  refundReceipt(settled: { buyer: string; transaction: SettledTransaction }): Result<RefundReceipt, SaleRefusal>
+  refundReceipt(settled: SettledFailedSaleRefund): Result<Array<FailedSaleRefundReceipt>, SaleRefusal>
+  refundReceipt(settled: SettledRefund): Result<RefundReceipt, SaleRefusal>
   tokenizerRefund(refund: {
     treasury: string
     buyer: string

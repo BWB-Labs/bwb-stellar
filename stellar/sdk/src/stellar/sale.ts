@@ -6,6 +6,7 @@ import {
   SALE_REFUSAL,
   SALE_STATE,
   type AuthorizedPurchase,
+  type FailedSaleRefundReceipt,
   type Investment,
   type PreparedPurchase,
   type PreparedRefund,
@@ -20,6 +21,8 @@ import {
   type SaleRefusalCode,
   type SaleState,
   type SaleView,
+  type SettledFailedSaleRefund,
+  type SettledRefund,
   type TreasuryPurchase,
   type TreasuryRefund,
 } from '../sale.js'
@@ -43,6 +46,7 @@ const REFUNDED_EVENT = 'refunded'
 const RESTORE_SKIPPED_EVENT = 'restore_skipped'
 const COOLING_OFF_REASON = 'cooling_off'
 const TOKENIZER_REASON = 'owner'
+const FAILED_REASON = 'failed'
 const MAX_REFUNDED_RECEIPTS = 20
 const U32_MAX = 4_294_967_295
 const CALLS_AT_ONCE = 16
@@ -432,16 +436,40 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     return issuedAssetOf(contract, await answer(server, 'name', [], contract), passphrase)
   }
 
+  function refundOf(
+    events: Array<xdr.ContractEvent>,
+    { buyer, reason }: { buyer: string; reason: string },
+  ): RefundReceipt | undefined {
+    const refund = events.map((event) => refundIn(event, { sale: address, buyer, reason })).find((found) => found !== undefined)
+    if (refund === undefined) return undefined
+    return { ...refund, chargedReceipts: events.flatMap((event) => skippedReceiptsIn(event, address, buyer)) }
+  }
+
   function readRefund(
     { buyer, transaction }: { buyer: string; transaction: { resultMeta: string } },
     { reason, missing }: { reason: string; missing: string },
   ): Result<RefundReceipt, SaleRefusal> {
     const events = eventsOf(transaction.resultMeta)
     if (events === undefined) return refused(SALE_REFUSAL.UNREADABLE_TRANSACTION, 'The settled transaction could not be read')
-    const refund = events.map((event) => refundIn(event, { sale: address, buyer, reason })).find((found) => found !== undefined)
-    if (refund === undefined) return refused(SALE_REFUSAL.REFUND_NOT_FOUND, missing)
-    const chargedReceipts = events.flatMap((event) => skippedReceiptsIn(event, address, buyer))
-    return succeed({ ...refund, chargedReceipts }, 'Refund read from its events')
+    const refund = refundOf(events, { buyer, reason })
+    return refund === undefined ? refused(SALE_REFUSAL.REFUND_NOT_FOUND, missing) : succeed(refund, 'Refund read from its events')
+  }
+
+  function refundReceipt(settled: SettledFailedSaleRefund): Result<Array<FailedSaleRefundReceipt>, SaleRefusal>
+  function refundReceipt(settled: SettledRefund): Result<RefundReceipt, SaleRefusal>
+  function refundReceipt(
+    settled: SettledRefund | SettledFailedSaleRefund,
+  ): Result<RefundReceipt | Array<FailedSaleRefundReceipt>, SaleRefusal> {
+    if (!('buyers' in settled)) {
+      return readRefund(settled, { reason: COOLING_OFF_REASON, missing: `No cooling-off refund to ${settled.buyer} in this transaction` })
+    }
+    const events = eventsOf(settled.transaction.resultMeta)
+    if (events === undefined) return refused(SALE_REFUSAL.UNREADABLE_TRANSACTION, 'The settled transaction could not be read')
+    const receipts = [...new Set(settled.buyers)].flatMap((buyer) => {
+      const refund = refundOf(events, { buyer, reason: FAILED_REASON })
+      return refund === undefined ? [] : [{ buyer, ...refund }]
+    })
+    return succeed(receipts, `${receipts.length} refunds read from their events`)
   }
 
   return {
@@ -480,8 +508,7 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
         : succeed(purchase, 'Purchase read from its event')
     },
 
-    refundReceipt: (settled) =>
-      readRefund(settled, { reason: COOLING_OFF_REASON, missing: `No cooling-off refund to ${settled.buyer} in this transaction` }),
+    refundReceipt,
 
     tokenizerRefundReceipt: (settled) =>
       readRefund(settled, { reason: TOKENIZER_REASON, missing: `No tokenizer refund to ${settled.buyer} in this transaction` }),

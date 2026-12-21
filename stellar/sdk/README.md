@@ -208,7 +208,8 @@ Once the sale has failed, `failedSaleRefund` prepares the refund of every buyer 
 const refund = await sale.failedSaleRefund({ buyers })
 if (!refund.success) return refund
 for (const { buyers, invocation } of refund.data.batches) {
-  // Relay invocation.
+  // Relay invocation, then read who was paid from the settled transaction.
+  const receipts = sale.refundReceipt({ buyers, transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta } })
 }
 for (const { buyer, reason } of refund.data.unpayable) {
   // Nothing was prepared for this buyer; call again once the reason is gone.
@@ -228,6 +229,8 @@ One buyer who cannot receive the payment asset fails their whole batch, so such 
 | `trustlineLimitExceeded` | Has no room for the refund under its limit, counting what its open offers may still buy |
 
 A freeze of the sale's own balance is no buyer's fault: it refuses the whole refund as `balanceFrozen`. A sale paid in a token that is not an issued Stellar asset is refused as `unexpectedResponse`.
+
+`refundReceipt` with the `buyers` of a batch in place of one `buyer` answers one row for each buyer that transaction refunded: what it answers for a [cooling-off refund](#cooling-off-refunds), and the `buyer`. A failed sale's refund is read with `buyers` even for one buyer: with `buyer`, only a cooling-off refund is found. A batch whose buyers had all been refunded already pays nobody and reads as an empty list, not as `refundNotFound`.
 
 ## Earning yield
 

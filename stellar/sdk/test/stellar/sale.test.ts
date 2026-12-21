@@ -2183,3 +2183,69 @@ describe('failedSaleRefund', () => {
     })
   })
 })
+
+describe('refundReceipt for the buyers of a failed sale', () => {
+  const failedRefund = (investor: string, receipts?: Array<number>) => refunded({ reason: 'failed', investor, receipts })
+  const skippedRestore = (investor: string, receipts: Array<number>) =>
+    saleEvent(SALE, 'restore_skipped', investor, scv.struct({ receipts: scv.vec(receipts.map(scv.u32)) }))
+
+  it('reads one row for each buyer the batch refunded, with the receipts whose allocation was not restored', () => {
+    const [first, second] = holders(2)
+    const transaction = settledWith([failedRefund(first, [4, 9]), skippedRestore(second, [2]), failedRefund(second, [2])])
+
+    expect(theSale().refundReceipt({ buyers: [first, second], transaction })).toMatchObject({
+      success: true,
+      data: [
+        { buyer: first, quotas: 5n, paid: 500_000_000n, receipts: [4, 9], chargedReceipts: [] },
+        { buyer: second, quotas: 5n, paid: 500_000_000n, receipts: [2], chargedReceipts: [2] },
+      ],
+    })
+  })
+
+  it('answers a list, as its type says, when a settled refund names both a buyer and the buyers', () => {
+    const [buyer] = holders(1)
+    const settled = { buyer, buyers: [buyer], transaction: settledWith([failedRefund(buyer, [4])]) }
+
+    const receipts = theSale().refundReceipt(settled)
+
+    if (!receipts.success) throw new Error(receipts.message)
+    expect(receipts.data.map((row) => row.buyer)).toEqual([buyer])
+  })
+
+  it('names no receipts for a sale whose event carries no list', () => {
+    const [buyer] = holders(1)
+
+    expect(theSale().refundReceipt({ buyers: [buyer], transaction: settledWith([failedRefund(buyer)]) })).toMatchObject({
+      success: true,
+      data: [{ buyer, paid: 500_000_000n, receipts: [] }],
+    })
+  })
+
+  it('reads a buyer named twice once, and leaves out a buyer the batch did not refund', () => {
+    const [paid, unpaid] = holders(2)
+
+    expect(
+      theSale().refundReceipt({ buyers: [paid, unpaid, paid], transaction: settledWith([failedRefund(paid, [4])]) }),
+    ).toMatchObject({ success: true, data: [{ buyer: paid }] })
+  })
+
+  it.each([
+    ['a cooling-off refund', refunded({ receipts: [4] })],
+    ['a tokenizer refund', refunded({ reason: 'owner', receipts: [4] })],
+    ['a refund another contract emitted', refunded({ reason: 'failed', contract: USDC })],
+  ])('reads no rows from %s', (_, event) => {
+    expect(theSale().refundReceipt({ buyers: [BUYER.publicKey()], transaction: settledWith([event]) })).toMatchObject({
+      success: true,
+      data: [],
+    })
+  })
+
+  it('says so when the transaction cannot be read, rather than reporting no refunds', () => {
+    expect(
+      theSale().refundReceipt({
+        buyers: [BUYER.publicKey()],
+        transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: 'bm90IHhkcg==' },
+      }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNREADABLE_TRANSACTION } })
+  })
+})
