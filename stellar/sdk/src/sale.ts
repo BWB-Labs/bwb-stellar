@@ -32,6 +32,11 @@ export const SALE_REFUSAL = {
   REFUND_NOT_FOUND: 'refundNotFound',
   INVALID_RECEIPTS: 'invalidReceipts',
   UNKNOWN_RECEIPT: 'unknownReceipt',
+  SALE_NOT_CLOSING: 'saleNotClosing',
+  COOLING_OFF_OPEN: 'coolingOffOpen',
+  QUOTAS_MISSING: 'quotasMissing',
+  PAUSED: 'paused',
+  FINALIZE_NOT_FOUND: 'finalizeNotFound',
   CONTRACT_REFUSED: 'contractRefused',
 } as const
 
@@ -98,6 +103,10 @@ export type AuthorizedPurchase = {
 export type AuthorizedClose = AuthorizedPurchase
 
 export type AuthorizedCancel = AuthorizedPurchase
+
+export type AuthorizedFinalize = AuthorizedPurchase
+
+export type FinalizeReceipt = { burned: bigint }
 
 export type PurchaseReceipt = {
   quotas: bigint
@@ -226,4 +235,6 @@ export type Sale = {
   }): Promise<Result<AuthorizedRefund, SaleRefusal>>
   tokenizerRefundReceipt(settled: { buyer: string; transaction: SettledTransaction }): Result<RefundReceipt, SaleRefusal>
   failedSaleRefund(refund: { buyers: Array<string> }): Promise<Result<FailedSaleRefund, SaleRefusal>>
+  finalize(): Promise<Result<AuthorizedFinalize, SaleRefusal>>
+  finalizeReceipt(settled: { transaction: SettledTransaction }): Result<FinalizeReceipt, SaleRefusal>
 }

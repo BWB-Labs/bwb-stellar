@@ -2267,3 +2267,83 @@ describe('refundReceipt for the buyers of a failed sale', () => {
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNREADABLE_TRANSACTION } })
   })
 })
+
+function stubCalls(answers: Record<string, Record<string, unknown>>) {
+  return stubJsonRpc(({ method, params }) =>
+    method === 'getNetwork'
+      ? { passphrase: Networks.TESTNET, protocolVersion: 23 }
+      : (answers[simulatedMethod(params).method] ?? simulated([])),
+  )
+}
+
+describe('finalize', () => {
+  it('returns the call that finishes the sale, simulated, for anyone to relay', async () => {
+    const requests = stubSimulation(simulated([]))
+
+    const finishing = await theSale().finalize()
+
+    if (!finishing.success) throw new Error(finishing.message)
+    expect(finishing.data.chainId).toBe(CHAIN_ID.STELLAR_TESTNET)
+    expect(relayedCall(finishing.data.invocation)).toEqual({ method: 'finalize', args: [] })
+    expect(requests.map(({ method }) => method)).toContain('simulateTransaction')
+  })
+
+  it('refuses while a cooling-off window is open, naming when the sale can be finished', async () => {
+    stubCalls({ finalize: refusedWith(6214), finalizable_at: simulatedWith(scv.u64(1_795_000_601n)) })
+
+    const finishing = await theSale().finalize()
+
+    expect(finishing).toMatchObject({ success: false, error: { code: SALE_REFUSAL.COOLING_OFF_OPEN } })
+    expect(finishing.message).toContain(new Date(1_795_000_601_000).toISOString())
+  })
+
+  it.each([
+    [6221, SALE_REFUSAL.SALE_NOT_CLOSING],
+    [6217, SALE_REFUSAL.QUOTAS_MISSING],
+    [1000, SALE_REFUSAL.PAUSED],
+    [6228, SALE_REFUSAL.BELOW_MINIMUM],
+  ])('names contract error %i as %s', async (contractError, code) => {
+    stubSimulation(refusedWith(contractError))
+
+    expect(await theSale().finalize()).toMatchObject({ success: false, error: { code } })
+  })
+})
+
+function finalizedBy(contract: string, burned: bigint) {
+  return new xdr.ContractEvent({
+    ext: xdr.ExtensionPoint.v0(),
+    contractId: xdr.ContractId.fromXdrObject(StrKey.decodeContract(contract)),
+    type: xdr.ContractEventType.contract,
+    body: xdr.ContractEventBody.v0(
+      new xdr.ContractEventV0({
+        topics: [scv.symbol('finalized')],
+        data: scv.struct({ raised: scv.i128(300_000_000n), sold_tokens: scv.i128(3n), burned: scv.i128(burned) }),
+      }),
+    ),
+  })
+}
+
+describe('finalizeReceipt', () => {
+  it('reads the quotas the finish burned', () => {
+    expect(theSale().finalizeReceipt({ transaction: settledWith([finalizedBy(SALE, 997n)]) })).toMatchObject({
+      success: true,
+      data: { burned: 997n },
+    })
+  })
+
+  it.each([
+    ['a transaction that did not finish the sale', [refunded()]],
+    ['a finish another contract emitted', [finalizedBy(USDC, 997n)]],
+  ])('finds no finish in %s', (_, events) => {
+    expect(theSale().finalizeReceipt({ transaction: settledWith(events) })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.FINALIZE_NOT_FOUND },
+    })
+  })
+
+  it('says so when the transaction cannot be read, rather than reporting no finish', () => {
+    expect(
+      theSale().finalizeReceipt({ transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: 'bm90IHhkcg==' } }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNREADABLE_TRANSACTION } })
+  })
+})

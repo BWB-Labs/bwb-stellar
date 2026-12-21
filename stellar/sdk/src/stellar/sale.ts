@@ -1,5 +1,5 @@
 import { type Asset, authorizeEntry, inspectAuthEntry, Operation, scValToNative, StrKey, xdr } from '@stellar/stellar-sdk/base'
-import type { Server } from '@stellar/stellar-sdk/rpc'
+import { Api, type Server } from '@stellar/stellar-sdk/rpc'
 
 import { succeed, type Result } from '../result.js'
 import {
@@ -44,6 +44,7 @@ import { readSignerSet } from './treasury.js'
 const PURCHASED_EVENT = 'purchased'
 const REFUNDED_EVENT = 'refunded'
 const RESTORE_SKIPPED_EVENT = 'restore_skipped'
+const FINALIZED_EVENT = 'finalized'
 const COOLING_OFF_REASON = 'cooling_off'
 const TOKENIZER_REASON = 'owner'
 const FAILED_REASON = 'failed'
@@ -53,6 +54,8 @@ const CALLS_AT_ONCE = 16
 
 const CONTRACT_REFUSALS: Record<string, SaleRefusalCode> = {
   ...TOKEN_CONTRACT_REFUSALS,
+  100: SALE_REFUSAL.QUOTAS_MISSING,
+  1000: SALE_REFUSAL.PAUSED,
   6100: SALE_REFUSAL.INVESTOR_NOT_ENABLED,
   6101: SALE_REFUSAL.ALLOCATION_EXCEEDED,
   6107: SALE_REFUSAL.TOO_MANY_RECEIPTS,
@@ -62,7 +65,10 @@ const CONTRACT_REFUSALS: Record<string, SaleRefusalCode> = {
   6207: SALE_REFUSAL.EXCEEDS_SUPPLY,
   6212: SALE_REFUSAL.COOLING_OFF_CLOSED,
   6213: SALE_REFUSAL.NOTHING_RESERVED,
+  6214: SALE_REFUSAL.COOLING_OFF_OPEN,
+  6217: SALE_REFUSAL.QUOTAS_MISSING,
   6220: SALE_REFUSAL.TOO_MANY_PURCHASES,
+  6221: SALE_REFUSAL.SALE_NOT_CLOSING,
   6225: SALE_REFUSAL.SALE_DECIDED,
   6228: SALE_REFUSAL.BELOW_MINIMUM,
   6230: SALE_REFUSAL.UNKNOWN_RECEIPT,
@@ -159,11 +165,17 @@ function configSettingKey(configSettingId: xdr.ConfigSettingId) {
   return xdr.LedgerKey.configSetting(new xdr.LedgerKeyConfigSetting({ configSettingId }))
 }
 
-function buyerEventData(event: xdr.ContractEvent, { sale, buyer, name }: { sale: string; buyer: string; name: string }) {
+/** The account an event of the sale names after its name, and its data; undefined for any other event. */
+function saleEventOf(event: xdr.ContractEvent, sale: string, name: string) {
   if (!emittedBy(event, sale)) return undefined
   const { topics, data } = event.body.v0
-  const [eventName, investor] = topics.map((topic) => scValToNative(topic))
-  return eventName === name && investor === buyer ? scValToNative(data) : undefined
+  const [eventName, account] = topics.map((topic) => scValToNative(topic))
+  return eventName === name ? { account, data: scValToNative(data) } : undefined
+}
+
+function buyerEventData(event: xdr.ContractEvent, { sale, buyer, name }: { sale: string; buyer: string; name: string }) {
+  const found = saleEventOf(event, sale, name)
+  return found?.account === buyer ? found.data : undefined
 }
 
 function purchaseIn(event: xdr.ContractEvent, sale: string, buyer: string): PurchaseReceipt | undefined {
@@ -196,7 +208,7 @@ async function inGroups<T, R>(items: Array<T>, call: (item: T) => Promise<R>): P
 }
 
 export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: string): Sale {
-  const { passphrase, refused, onChain, view, requestEntry, signable, prepareEntry, settle, authorize } = contractCalls({
+  const { passphrase, refused, contractRefusal, onChain, simulate, view, requestEntry, signable, prepareEntry, settle, authorize } = contractCalls({
     chainId,
     rpc,
     contract: 'sale',
@@ -600,6 +612,28 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
         })
         return succeed({ batches, unpayable }, `${batches.length} batches ready to relay, ${unpayable.length} buyers left out`)
       })
+    },
+
+    finalize: () =>
+      onChain(async (server) => {
+        const operation = Operation.invokeContractFunction({ contract: address, function: 'finalize', args: [] })
+        const simulation = await simulate(server, operation)
+        if (Api.isSimulationSuccess(simulation)) return succeed({ chainId, invocation: operation.toXDR('base64') }, 'Finalize ready to relay')
+        const refusal = contractRefusal(simulation.error)
+        if (refusal.error.code !== SALE_REFUSAL.COOLING_OFF_OPEN) return refusal
+        const opensAt = await answer(server, 'finalizable_at')
+        return typeof opensAt === 'bigint'
+          ? refused(SALE_REFUSAL.COOLING_OFF_OPEN, `A cooling-off window stays open until ${new Date(Number(opensAt) * 1_000).toISOString()}`)
+          : refusal
+      }),
+
+    finalizeReceipt({ transaction }) {
+      const events = eventsOf(transaction.resultMeta)
+      if (events === undefined) return refused(SALE_REFUSAL.UNREADABLE_TRANSACTION, 'The settled transaction could not be read')
+      const finalized = events.map((event) => saleEventOf(event, address, FINALIZED_EVENT)?.data).find(isRecord)
+      return typeof finalized?.burned === 'bigint'
+        ? succeed({ burned: finalized.burned }, 'Finalize read from its event')
+        : refused(SALE_REFUSAL.FINALIZE_NOT_FOUND, `No finalize of ${address} in this transaction`)
     },
   }
 }

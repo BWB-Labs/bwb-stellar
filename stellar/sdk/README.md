@@ -111,6 +111,11 @@ The entry covers what an investor's does, the purchase and its USDC transfer, wi
 | `refundNotFound` | The settled transaction holds no refund of the kind asked for, cooling-off or tokenizer, to this buyer in this sale |
 | `invalidReceipts` | A tokenizer refund must name 1 to 20 receipt numbers, each once |
 | `unknownReceipt` | The buyer holds no investment under one of the receipts named, so nothing was refunded |
+| `saleNotClosing` | The sale is not waiting to be finished: it is still active, or already finished or failed |
+| `coolingOffOpen` | A cooling-off window is still open, so the sale cannot be finished yet; the message names when it can |
+| `quotasMissing` | Quotas the sale sold have been moved out of its balance |
+| `paused` | The sale or its offering token is paused |
+| `finalizeNotFound` | The settled transaction holds no finish of this sale |
 | `contractRefused` | The contract refused for another reason; the message carries its error |
 
 ## Closing a sale
@@ -231,6 +236,19 @@ One buyer who cannot receive the payment asset fails their whole batch, so such 
 A freeze of the sale's own balance is no buyer's fault: it refuses the whole refund as `balanceFrozen`. A sale paid in a token that is not an issued Stellar asset is refused as `unexpectedResponse`.
 
 `refundReceipt` with the `buyers` of a batch in place of one `buyer` answers one row for each buyer that transaction refunded: what it answers for a [cooling-off refund](#cooling-off-refunds), and the `buyer`. A failed sale's refund is read with `buyers` even for one buyer: with `buyer`, only a cooling-off refund is found. A batch whose buyers had all been refunded already pays nobody and reads as an empty list, not as `refundNotFound`.
+
+## Distributing a sale
+
+A closed sale is finished once every cooling-off window has run out: from then on no investment can be undone, its unsold quotas are burned, its quotas can be delivered and its raise paid out.
+
+```ts
+const finishing = await sale.finalize()
+if (!finishing.success) return finishing
+// Relay finishing.data.invocation, then read what it burned from the settled transaction.
+const finished = sale.finalizeReceipt({ transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta } })
+```
+
+Nobody signs `finalize`: anyone may relay it, and the SDK simulates it before returning it. Before `read().finalizableAt` it is refused as `coolingOffOpen`, with that time in the message; a sale that is not closing, still active or already finished or failed, as `saleNotClosing`. It is also refused as `quotasMissing` when quotas the sale sold have been moved out of its balance, and as `paused` while the offering token is paused, since the burn cannot run; both are the tokenizer's to undo, or it fails the sale with `cancel`. `finalizeReceipt` reports the quotas `burned`, and refuses a transaction with no finish of this sale as `finalizeNotFound`.
 
 ## Earning yield
 

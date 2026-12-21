@@ -249,5 +249,5 @@ export function contractCalls<Code extends string>({
     })
   }
 
-  return { passphrase, refused, contractRefusal, onChain, view, requestEntry, signable, prepareEntry, settle, authorize }
+  return { passphrase, refused, contractRefusal, onChain, simulate, view, requestEntry, signable, prepareEntry, settle, authorize }
 }
