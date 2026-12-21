@@ -63,6 +63,19 @@ const receipt = sale.purchaseReceipt({ buyer, transaction: { chainId: CHAIN_ID.S
 
 `buy` returns one authorization entry covering the purchase and its USDC transfer. `authorize` checks the signature against that entry and simulates the signed call again, so the relay assembles resources that cover signature verification. The source of the relayed transaction must not be the buyer.
 
+A treasury buys through the same two calls. Naming a `treasury` and a `validUntil` in place of a `buyer` prepares one entry for its officers to co-sign, as for a [close](#closing-a-sale), and `authorize` takes their `signatures` in place of one `signature`.
+
+```ts
+const buying = await sale.buy({ treasury, amount, validUntil: approvalDeadline })
+if (!buying.success) return buying
+// Each officer signs buying.data.entryHash, within buying.data.expirationLedger.
+const authorized = await sale.authorize({ prepared: buying.data, signatures })
+if (!authorized.success) return authorized
+// Relay authorized.data.invocation, then read the purchase with purchaseReceipt({ buyer: treasury, transaction }).
+```
+
+The entry covers what an investor's does, the purchase and its USDC transfer, with the treasury as the buyer. It lives until `validUntil`, converted and checked as for a close. `authorize` refuses, without asking the chain, a prepared purchase whose treasury, amount or entry no longer agree with each other, then checks the signatures as for a close. A prepared purchase stored while the officers sign must come back with its `amount` as a `bigint`. Preparing reserves nothing: the signed purchase is simulated again, and refused if the quotas, the allocation or the balance ran out in the meantime.
+
 | Refusal | Meaning |
 |---|---|
 | `chainNotConfigured` | The configuration holds no client for the offering's chain id |
@@ -85,16 +98,18 @@ const receipt = sale.purchaseReceipt({ buyer, transaction: { chainId: CHAIN_ID.S
 | `balanceFrozen` | The asset's issuer froze the balance |
 | `trustlineMissing` | The buyer has no trustline for the payment asset |
 | `entryExpired` | The signed entry reached its expiration ledger; prepare the purchase, close or refund again |
-| `validUntilPassed` | The `validUntil` of a close or a treasury's refund has already passed on chain |
-| `validUntilTooLate` | The `validUntil` of a close or a treasury's refund is later than the network lets an entry live |
+| `validUntilPassed` | The `validUntil` of a close, or of a treasury's purchase or refund, has already passed on chain |
+| `validUntilTooLate` | The `validUntil` of a close, or of a treasury's purchase or refund, is later than the network lets an entry live |
 | `signatureMismatch` | A signature is not over this entry as prepared, or not by the buyer or a signer of the treasury |
-| `belowThreshold` | Fewer officers signed the close or the refund than the treasury's threshold |
-| `unexpectedAuthorization` | The simulation asked for something other than one entry covering this purchase, close or refund, or a prepared close or treasury refund no longer holds it |
+| `belowThreshold` | Fewer officers signed the purchase, close or refund than the treasury's threshold |
+| `unexpectedAuthorization` | The simulation asked for something other than one entry covering this purchase, close or refund, or a prepared one no longer holds it |
 | `purchaseNotFound` | The settled transaction holds no purchase by this buyer in this sale |
 | `coolingOffClosed` | No investment of the buyer is still inside its cooling-off window |
 | `nothingReserved` | The buyer holds no investment in this sale |
-| `saleDecided` | The sale is decided, Successful or Failed, or not yet activated, so nothing can be undone; a failed sale refunds everyone through its own refund |
-| `refundNotFound` | The settled transaction holds no cooling-off refund to this buyer in this sale |
+| `saleDecided` | The sale is decided, Successful or Failed, or not yet activated, so nothing can be undone, by the buyer or by the tokenizer; a failed sale refunds everyone through its own refund |
+| `refundNotFound` | The settled transaction holds no refund of the kind asked for, cooling-off or tokenizer, to this buyer in this sale |
+| `invalidReceipts` | A tokenizer refund must name 1 to 20 receipt numbers, each once |
+| `unknownReceipt` | The buyer holds no investment under one of the receipts named, so nothing was refunded |
 | `contractRefused` | The contract refused for another reason; the message carries its error |
 
 ## Closing a sale
@@ -110,7 +125,7 @@ if (!authorized.success) return authorized
 // Relay authorized.data.invocation.
 ```
 
-`close` simulates the close and returns the one entry the treasury signs. `validUntil` is the moment, in Unix milliseconds, until which the signed entry must stay valid: the platform passes its proposal deadline plus five minutes, so officers who sign at the end of the window still have time for the close to land. The SDK turns it into an expiration ledger from the latest ledger's close time and the network's target ledger time, rounding up to the next ledger. Ledgers that close faster than the target spend the entry early, which the five minutes absorb. A purchase entry keeps its fixed 360 ledgers, about thirty minutes. A moment the chain has already reached, or reaches while the close is prepared, is refused as `validUntilPassed`, and one past the longest lifetime the network allows an entry (`max_entry_ttl`, about 180 days on testnet) as `validUntilTooLate`. `authorizeClose` takes one `{ address, signature }` per officer, each a `0x`-prefixed hex ed25519 signature over the entry hash. Without asking the chain, it refuses an entry that is not this treasury's close of this sale, and a signature that is not over the entry as prepared, expiration ledger included. It then reads the treasury's signers and refuses a signature by anyone else, or fewer distinct officers than the treasury's threshold, before anything is simulated. Last, it puts every signature on the entry in raw public key order and simulates the signed close again.
+`close` simulates the close and returns the one entry the treasury signs. `validUntil` is the moment, in Unix milliseconds, until which the signed entry must stay valid: the platform passes its proposal deadline plus five minutes, so officers who sign at the end of the window still have time for the close to land. The SDK turns it into an expiration ledger from the latest ledger's close time and the network's target ledger time, rounding up to the next ledger. Ledgers that close faster than the target spend the entry early, which the five minutes absorb. The entry of an investor's purchase keeps its fixed 360 ledgers, about thirty minutes. A moment the chain has already reached, or reaches while the close is prepared, is refused as `validUntilPassed`, and one past the longest lifetime the network allows an entry (`max_entry_ttl`, about 180 days on testnet) as `validUntilTooLate`. `authorizeClose` takes one `{ address, signature }` per officer, each a `0x`-prefixed hex ed25519 signature over the entry hash. Without asking the chain, it refuses an entry that is not this treasury's close of this sale, and a signature that is not over the entry as prepared, expiration ledger included. It then reads the treasury's signers and refuses a signature by anyone else, or fewer distinct officers than the treasury's threshold, before anything is simulated. Last, it puts every signature on the entry in raw public key order and simulates the signed close again.
 
 `read()` reports `finalizableAt` from the sale's first purchase on: the time, in Unix milliseconds, from which the sale can be finalized and its distribution begin. The contract counts it from the latest purchase and keeps it after `finalize`, so a Successful sale still reports its distribution date. While the sale is Active the time moves with each purchase, and a Failed sale distributes nothing. Before any purchase the field is absent.
 
@@ -143,9 +158,33 @@ if (!authorized.success) return authorized
 
 `investments` takes any account, a treasury's included. An investment is refundable while the ledger time is at or before its `refundableUntil`. A buyer with nothing reserved has no investments.
 
-The refund returns every investment still inside its window when the transaction lands, so a prepared refund names no amount. An investment whose window closes in between stays, and `refundReceipt` reports the quotas and amount actually returned. If the allowlist refused to restore the buyer's allocation, the money still comes back and `chargedReceipts` names the receipts whose allocation stays consumed; otherwise it is empty.
+The refund returns every investment still inside its window when the transaction lands, so a prepared refund names no amount. An investment whose window closes in between stays, and `refundReceipt` reports the quotas and amount actually returned, and in `receipts` the investments undone (empty for a sale deployed before its refund event carried them). If the allowlist refused to restore the buyer's allocation, the money still comes back and `chargedReceipts` names the receipts whose allocation stays consumed; otherwise it is empty.
 
-The entry covers `cooling_off_refund(buyer)` alone: the payment back and the allowlist restore are the sale's own calls. An investor's entry lives 360 ledgers, as a purchase's does. A treasury's lives until `validUntil`, converted and checked as for a close, and its signatures are checked against the treasury's signers and threshold before the signed refund is simulated. The SDK does not bound `validUntil` by the windows: an approval that outlives the earliest window still refunds the investments inside theirs.
+The entry covers `cooling_off_refund(buyer)` alone: the payment back and the allowlist restore are the sale's own calls. An investor's entry lives 360 ledgers, as their purchase's does. A treasury's lives until `validUntil`, converted and checked as for a close, and its signatures are checked against the treasury's signers and threshold before the signed refund is simulated. The SDK does not bound `validUntil` by the windows: an approval that outlives the earliest window still refunds the investments inside theirs.
+
+## Tokenizer refunds
+
+The treasury that owns a sale may undo chosen investments of one buyer, without the buyer's signature and whether or not their cooling-off windows are still open, while the sale is Active or Closing. Its officers co-sign one authorization entry, as for a close.
+
+```ts
+const held = await sale.investments({ buyer })
+if (!held.success) return held
+const receipts = held.data.filter(chosen).map(({ receipt }) => receipt)
+
+const refunding = await sale.tokenizerRefund({ treasury, buyer, receipts, validUntil: approvalDeadline })
+if (!refunding.success) return refunding
+// Each officer signs refunding.data.entryHash, within refunding.data.expirationLedger.
+const authorized = await sale.authorizeTokenizerRefund({ prepared: refunding.data, signatures })
+if (!authorized.success) return authorized
+// Relay authorized.data.invocation, then read the refund from the settled transaction.
+const refund = sale.tokenizerRefundReceipt({ buyer, transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta } })
+```
+
+`receipts` names 1 to 20 investments by the receipt numbers `investments` lists, each once; anything else is refused as `invalidReceipts` before the chain is asked. Each investment named is undone whole: its payment goes back to the buyer, its quotas go back on sale. The refund is all or nothing. If the buyer no longer holds one of the receipts, for instance because they refunded it themselves in the meantime, preparing or authorizing the refund is refused as `unknownReceipt`, or as `nothingReserved` when they hold nothing any more, and the treasury prepares another. A refund already authorized when that happens fails on chain, and `tokenizerRefundReceipt` finds no refund in it.
+
+The entry covers `refund_purchases(buyer, receipts, treasury)` alone, with the receipts in the order given. `authorizeTokenizerRefund` refuses, without asking the chain, a prepared refund whose buyer, receipts or entry no longer agree with each other, then checks the signatures and `validUntil` as for a close. Only the sale's owner may refund: for any other treasury, preparing the refund is refused as `contractRefused`, so there is nothing to sign.
+
+`tokenizerRefundReceipt` reports the quotas and amount returned, the `receipts` undone and, as for a cooling-off refund, the `chargedReceipts` whose allocation the allowlist refused to restore. A tokenizer refund that leaves a Closing sale below its minimum puts it back to Active, which `read()` shows.
 
 ## Earning yield
 
