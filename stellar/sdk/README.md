@@ -131,7 +131,7 @@ if (!authorized.success) return authorized
 
 ## Cooling-off refunds
 
-A buyer may undo their investments while each one's cooling-off window is open. `investments` lists what the buyer holds; an investor refunds through `coolingOffRefund` and `authorizeRefund`, as `buy` and `authorize` do; a treasury refunds through `treasuryCoolingOffRefund` and `authorizeTreasuryRefund`, as `close` and `authorizeClose` do; `refundReceipt` reads what came back, for either.
+A buyer may undo their investments while each one's cooling-off window is open. `investments` lists what the buyer holds; an investor and a treasury refund through `coolingOffRefund` and `authorizeRefund`, each naming what they name in `buy` and `authorize`, without the amount; `refundReceipt` reads what came back, for either.
 
 ```ts
 const held = await sale.investments({ buyer })
@@ -148,10 +148,10 @@ const refund = sale.refundReceipt({ buyer, transaction: { chainId: CHAIN_ID.STEL
 ```
 
 ```ts
-const refunding = await sale.treasuryCoolingOffRefund({ treasury, validUntil: approvalDeadline })
+const refunding = await sale.coolingOffRefund({ treasury, validUntil: approvalDeadline })
 if (!refunding.success) return refunding
 // Each officer signs refunding.data.entryHash, within refunding.data.expirationLedger.
-const authorized = await sale.authorizeTreasuryRefund({ prepared: refunding.data, signatures })
+const authorized = await sale.authorizeRefund({ prepared: refunding.data, signatures })
 if (!authorized.success) return authorized
 // Relay authorized.data.invocation, then read the refund with refundReceipt({ buyer: treasury, transaction }).
 ```
