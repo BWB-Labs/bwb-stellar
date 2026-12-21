@@ -48,9 +48,35 @@ export const SALE_STATE = {
 
 export type SaleState = (typeof SALE_STATE)[keyof typeof SALE_STATE]
 
+export type Purchase = {
+  buyer: string
+  amount: bigint
+}
+
+export type TreasuryPurchase = {
+  treasury: string
+  amount: bigint
+  validUntil: number
+}
+
 export type PreparedPurchase = PreparedEntry & {
   buyer: string
   amount: bigint
+}
+
+export type PreparedTreasuryPurchase = PreparedEntry & {
+  treasury: string
+  amount: bigint
+}
+
+export type SignedPurchase = {
+  prepared: PreparedPurchase
+  signature: string
+}
+
+export type SignedTreasuryPurchase = {
+  prepared: PreparedTreasuryPurchase
+  signatures: Array<AddressSignature>
 }
 
 export type PreparedClose = {
@@ -122,8 +148,9 @@ export type SaleView = {
 }
 
 export type Sale = {
-  buy(purchase: { buyer: string; amount: bigint }): Promise<Result<PreparedPurchase, SaleRefusal>>
-  authorize(signed: { prepared: PreparedPurchase; signature: string }): Promise<Result<AuthorizedPurchase, SaleRefusal>>
+  buy(purchase: TreasuryPurchase): Promise<Result<PreparedTreasuryPurchase, SaleRefusal>>
+  buy(purchase: Purchase): Promise<Result<PreparedPurchase, SaleRefusal>>
+  authorize(signed: SignedPurchase | SignedTreasuryPurchase): Promise<Result<AuthorizedPurchase, SaleRefusal>>
   close(closing: { treasury: string; validUntil: number }): Promise<Result<PreparedClose, SaleRefusal>>
   authorizeClose(signed: { prepared: PreparedClose; signatures: Array<AddressSignature> }): Promise<Result<AuthorizedClose, SaleRefusal>>
   purchaseReceipt(settled: { buyer: string; transaction: SettledTransaction }): Result<PurchaseReceipt, SaleRefusal>

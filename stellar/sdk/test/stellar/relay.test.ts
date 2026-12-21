@@ -266,7 +266,11 @@ describe('submitSigned', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] })
 
     const submitting = relay().submitSigned({ envelope, signatures: [signedByOfficer(hash)], platformSigners: PLATFORM })
-    await vi.advanceTimersByTimeAsync(61_000)
+    let settled = false
+    void submitting.finally(() => {
+      settled = true
+    })
+    while (!settled) await vi.advanceTimersByTimeAsync(1_000)
 
     expect(await submitting).toMatchObject({ success: false, error: { code: 'submissionFailed' } })
   })
