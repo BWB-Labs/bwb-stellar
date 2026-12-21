@@ -227,14 +227,6 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
       : undefined
   }
 
-  function coversTreasuryCall(method: string) {
-    return (entry: xdr.SorobanAuthorizationEntry, treasury: string) => coversCall(entry, { sale: address, method, account: treasury })
-  }
-
-  function closeOperation(treasury: string, auth: Array<xdr.SorobanAuthorizationEntry>) {
-    return Operation.invokeContractFunction({ contract: address, function: 'close', args: [scv.address(treasury)], auth })
-  }
-
   function buyOperation(buyer: string, amount: bigint, auth: Array<xdr.SorobanAuthorizationEntry>) {
     return Operation.invokeContractFunction({
       contract: address,
@@ -244,8 +236,8 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     })
   }
 
-  function refundOperation(account: string, auth: Array<xdr.SorobanAuthorizationEntry>) {
-    return Operation.invokeContractFunction({ contract: address, function: 'cooling_off_refund', args: [scv.address(account)], auth })
+  function accountOperation(method: string, account: string, auth: Array<xdr.SorobanAuthorizationEntry>) {
+    return Operation.invokeContractFunction({ contract: address, function: method, args: [scv.address(account)], auth })
   }
 
   async function preparedForOfficers(
@@ -366,13 +358,17 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     })
   }
 
-  const closing: TreasuryCall = { method: 'close', operation: closeOperation, covers: coversTreasuryCall('close'), authorized: 'Close authorized' }
-  const refunding: TreasuryCall = {
-    method: 'cooling_off_refund',
-    operation: refundOperation,
-    covers: coversTreasuryCall('cooling_off_refund'),
-    authorized: 'Refund authorized',
+  function namingTreasury(method: string, authorized: string): TreasuryCall {
+    return {
+      method,
+      operation: (treasury, auth) => accountOperation(method, treasury, auth),
+      covers: (entry, treasury) => coversCall(entry, { sale: address, method, account: treasury }),
+      authorized,
+    }
   }
+
+  const closing = namingTreasury('close', 'Close authorized')
+  const refunding = namingTreasury('cooling_off_refund', 'Refund authorized')
 
   function coolingOffRefund(refund: TreasuryRefund): Promise<Result<PreparedTreasuryRefund, SaleRefusal>>
   function coolingOffRefund(refund: Refund): Promise<Result<PreparedRefund, SaleRefusal>>
@@ -386,7 +382,7 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     }
     return onChain(async (server) => {
       const prepared = await prepareEntry(server, {
-        operation: refundOperation(buyer, []),
+        operation: accountOperation('cooling_off_refund', buyer, []),
         signer: buyer,
         covers: (entry) => coversCall(entry, { sale: address, method: 'cooling_off_refund', account: buyer }),
         unexpected: 'The refund did not ask the buyer for one entry covering it',
@@ -502,7 +498,7 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
         signer: prepared.buyer,
         signature,
         covers: (entry) => coversCall(entry, { sale: address, method: 'cooling_off_refund', account: prepared.buyer }),
-        call: (auth) => refundOperation(prepared.buyer, auth),
+        call: (auth) => accountOperation('cooling_off_refund', prepared.buyer, auth),
         message: 'Refund authorized',
       })
     },
