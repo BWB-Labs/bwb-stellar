@@ -314,7 +314,7 @@ The pure rules below need no chain.
 |---|---|
 | `attestation` | `pending` or `ready`, as `attestation` read it |
 | `deliveries` | Every delivery attempt, in order and from every round, each with its `outcome`. One that landed, `delivered` or `alreadyDelivered`, also carries its `arrival`: `unread` until the arrival is read, then `reconciled` when what left equals what arrived plus the fee, or `unreconciled` |
-| `roundStart` | How many attempts had been made when staff last retried; zero until they do. The attempts after it are the current round |
+| `roundStart` | How many attempts existed at the last staff retry: count those made before the retry's time, which needs no stored counter. Zero until staff retry. The attempts after it are the current round |
 | `trying` | Whether the platform is still trying to deliver and to read the arrival; `false` once it stopped, for any reason |
 
 ```ts
