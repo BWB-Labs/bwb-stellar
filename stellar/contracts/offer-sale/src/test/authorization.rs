@@ -112,6 +112,9 @@ needs_signature!(buy_needs_the_investors_signature, |s| s
 needs_signature!(cooling_off_refund_needs_the_investors_signature, |s| { s.buy(&s.alice, 1); }; s
     .client
     .cooling_off_refund(&s.alice));
+needs_signature!(refund_purchases_needs_the_owners_signature, |s| { s.buy(&s.alice, 1); }; s
+    .client
+    .refund_purchases(&s.alice, &soroban_sdk::vec![&s.e, 0], &s.owner));
 needs_signature!(close_needs_the_owners_signature, |s| s
     .client
     .close(&s.owner));
@@ -208,6 +211,28 @@ fn the_owners_signature_alone_closes() {
     }]);
     s.client.close(&s.owner);
     assert_eq!(s.client.state(), SaleState::Closing);
+}
+
+/// The owner signs one call and nothing else: no investor signature, no
+/// sub-invocation to authorize.
+#[test]
+fn the_owners_signature_alone_refunds_a_purchase() {
+    let s = setup();
+    let receipt = s.buy(&s.alice, 10);
+    let receipts = soroban_sdk::vec![&s.e, receipt];
+    let args = (&s.alice, receipts.clone(), &s.owner).into_val(&s.e);
+    s.e.mock_auths(&[MockAuth {
+        address: &s.owner,
+        invoke: &MockAuthInvoke {
+            contract: &s.id,
+            fn_name: "refund_purchases",
+            args,
+            sub_invokes: &[],
+        },
+    }]);
+    s.client.refund_purchases(&s.alice, &receipts, &s.owner);
+    assert!(s.client.reservation(&s.alice).is_none());
+    assert_eq!(s.usdc.balance(&s.id), 0);
 }
 
 #[test]

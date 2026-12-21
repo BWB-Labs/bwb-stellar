@@ -29,13 +29,15 @@ pub enum OfferSaleError {
     NothingReceived = 6209,
     /// `cooling_off_refund` with no purchase still inside its window.
     CoolingOffClosed = 6212,
-    /// `cooling_off_refund` by an investor with nothing reserved.
+    /// `cooling_off_refund` by, or `refund_purchases` for, an investor with
+    /// nothing reserved.
     NothingReserved = 6213,
     /// `finalize` while some purchase's cooling-off window is still open.
     CoolingOffOpen = 6214,
     /// More investors than `MAX_RELEASE` in `release`, more than
     /// `MAX_REFUND` or more event units than `REFUND_UNITS` in `refund`,
-    /// or more than `MAX_PAYOUTS` payouts.
+    /// more than `MAX_PAYOUTS` payouts, or no receipt or more than
+    /// `MAX_PURCHASES` in `refund_purchases`.
     BatchTooLarge = 6215,
     /// A constructor argument outside its limits; `activate` with a supply
     /// over `MAX_SUPPLY`.
@@ -58,8 +60,8 @@ pub enum OfferSaleError {
     NotPauser = 6223,
     /// The caller signed but is not the stored `upgrader`.
     NotUpgrader = 6224,
-    /// `cancel` or `cooling_off_refund` once the offering is decided
-    /// (Successful or Failed), or before it is activated.
+    /// `cancel`, `cooling_off_refund` or `refund_purchases` once the offering
+    /// is decided (Successful or Failed), or before it is activated.
     NotOpen = 6225,
     /// A `withdraw_payment` leg paid to the sale contract itself: it would
     /// move nothing but count as withdrawn.
@@ -76,4 +78,7 @@ pub enum OfferSaleError {
     /// already holds: only a fault in the allowlist could cause it, and
     /// keeping the purchase would overwrite the earlier one.
     DuplicateReceipt = 6229,
+    /// `refund_purchases` naming a receipt the investor's reservation does
+    /// not hold, or the same receipt twice.
+    UnknownReceipt = 6230,
 }

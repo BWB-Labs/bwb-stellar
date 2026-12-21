@@ -7,12 +7,13 @@
 //! `transfer` are emitted alongside.
 use soroban_sdk::{contractevent, Address, BytesN, Symbol, Vec};
 
-/// `reason` on `closed` and `reopened`: the owner's call.
+/// `reason` on `closed` and `reopened`: the owner's call. On `refunded`:
+/// the tokenizer refund, the purchases the owner chose.
 pub const REASON_OWNER: &str = "owner";
 /// `reason` on `closed`: the purchase that sold the last token.
 pub const REASON_SOLD_OUT: &str = "sold_out";
-/// `reason` on `reopened`: a cooling-off refund left the offering below its
-/// minimum.
+/// `reason` on `reopened`: a cooling-off or tokenizer refund left the
+/// offering below its minimum.
 pub const REASON_BELOW_MINIMUM: &str = "below_minimum";
 /// `reason` on `refunded`: the purchases still inside their window.
 pub const REASON_COOLING_OFF: &str = "cooling_off";
@@ -124,14 +125,17 @@ pub struct RestoreSkipped {
 }
 
 /// Money back to one investor: `reason` is `cooling_off` (the purchases
-/// still in their window) or `failed` (everything). `raised` and
-/// `sold_tokens` are the offering's accounting afterwards.
+/// still in their window), `owner` (the purchases the tokenizer chose) or
+/// `failed` (everything). `receipts` names the purchases undone, by
+/// receipt number. `raised` and `sold_tokens` are the offering's
+/// accounting afterwards.
 #[contractevent]
 pub struct Refunded {
     #[topic]
     pub investor: Address,
     pub paid: i128,
     pub tokens: i128,
+    pub receipts: Vec<u32>,
     pub reason: Symbol,
     pub raised: i128,
     pub sold_tokens: i128,
