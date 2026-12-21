@@ -15,6 +15,7 @@ mod failure;
 mod idempotency;
 mod pause;
 mod state;
+mod tokenizer_refund;
 mod ttl;
 mod upgrade;
 
