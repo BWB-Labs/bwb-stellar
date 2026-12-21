@@ -308,7 +308,28 @@ The pure rules below need no chain.
 
 `reconcile({ sent, received, fee })` checks that what left the source equals what arrived plus the fee. It compares at the finer of the decimals, so no digit is dropped to make the sides agree, and refuses a mismatch as `amountsDisagree`.
 
-`standingOf({ quoteExpiresAt, now, source })` says where a conversion stands from what the source chain, the provider and each delivery attempt report:
+`standingOf({ quoteExpiresAt, now, source })` says where a conversion stands from what the source chain, the provider, each delivery attempt and the platform report. Once the source confirmed, `source` carries:
+
+| Field | What the platform reports |
+|---|---|
+| `attestation` | `pending` or `ready`, as `attestation` read it |
+| `deliveries` | Every delivery attempt, in order and from every round, each with its `outcome`. One that landed, `delivered` or `alreadyDelivered`, also carries its `arrival`: `unread` until the arrival is read, then `reconciled` when what left equals what arrived plus the fee, or `unreconciled` |
+| `roundStart` | How many attempts had been made when staff last retried; zero until they do. The attempts after it are the current round |
+| `trying` | Whether the platform is still trying to deliver and to read the arrival; `false` once it stopped, for any reason |
+
+```ts
+standingOf({
+  quoteExpiresAt,
+  now,
+  source: {
+    status: SOURCE_STATUS.CONFIRMED,
+    attestation: ATTESTATION_STATUS.READY,
+    deliveries: [{ outcome: DELIVERY_OUTCOME.FAILED }, { outcome: DELIVERY_OUTCOME.DELIVERED, arrival: ARRIVAL_STATUS.UNREAD }],
+    roundStart: 0,
+    trying: true,
+  },
+})
+```
 
 | State | When | Left the source |
 |---|---|---|
@@ -316,11 +337,11 @@ The pure rules below need no chain.
 | `expired` | Nobody signed before the quote expired | No |
 | `sending` | Signed and sent, not confirmed yet | No |
 | `failed` | The source refused it; the balance is untouched | No |
-| `inTransit` | Confirmed at the source, waiting on the proof or on a delivery, with the attempts so far | Yes |
-| `awaitingStaff` | Ten delivery attempts failed or timed out; a person retries it | Yes |
-| `delivered` | A delivery landed, or was refused because an earlier one already had | Yes |
+| `inTransit` | Confirmed at the source and still being tried: waiting on the proof, on a delivery, or on the arrival of a delivery that landed, with the attempts of the current round | Yes |
+| `awaitingStaff` | The round's ten attempts failed or timed out, the platform stopped trying, or a delivery landed with amounts that do not reconcile; a person retries it, which starts a new round | Yes |
+| `delivered` | A delivery landed, or was refused because an earlier one already had, and its arrival reconciles | Yes |
 
-Once value has left the source, the only end is `delivered`, whatever the quote's expiry says.
+Once value has left the source, the only end is `delivered`, whatever the quote's expiry says. A reconciled arrival reads as `delivered` whatever else the report says, and a delivery that landed in an earlier round still counts. The standing gives no reason for `awaitingStaff`: the platform holds the facts it reported.
 
 | Refusal | Meaning |
 |---|---|
