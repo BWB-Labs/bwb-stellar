@@ -11,21 +11,24 @@
 //! Closing until every window has run out, and anyone finalizes it into
 //! Successful. So nothing can be undone after success: release is immediate
 //! and open to anyone, the owner withdraws freely, and the unsold tokens
-//! are burned. A cooling-off refund during Closing that drops the offering
-//! below its minimum puts it back to Active, so Closing always holds the
-//! minimum; the owner may also reopen to sell more. Failed comes only from
-//! the owner's `cancel`; everyone is then refunded in batches and the owner
-//! takes the tokens back.
+//! are burned. Until then the owner can also undo chosen purchases of an
+//! investor whatever their windows (`refund_purchases`, the tokenizer
+//! refund). A refund during Closing that drops the offering below its
+//! minimum puts it back to Active, so Closing always holds the minimum; the
+//! owner may also reopen to sell more. Failed comes only from the owner's
+//! `cancel`; everyone is then refunded in batches and the owner takes the
+//! tokens back.
 //!
 //! Three powers, each a stored address fixed at construction with no
 //! setter, as on the token: `owner` (the tokenizer's treasury) closes,
-//! reopens, cancels, withdraws, pauses and unpauses; `pauser` (the platform
-//! multisig) pauses, never unpauses; `upgrader` (the platform multisig)
-//! replaces the code. A paused sale blocks purchases, releases and
-//! withdrawals (`buy`, `release`, `withdraw_payment`, `withdraw_tokens`);
-//! refunds (`cooling_off_refund`, `refund`) and the decision (`close`,
-//! `reopen`, `cancel`, `finalize`) always work. A paused token holds
-//! release too; both levers belong to the tokenizer.
+//! reopens, cancels, refunds purchases, withdraws, pauses and unpauses;
+//! `pauser` (the platform multisig) pauses, never unpauses; `upgrader` (the
+//! platform multisig) replaces the code. A paused sale blocks purchases,
+//! releases and withdrawals (`buy`, `release`, `withdraw_payment`,
+//! `withdraw_tokens`); refunds (`cooling_off_refund`, `refund_purchases`,
+//! `refund`) and the decision (`close`, `reopen`, `cancel`, `finalize`)
+//! always work. A paused token holds release too; both levers belong to the
+//! tokenizer.
 #![no_std]
 
 mod allowlist;
@@ -91,9 +94,11 @@ pub const MAX_RELEASE: u32 = 30;
 pub const MAX_REFUND: u32 = 16;
 
 /// The event budget of one `refund`, in units of one `allocation_restored`
-/// (292 B, the largest event in the call): an investor costs 2 (payment
-/// `transfer` 244 B + `refunded` 296 B ≤ 2 × 292) and each live purchase
-/// 1. At 48 units the call emits at most 14,016 B, 86% of the limit.
+/// (292 B): an investor costs 2 (payment `transfer` 244 B + `refunded`
+/// 324 B before its receipts ≤ 2 × 292) and each live purchase 1. A
+/// purchase also adds 8 B to `refunded`'s receipt list, which the unit
+/// does not count: the heaviest batch (two investors with 20 purchases,
+/// one with two) emits 14,304 B, 87% of the limit.
 pub const REFUND_UNITS: u32 = 48;
 const UNITS_PER_INVESTOR: u32 = 2;
 
@@ -384,48 +389,60 @@ impl OfferSale {
     pub fn cooling_off_refund(e: &Env, investor: Address) {
         investor.require_auth();
         let state = require_open(e);
-        let Some(mut reservation) = storage::reservation(e, &investor) else {
+        let Some(reservation) = storage::reservation(e, &investor) else {
             panic_with_error!(e, OfferSaleError::NothingReserved);
         };
-        let config = storage::config(e);
-        let window = config.cooling_off_secs;
+        let window = storage::config(e).cooling_off_secs;
         let now = e.ledger().timestamp();
         let mut receipts: Vec<u32> = Vec::new(e);
-        let (mut tokens, mut paid) = (0i128, 0i128);
         for (number, purchase) in reservation.purchases.iter() {
             if now <= purchase.at.saturating_add(window) {
                 receipts.push_back(number);
-                tokens += purchase.tokens;
-                paid += purchase.paid;
             }
         }
         if receipts.is_empty() {
             panic_with_error!(e, OfferSaleError::CoolingOffClosed);
         }
-        for number in receipts.iter() {
-            reservation.purchases.remove(number);
-        }
-        reservation.tokens -= tokens;
-        reservation.paid -= paid;
-        let contracts = storage::contracts(e);
-        let me = e.current_contract_address();
-        restore_or_report(e, &contracts.allowlist, &investor, &receipts);
-        token::TokenClient::new(e, &contracts.payment_asset).transfer(&me, &investor, &paid);
-        storage::set_reservation(e, &investor, &reservation);
-        let accounting = lower_accounting(e, tokens, paid);
-        storage::extend_instance_ttl(e);
-        events::Refunded {
+        undo_purchases(
+            e,
+            state,
             investor,
-            paid,
-            tokens,
-            reason: Symbol::new(e, events::REASON_COOLING_OFF),
-            raised: accounting.raised,
-            sold_tokens: accounting.sold_tokens,
+            reservation,
+            receipts,
+            events::REASON_COOLING_OFF,
+        );
+    }
+
+    /// The tokenizer refund: gives `investor` back the purchases named by
+    /// receipt number, whole, while Active or Closing (6225), whether or
+    /// not their cooling-off windows are still open. Owner only. 1 to
+    /// `MAX_PURCHASES` numbers (6215); no reservation fails (6213), and a
+    /// number the reservation does not hold, or one repeated in the list,
+    /// fails the whole call (6230). The payment goes to the investor and to
+    /// nobody else. Everything else is as in `cooling_off_refund`: the
+    /// receipts go back to the allowlist in one call, a refused restore
+    /// does not stop the money (`restore_skipped`), the reservation ends
+    /// when nothing is left, and in Closing a refund that leaves the
+    /// offering below its minimum moves it back to Active. Not gated by
+    /// the pause. `finalizable_at` does not move. Emits `refunded` with
+    /// reason `owner`.
+    pub fn refund_purchases(e: &Env, investor: Address, receipts: Vec<u32>, caller: Address) {
+        require_owner(e, &caller);
+        let state = require_open(e);
+        if receipts.is_empty() || receipts.len() > MAX_PURCHASES {
+            panic_with_error!(e, OfferSaleError::BatchTooLarge);
         }
-        .publish(e);
-        if state == SaleState::Closing && !meets_minimum(&accounting, &config) {
-            reopen_with(e, &accounting, events::REASON_BELOW_MINIMUM);
-        }
+        let Some(reservation) = storage::reservation(e, &investor) else {
+            panic_with_error!(e, OfferSaleError::NothingReserved);
+        };
+        undo_purchases(
+            e,
+            state,
+            investor,
+            reservation,
+            receipts,
+            events::REASON_OWNER,
+        );
     }
 
     /// Delivers the reserved tokens of each investor listed, at most
@@ -512,6 +529,7 @@ impl OfferSale {
                 investor,
                 paid: reservation.paid,
                 tokens: reservation.tokens,
+                receipts,
                 reason: Symbol::new(e, events::REASON_FAILED),
                 raised: accounting.raised,
                 sold_tokens: accounting.sold_tokens,
@@ -733,6 +751,54 @@ fn restore_or_report(e: &Env, allowlist: &Address, investor: &Address, receipts:
             receipts: receipts.clone(),
         }
         .publish(e);
+    }
+}
+
+/// Takes `receipts` out of `investor`'s reservation, whole purchases, and
+/// gives them back: the receipts to the allowlist, the payment to the
+/// investor, the tokens to the supply for sale. A number the reservation
+/// does not hold, or holds no longer because the list repeats it, fails
+/// the call (6230): only the owner's list can, since cooling-off passes
+/// numbers it has just read from the reservation. In Closing, falling
+/// below the minimum reopens buying.
+fn undo_purchases(
+    e: &Env,
+    state: SaleState,
+    investor: Address,
+    mut reservation: Reservation,
+    receipts: Vec<u32>,
+    reason: &str,
+) {
+    let (mut tokens, mut paid) = (0i128, 0i128);
+    for number in receipts.iter() {
+        let Some(purchase) = reservation.purchases.get(number) else {
+            panic_with_error!(e, OfferSaleError::UnknownReceipt);
+        };
+        reservation.purchases.remove(number);
+        tokens += purchase.tokens;
+        paid += purchase.paid;
+    }
+    reservation.tokens -= tokens;
+    reservation.paid -= paid;
+    let contracts = storage::contracts(e);
+    let me = e.current_contract_address();
+    restore_or_report(e, &contracts.allowlist, &investor, &receipts);
+    token::TokenClient::new(e, &contracts.payment_asset).transfer(&me, &investor, &paid);
+    storage::set_reservation(e, &investor, &reservation);
+    let accounting = lower_accounting(e, tokens, paid);
+    storage::extend_instance_ttl(e);
+    events::Refunded {
+        investor,
+        paid,
+        tokens,
+        receipts,
+        reason: Symbol::new(e, reason),
+        raised: accounting.raised,
+        sold_tokens: accounting.sold_tokens,
+    }
+    .publish(e);
+    if state == SaleState::Closing && !meets_minimum(&accounting, &storage::config(e)) {
+        reopen_with(e, &accounting, events::REASON_BELOW_MINIMUM);
     }
 }
 

@@ -71,6 +71,11 @@ fn a_second_purchase_and_a_partial_refund_top_the_reservation_up() {
     s.client.cooling_off_refund(&s.alice);
     assert_eq!(reservation_ttl(&s.e, &s.id, &s.alice), max_ttl(&s.e, &s.id));
     assert_eq!(instance_ttl(&s.e, &s.id), max_ttl(&s.e, &s.id));
+    advance(&s.e, 40);
+    s.client
+        .refund_purchases(&s.alice, &soroban_sdk::vec![&s.e, 0], &s.owner);
+    assert_eq!(reservation_ttl(&s.e, &s.id, &s.alice), max_ttl(&s.e, &s.id));
+    assert_eq!(instance_ttl(&s.e, &s.id), max_ttl(&s.e, &s.id));
 }
 
 #[test]
