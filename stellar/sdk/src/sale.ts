@@ -28,6 +28,7 @@ export const SALE_REFUSAL = {
   COOLING_OFF_CLOSED: 'coolingOffClosed',
   NOTHING_RESERVED: 'nothingReserved',
   SALE_DECIDED: 'saleDecided',
+  SALE_NOT_FAILED: 'saleNotFailed',
   REFUND_NOT_FOUND: 'refundNotFound',
   INVALID_RECEIPTS: 'invalidReceipts',
   UNKNOWN_RECEIPT: 'unknownReceipt',
@@ -160,6 +161,19 @@ export type RefundReceipt = {
   chargedReceipts: Array<number>
 }
 
+export const UNPAYABLE_REASON = {
+  TRUSTLINE_MISSING: TOKEN_REFUSAL.TRUSTLINE_MISSING,
+  BALANCE_FROZEN: TOKEN_REFUSAL.BALANCE_FROZEN,
+  TRUSTLINE_LIMIT_EXCEEDED: 'trustlineLimitExceeded',
+} as const
+
+export type UnpayableReason = (typeof UNPAYABLE_REASON)[keyof typeof UNPAYABLE_REASON]
+
+export type FailedSaleRefund = {
+  batches: Array<AuthorizedRefund & { buyers: Array<string> }>
+  unpayable: Array<{ buyer: string; reason: UnpayableReason }>
+}
+
 export type SaleView = {
   state: SaleState
   finalizableAt?: number
@@ -196,4 +210,5 @@ export type Sale = {
     signatures: Array<AddressSignature>
   }): Promise<Result<AuthorizedRefund, SaleRefusal>>
   tokenizerRefundReceipt(settled: { buyer: string; transaction: SettledTransaction }): Result<RefundReceipt, SaleRefusal>
+  failedSaleRefund(refund: { buyers: Array<string> }): Promise<Result<FailedSaleRefund, SaleRefusal>>
 }

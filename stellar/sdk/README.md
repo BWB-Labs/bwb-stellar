@@ -107,6 +107,7 @@ The entry covers what an investor's does, the purchase and its USDC transfer, wi
 | `coolingOffClosed` | No investment of the buyer is still inside its cooling-off window |
 | `nothingReserved` | The buyer holds no investment in this sale |
 | `saleDecided` | The sale is decided, Successful or Failed, or not yet activated, so it cannot be failed and no investment can be undone, by the buyer or by the tokenizer; a failed sale refunds everyone through [its own refund](#failed-sales) |
+| `saleNotFailed` | The sale has not failed, so its buyers cannot be refunded all at once |
 | `refundNotFound` | The settled transaction holds no refund of the kind asked for, cooling-off or tokenizer, to this buyer in this sale |
 | `invalidReceipts` | A tokenizer refund must name 1 to 20 receipt numbers, each once |
 | `unknownReceipt` | The buyer holds no investment under one of the receipts named, so nothing was refunded |
@@ -200,6 +201,33 @@ if (!authorized.success) return authorized
 ```
 
 The entry covers `cancel(treasury)` alone, and its signatures and `validUntil` are checked as for a close. A sale that is already failed or finalized is refused as `saleDecided`. Only the sale's owner may fail it: for any other treasury, preparing the cancellation is refused as `contractRefused`.
+
+Once the sale has failed, `failedSaleRefund` prepares the refund of every buyer named. Nobody signs it: the sale pays each buyer itself, and anyone may relay the calls.
+
+```ts
+const refund = await sale.failedSaleRefund({ buyers })
+if (!refund.success) return refund
+for (const { buyers, invocation } of refund.data.batches) {
+  // Relay invocation.
+}
+for (const { buyer, reason } of refund.data.unpayable) {
+  // Nothing was prepared for this buyer; call again once the reason is gone.
+}
+```
+
+One call to the contract refunds at most 16 buyers and 48 event units, 2 for each buyer and 1 for each investment they hold, so the buyers come back in `batches`, each simulated. Before the sale fails, the refund is refused as `saleNotFailed`.
+
+Call it again with the same buyers at any moment, for instance after a batch did not land. It reads from the chain what each buyer still holds, so those already refunded drop out. A batch relayed twice pays nobody twice.
+
+One buyer who cannot receive the payment asset fails their whole batch, so such buyers come back in `unpayable` instead. The SDK reads each buyer's trustline and applies the checks the asset's contract makes on a payment:
+
+| Reason | The buyer's trustline |
+|---|---|
+| `trustlineMissing` | Does not exist |
+| `balanceFrozen` | Lacks the issuer's full authorization (`AUTHORIZED_FLAG`), which includes one left only with `AUTHORIZED_TO_MAINTAIN_LIABILITIES_FLAG` |
+| `trustlineLimitExceeded` | Has no room for the refund under its limit, counting what its open offers may still buy |
+
+A freeze of the sale's own balance is no buyer's fault: it refuses the whole refund as `balanceFrozen`. A sale paid in a token that is not an issued Stellar asset is refused as `unexpectedResponse`.
 
 ## Earning yield
 

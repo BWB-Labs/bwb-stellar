@@ -1,4 +1,4 @@
-import { authorizeEntry, inspectAuthEntry, Operation, scValToNative, StrKey, xdr } from '@stellar/stellar-sdk/base'
+import { type Asset, authorizeEntry, inspectAuthEntry, Operation, scValToNative, StrKey, xdr } from '@stellar/stellar-sdk/base'
 import type { Server } from '@stellar/stellar-sdk/rpc'
 
 import { succeed, type Result } from '../result.js'
@@ -32,6 +32,7 @@ import {
   isRecord,
   TOKEN_CONTRACT_REFUSALS,
 } from './contract-calls.js'
+import { batchesOf, groupsOf, holdingsIn, issuedAssetOf, unpayableAmong, type Holding } from './failed-sale.js'
 import type { StellarChainId, StellarRpc } from './network.js'
 import { fromHex, isSignatureOf, toHex, type AddressSignature } from './signing.js'
 import { scv } from './soroban.js'
@@ -44,6 +45,7 @@ const COOLING_OFF_REASON = 'cooling_off'
 const TOKENIZER_REASON = 'owner'
 const MAX_REFUNDED_RECEIPTS = 20
 const U32_MAX = 4_294_967_295
+const CALLS_AT_ONCE = 16
 
 const CONTRACT_REFUSALS: Record<string, SaleRefusalCode> = {
   ...TOKEN_CONTRACT_REFUSALS,
@@ -51,6 +53,7 @@ const CONTRACT_REFUSALS: Record<string, SaleRefusalCode> = {
   6101: SALE_REFUSAL.ALLOCATION_EXCEEDED,
   6107: SALE_REFUSAL.TOO_MANY_RECEIPTS,
   6201: SALE_REFUSAL.SALE_NOT_ACTIVE,
+  6203: SALE_REFUSAL.SALE_NOT_FAILED,
   6206: SALE_REFUSAL.NOT_WHOLE_QUOTAS,
   6207: SALE_REFUSAL.EXCEEDS_SUPPLY,
   6212: SALE_REFUSAL.COOLING_OFF_CLOSED,
@@ -180,6 +183,12 @@ function refundIn(
 
 function skippedReceiptsIn(event: xdr.ContractEvent, sale: string, buyer: string): Array<number> {
   return receiptNumbers(buyerEventData(event, { sale, buyer, name: RESTORE_SKIPPED_EVENT })?.receipts)
+}
+
+async function inGroups<T, R>(items: Array<T>, call: (item: T) => Promise<R>): Promise<Array<R>> {
+  const answers: Array<R> = []
+  for (const group of groupsOf(items, CALLS_AT_ONCE)) answers.push(...(await Promise.all(group.map(call))))
+  return answers
 }
 
 export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: string): Sale {
@@ -407,6 +416,22 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     }
   }
 
+  function answer(server: Server, method: string, args: Array<xdr.ScVal> = [], contract = address): Promise<unknown> {
+    return view(server, Operation.invokeContractFunction({ contract, function: method, args }))
+  }
+
+  async function holdingsOf(server: Server, buyers: Array<string>): Promise<Array<Holding> | undefined> {
+    const holdings = await inGroups(buyers, async (buyer) => holdingsIn(buyer, await answer(server, 'reservation', [scv.address(buyer)])))
+    return holdings.every((holding) => holding !== undefined) ? holdings.flat() : undefined
+  }
+
+  async function paymentAssetOf(server: Server): Promise<Asset | undefined> {
+    const contracts = await answer(server, 'contracts')
+    if (!isRecord(contracts) || typeof contracts.payment_asset !== 'string') return undefined
+    const { payment_asset: contract } = contracts
+    return issuedAssetOf(contract, await answer(server, 'name', [], contract), passphrase)
+  }
+
   function readRefund(
     { buyer, transaction }: { buyer: string; transaction: { resultMeta: string } },
     { reason, missing }: { reason: string; missing: string },
@@ -464,9 +489,7 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     read: () =>
       onChain(async (server) => {
         const [state, config, accounting, contracts, finalizableAt] = await Promise.all(
-          ['state', 'config', 'accounting', 'contracts', 'finalizable_at'].map((method) =>
-            view(server, Operation.invokeContractFunction({ contract: address, function: method, args: [] })),
-          ),
+          ['state', 'config', 'accounting', 'contracts', 'finalizable_at'].map((method) => answer(server, method)),
         )
         const sale = saleViewOf(state, config, accounting, contracts, finalizableAt)
         return sale === undefined
@@ -480,8 +503,8 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
       }
       return onChain(async (server) => {
         const [reservation, config] = await Promise.all([
-          view(server, Operation.invokeContractFunction({ contract: address, function: 'reservation', args: [scv.address(buyer)] })),
-          view(server, Operation.invokeContractFunction({ contract: address, function: 'config', args: [] })),
+          answer(server, 'reservation', [scv.address(buyer)]),
+          answer(server, 'config'),
         ])
         const investments = investmentsOf(reservation, config)
         return investments === undefined
@@ -524,6 +547,33 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
 
     authorizeTokenizerRefund: ({ prepared, signatures }) =>
       authorizedByOfficers({ ...prepared, signatures }, tokenizerRefunding(prepared.buyer, prepared.receipts)),
+
+    failedSaleRefund: async ({ buyers }) => {
+      const invalid = buyers.filter((buyer) => !StrKey.isValidEd25519PublicKey(buyer))
+      if (invalid.length > 0) return refused(SALE_REFUSAL.INVALID_BUYER, `Not account addresses: ${invalid.join(', ')}`)
+      return onChain(async (server) => {
+        await answer(server, 'refund', [scv.vec([])])
+        const holdings = await holdingsOf(server, [...new Set(buyers)])
+        if (holdings === undefined) return refused(SALE_REFUSAL.UNEXPECTED_RESPONSE, `${address} did not answer like a sale`)
+        if (holdings.length === 0) return succeed({ batches: [], unpayable: [] }, 'No buyer holds an investment')
+        const asset = await paymentAssetOf(server)
+        if (asset === undefined) {
+          return refused(SALE_REFUSAL.UNEXPECTED_RESPONSE, `${address} is not paid in an issued asset, so who can receive it cannot be read`)
+        }
+        const unpayable = await unpayableAmong(server, asset, holdings)
+        const blocked = new Set(unpayable.map(({ buyer }) => buyer))
+        const batches = await inGroups(batchesOf(holdings.filter(({ buyer }) => !blocked.has(buyer))), async (batch) => {
+          const operation = Operation.invokeContractFunction({
+            contract: address,
+            function: 'refund',
+            args: [scv.vec(batch.map(scv.address))],
+          })
+          await view(server, operation)
+          return { chainId, buyers: batch, invocation: operation.toXDR('base64') }
+        })
+        return succeed({ batches, unpayable }, `${batches.length} batches ready to relay, ${unpayable.length} buyers left out`)
+      })
+    },
   }
 }
 
