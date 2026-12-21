@@ -319,6 +319,24 @@ describe('authorizeSend', () => {
   })
 })
 
+describe('requestAttestationAgain', () => {
+  it('refuses a burn from Stellar as not expired, since it has standard finality', async () => {
+    const asked: Array<string> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        asked.push(url)
+        return new Response(readFixture('iris-stellar-burn.json'))
+      }),
+    )
+
+    const requested = await theBridge().requestAttestationAgain({ chainId: CHAIN_ID.STELLAR_TESTNET, transactionHash: BURN_HASH })
+
+    expect(requested).toMatchObject({ success: false, error: { code: BRIDGE_REFUSAL.ATTESTATION_NOT_EXPIRED } })
+    expect(asked).toEqual([`https://iris-api-sandbox.circle.com/v2/messages/27?transactionHash=${BURN_HASH}`])
+  })
+})
+
 describe('receive', () => {
   it("prepares the forwarder's mint with Circle's message and attestation", async () => {
     stubChain()

@@ -36,7 +36,7 @@ import {
   type SettledSide,
   type TokenAmount,
 } from '../bridge.js'
-import { CCTP_DOMAIN, IRIS_HOST, readAttestation, type IrisHost } from '../cctp.js'
+import { CCTP_DOMAIN, IRIS_HOST, readAttestation, requestAttestationAgain, type IrisHost } from '../cctp.js'
 import { CHAIN_ID, type ChainId } from '../chains.js'
 import { refuse, succeed, type Result, type ResultError } from '../result.js'
 
@@ -355,6 +355,13 @@ export function baseBridge({ chainId, client }: { chainId: BaseChainId; client: 
       }
       // shortcut: never reports an expired Fast attestation, since its expiration is a Stellar ledger; read it on the Stellar side once a delivery is refused as expired
       return readAttestation({ host: circle, sourceDomain: CCTP_DOMAIN.BASE, transactionHash: source.transactionHash })
+    },
+
+    async requestAttestationAgain(source) {
+      if (source.chainId !== chainId) {
+        return elsewhere(source)
+      }
+      return requestAttestationAgain({ host: circle, sourceDomain: CCTP_DOMAIN.BASE, transactionHash: source.transactionHash })
     },
 
     async receive({ message, attestation }): Promise<Result<PreparedDelivery, BridgeRefusal>> {

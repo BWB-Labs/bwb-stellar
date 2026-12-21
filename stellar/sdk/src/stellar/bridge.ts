@@ -20,7 +20,7 @@ import {
   type PreparedSend,
   type TokenAmount,
 } from '../bridge.js'
-import { CCTP_DOMAIN, IRIS_HOST, readAttestation } from '../cctp.js'
+import { CCTP_DOMAIN, IRIS_HOST, readAttestation, requestAttestationAgain } from '../cctp.js'
 import { CHAIN_ID, type ChainId } from '../chains.js'
 import { refuse, succeed, type Result, type ResultError } from '../result.js'
 import {
@@ -308,6 +308,13 @@ export function stellarBridge(chainId: StellarChainId, rpc: StellarRpc): Bridge 
       return (
         onThisChain(source) ??
         readAttestation({ host: iris, sourceDomain: CCTP_DOMAIN.STELLAR, transactionHash: source.transactionHash })
+      )
+    },
+
+    async requestAttestationAgain(source) {
+      return (
+        onThisChain(source) ??
+        requestAttestationAgain({ host: iris, sourceDomain: CCTP_DOMAIN.STELLAR, transactionHash: source.transactionHash })
       )
     },
 

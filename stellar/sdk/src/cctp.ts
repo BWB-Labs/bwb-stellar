@@ -22,40 +22,81 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-function attestationOf(body: unknown): Attestation | undefined {
-  if (!isRecord(body) || !Array.isArray(body.messages) || body.messages.length !== 1) return undefined
-  const [found] = body.messages
-  if (!isRecord(found)) return undefined
-  const { status, message, attestation } = found
+type Burn = { host: IrisHost; sourceDomain: CctpDomain; transactionHash: string }
+
+async function ask(url: string, init?: RequestInit): Promise<Result<Response, BridgeRefusal>> {
+  let response: Response
+  try {
+    response = await fetch(url, init)
+  } catch (error) {
+    return refuse({ code: BRIDGE_REFUSAL.PROVIDER_UNAVAILABLE }, `Circle did not answer: ${String(error)}`)
+  }
+  return response.status === 429 || response.status >= 500
+    ? refuse({ code: BRIDGE_REFUSAL.PROVIDER_UNAVAILABLE }, `Circle answered ${response.status}`)
+    : succeed(response, `Circle answered ${response.status}`)
+}
+
+async function readMessage({ host, sourceDomain, transactionHash }: Burn): Promise<Result<Record<string, unknown> | undefined, BridgeRefusal>> {
+  const answered = await ask(`${host}/v2/messages/${sourceDomain}?transactionHash=${encodeURIComponent(transactionHash)}`)
+  if (!answered.success) return answered
+  const response = answered.data
+  if (response.status === NOT_YET_INDEXED) {
+    return succeed(undefined, `Circle has not seen ${transactionHash} yet`)
+  }
+  const body: unknown = response.ok ? await response.json().catch(() => undefined) : undefined
+  const [found, ...others] = isRecord(body) && Array.isArray(body.messages) ? body.messages : []
+  return isRecord(found) && others.length === 0
+    ? succeed(found, `Circle holds one message for ${transactionHash}`)
+    : refuse({ code: BRIDGE_REFUSAL.UNEXPECTED_RESPONSE }, `Circle answered ${response.status} with no message for ${transactionHash}`)
+}
+
+function attestationOf({ status, message, attestation }: Record<string, unknown>): Attestation | undefined {
   if (status !== 'complete') return { status: ATTESTATION_STATUS.PENDING }
   return typeof message === 'string' && HEX.test(message) && typeof attestation === 'string' && HEX.test(attestation)
     ? { status: ATTESTATION_STATUS.READY, message, attestation }
     : undefined
 }
 
-export async function readAttestation({
-  host,
-  sourceDomain,
-  transactionHash,
-}: {
-  host: IrisHost
-  sourceDomain: CctpDomain
-  transactionHash: string
-}): Promise<Result<Attestation, BridgeRefusal>> {
-  let response: Response
-  try {
-    response = await fetch(`${host}/v2/messages/${sourceDomain}?transactionHash=${encodeURIComponent(transactionHash)}`)
-  } catch (error) {
-    return refuse({ code: BRIDGE_REFUSAL.PROVIDER_UNAVAILABLE }, `Circle did not answer: ${String(error)}`)
+export async function readAttestation(burn: Burn): Promise<Result<Attestation, BridgeRefusal>> {
+  const { transactionHash } = burn
+  const read = await readMessage(burn)
+  if (!read.success) return read
+  if (read.data === undefined) {
+    return succeed({ status: ATTESTATION_STATUS.PENDING }, read.message)
   }
-  if (response.status === NOT_YET_INDEXED) {
-    return succeed({ status: ATTESTATION_STATUS.PENDING }, `Circle has not seen ${transactionHash} yet`)
-  }
-  if (response.status === 429 || response.status >= 500) {
-    return refuse({ code: BRIDGE_REFUSAL.PROVIDER_UNAVAILABLE }, `Circle answered ${response.status}`)
-  }
-  const attestation = response.ok ? attestationOf(await response.json().catch(() => undefined)) : undefined
+  const attestation = attestationOf(read.data)
   return attestation === undefined
-    ? refuse({ code: BRIDGE_REFUSAL.UNEXPECTED_RESPONSE }, `Circle answered ${response.status} with no message for ${transactionHash}`)
+    ? refuse({ code: BRIDGE_REFUSAL.UNEXPECTED_RESPONSE }, `Circle answered a message for ${transactionHash} with no attestation`)
     : succeed(attestation, `Circle's attestation for ${transactionHash} is ${attestation.status}`)
+}
+
+function neverExpires({ decodedMessage }: Record<string, unknown>): boolean {
+  const body = isRecord(decodedMessage) ? decodedMessage.decodedMessageBody : undefined
+  return isRecord(body) && body.expirationBlock === '0'
+}
+
+export async function requestAttestationAgain(burn: Burn): Promise<Result<undefined, BridgeRefusal>> {
+  const { host, transactionHash } = burn
+  const read = await readMessage(burn)
+  if (!read.success) return read
+  const found = read.data
+  if (found?.status !== 'complete') {
+    return refuse({ code: BRIDGE_REFUSAL.ATTESTATION_NOT_EXPIRED }, `Circle has not attested ${transactionHash} yet`)
+  }
+  if (neverExpires(found)) {
+    return refuse({ code: BRIDGE_REFUSAL.ATTESTATION_NOT_EXPIRED }, `The attestation for ${transactionHash} has standard finality and never expires`)
+  }
+  const { eventNonce } = found
+  if (typeof eventNonce !== 'string' || !HEX.test(eventNonce)) {
+    return refuse({ code: BRIDGE_REFUSAL.UNEXPECTED_RESPONSE }, `Circle's message for ${transactionHash} carries no nonce`)
+  }
+  const answered = await ask(`${host}/v2/reattest/${eventNonce}`, { method: 'POST' })
+  if (!answered.success) return answered
+  const response = answered.data
+  return response.ok
+    ? succeed(undefined, `Circle attests ${transactionHash} again; read the attestation until it is fresh`)
+    : refuse(
+        { code: BRIDGE_REFUSAL.PROVIDER_REFUSED },
+        `Circle answered ${response.status} to attesting ${transactionHash} again: ${(await response.text().catch(() => '')).slice(0, 200)}`,
+      )
 }

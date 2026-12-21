@@ -61,13 +61,13 @@ const STELLAR_MESSAGE = fixture('stellar-burn-messages.json').messages[0]
 const FEES = fixture('fees.json')
 const FAST_ALLOWANCE = fixture('fast-allowance.json')
 
-type Circle = { allowance?: number; fees?: unknown; messages?: { status: number; body?: unknown } }
+type Circle = { allowance?: number; fees?: unknown; messages?: { status: number; body?: unknown }; reattest?: number }
 
 function stubChains({
   circle = {},
   usedNonce = 0n,
 }: { circle?: Circle; usedNonce?: bigint } = {}): Array<string> {
-  const { allowance = FAST_ALLOWANCE.allowance, fees = FEES, messages = { status: 200, body: FAST_MESSAGES } } = circle
+  const { allowance = FAST_ALLOWANCE.allowance, fees = FEES, messages = { status: 200, body: FAST_MESSAGES }, reattest = 200 } = circle
   const asked: Array<string> = []
   vi.stubGlobal(
     'fetch',
@@ -91,6 +91,9 @@ function stubChains({
       }
       if (url.pathname === '/v2/burn/USDC/fees/6/27') {
         return Response.json(fees)
+      }
+      if (url.pathname.startsWith('/v2/reattest/')) {
+        return new Response(null, { status: reattest })
       }
       return messages.body === undefined ? new Response(null, { status: messages.status }) : Response.json(messages.body, { status: messages.status })
     }),
@@ -380,6 +383,34 @@ describe('attestation', () => {
       success: false,
       error: { code: BRIDGE_REFUSAL.PROVIDER_UNAVAILABLE },
     })
+  })
+})
+
+describe('requestAttestationAgain', () => {
+  it('asks Circle to attest a Fast burn again', async () => {
+    const asked = stubChains()
+
+    expect(await bridge().requestAttestationAgain({ chainId: CHAIN_ID.BASE_TESTNET, transactionHash: FAST_BURN })).toMatchObject({ success: true })
+    expect(asked).toEqual(['/v2/messages/6', `/v2/reattest/${FAST_MESSAGES.messages[0].eventNonce}`])
+  })
+
+  it('refuses when Circle refuses the request', async () => {
+    stubChains({ circle: { reattest: 400 } })
+
+    expect(await bridge().requestAttestationAgain({ chainId: CHAIN_ID.BASE_TESTNET, transactionHash: FAST_BURN })).toMatchObject({
+      success: false,
+      error: { code: BRIDGE_REFUSAL.PROVIDER_REFUSED },
+    })
+  })
+
+  it('refuses a burn made on another chain, and asks Circle nothing', async () => {
+    const asked = stubChains()
+
+    expect(await bridge().requestAttestationAgain({ chainId: CHAIN_ID.STELLAR_TESTNET, transactionHash: FAST_BURN })).toMatchObject({
+      success: false,
+      error: { code: BRIDGE_REFUSAL.CHAIN_MISMATCH },
+    })
+    expect(asked).toEqual([])
   })
 })
 
