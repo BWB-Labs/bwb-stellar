@@ -29,6 +29,8 @@ export const SALE_REFUSAL = {
   NOTHING_RESERVED: 'nothingReserved',
   SALE_DECIDED: 'saleDecided',
   REFUND_NOT_FOUND: 'refundNotFound',
+  INVALID_RECEIPTS: 'invalidReceipts',
+  UNKNOWN_RECEIPT: 'unknownReceipt',
   CONTRACT_REFUSED: 'contractRefused',
 } as const
 
@@ -95,11 +97,17 @@ export type PreparedTreasuryRefund = {
   expirationLedger: number
 }
 
+export type PreparedTokenizerRefund = PreparedTreasuryRefund & {
+  buyer: string
+  receipts: Array<number>
+}
+
 export type AuthorizedRefund = AuthorizedPurchase
 
 export type RefundReceipt = {
   quotas: bigint
   paid: bigint
+  receipts: Array<number>
   chargedReceipts: Array<number>
 }
 
@@ -129,4 +137,15 @@ export type Sale = {
     signatures: Array<AddressSignature>
   }): Promise<Result<AuthorizedRefund, SaleRefusal>>
   refundReceipt(settled: { buyer: string; transaction: SettledTransaction }): Result<RefundReceipt, SaleRefusal>
+  tokenizerRefund(refund: {
+    treasury: string
+    buyer: string
+    receipts: Array<number>
+    validUntil: number
+  }): Promise<Result<PreparedTokenizerRefund, SaleRefusal>>
+  authorizeTokenizerRefund(signed: {
+    prepared: PreparedTokenizerRefund
+    signatures: Array<AddressSignature>
+  }): Promise<Result<AuthorizedRefund, SaleRefusal>>
+  tokenizerRefundReceipt(settled: { buyer: string; transaction: SettledTransaction }): Result<RefundReceipt, SaleRefusal>
 }

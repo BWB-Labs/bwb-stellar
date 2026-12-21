@@ -1099,7 +1099,12 @@ function saleEvent(contract: string, name: string, investor: string, data: xdr.S
   })
 }
 
-function refunded({ contract = SALE, investor = BUYER.publicKey(), reason = 'cooling_off' } = {}) {
+function refunded({
+  contract = SALE,
+  investor = BUYER.publicKey(),
+  reason = 'cooling_off',
+  receipts,
+}: { contract?: string; investor?: string; reason?: string; receipts?: Array<number> } = {}) {
   return saleEvent(
     contract,
     'refunded',
@@ -1108,6 +1113,7 @@ function refunded({ contract = SALE, investor = BUYER.publicKey(), reason = 'coo
       paid: scv.i128(500_000_000n),
       tokens: scv.i128(5n),
       reason: scv.symbol(reason),
+      ...(receipts === undefined ? {} : { receipts: scv.vec(receipts.map(scv.u32)) }),
       raised: scv.i128(0n),
       sold_tokens: scv.i128(0n),
     }),
@@ -1134,6 +1140,13 @@ describe('refundReceipt', () => {
     })
   })
 
+  it('names the receipts the refund undid, and none for a sale whose event carries no list', () => {
+    const read = (event: xdr.ContractEvent) => theSale().refundReceipt({ buyer: BUYER.publicKey(), transaction: settledWith([event]) })
+
+    expect(read(refunded({ receipts: [4, 9] }))).toMatchObject({ success: true, data: { receipts: [4, 9] } })
+    expect(read(refunded())).toMatchObject({ success: true, data: { receipts: [] } })
+  })
+
   it('names the receipts left charged when the allowlist refused the restore', () => {
     const skipped = saleEvent(
       SALE,
@@ -1150,6 +1163,7 @@ describe('refundReceipt', () => {
 
   it.each([
     ['a failed-sale refund', refunded({ reason: 'failed' })],
+    ['a tokenizer refund', refunded({ reason: 'owner', receipts: [4] })],
     ['a refund to another investor', refunded({ investor: Keypair.random().publicKey() })],
     ['a refund another contract emitted', refunded({ contract: USDC })],
   ])('finds no cooling-off refund in %s', (_, event) => {
@@ -1168,6 +1182,271 @@ describe('refundReceipt', () => {
   it('says so when the transaction cannot be read, rather than reporting no refund', () => {
     expect(
       theSale().refundReceipt({
+        buyer: BUYER.publicKey(),
+        transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: 'bm90IHhkcg==' },
+      }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNREADABLE_TRANSACTION } })
+  })
+})
+
+const REFUNDED_RECEIPTS = [4, 9, 2]
+
+function tokenizerRefundEntry({
+  buyer = BUYER.publicKey(),
+  receipts = REFUNDED_RECEIPTS,
+  caller = TREASURY,
+  signer = TREASURY,
+  subInvocations = [],
+}: {
+  buyer?: string
+  receipts?: Array<number>
+  caller?: string
+  signer?: string
+  subInvocations?: Array<xdr.SorobanAuthorizedFunction>
+} = {}) {
+  return entryFor(
+    contractCall(SALE, 'refund_purchases', [scv.address(buyer), scv.vec(receipts.map(scv.u32)), scv.address(caller)]),
+    subInvocations,
+    signer,
+  )
+}
+
+const TOKENIZER_REFUND = { treasury: TREASURY, buyer: BUYER.publicKey(), receipts: REFUNDED_RECEIPTS, validUntil: VALID_UNTIL }
+
+async function preparedTokenizerRefund() {
+  stubCloseChain(simulated([tokenizerRefundEntry()]))
+  const refund = await theSale().tokenizerRefund(TOKENIZER_REFUND)
+  if (!refund.success) throw new Error(refund.message)
+  return refund.data
+}
+
+function relayedCall(invocation: string) {
+  const relayed = xdr.Operation.fromXDR(invocation, 'base64').body
+  if (relayed.type !== 'invokeHostFunction') throw new Error('No contract call relayed')
+  const call = relayed.invokeHostFunctionOp.hostFunction
+  if (call.type !== 'hostFunctionTypeInvokeContract') throw new Error('No contract call relayed')
+  return { method: call.invokeContract.functionName.toString(), args: call.invokeContract.args.map((arg) => scValToNative(arg)) }
+}
+
+describe('tokenizerRefund', () => {
+  it('returns the one entry the treasury’s officers sign, naming the buyer and the receipts in the order given', async () => {
+    const refund = await preparedTokenizerRefund()
+
+    const entry = xdr.SorobanAuthorizationEntry.fromXDR(refund.entry, 'base64')
+    const expectedHash = hash(buildAuthorizationEntryPreimage(entry, EXPIRATION_LEDGER, Networks.TESTNET).toXDR())
+    expect(refund).toEqual({
+      chainId: CHAIN_ID.STELLAR_TESTNET,
+      treasury: TREASURY,
+      buyer: BUYER.publicKey(),
+      receipts: REFUNDED_RECEIPTS,
+      entry: tokenizerRefundEntry().toXDR('base64'),
+      entryHash: toHex(expectedHash),
+      expirationLedger: EXPIRATION_LEDGER,
+    })
+  })
+
+  it('simulates refund_purchases with the buyer, the receipts and the treasury as caller', async () => {
+    const requests = stubCloseChain(simulated([tokenizerRefundEntry()]))
+
+    await theSale().tokenizerRefund(TOKENIZER_REFUND)
+
+    const { params } = requests.find(({ method }) => method === 'simulateTransaction') ?? {}
+    if (typeof params !== 'object' || params === null || !('transaction' in params) || typeof params.transaction !== 'string') {
+      throw new Error('No transaction simulated')
+    }
+    const [operation] = new Transaction(params.transaction, Networks.TESTNET).operations
+    if (operation?.type !== 'invokeHostFunction') throw new Error('No contract call simulated')
+    const call = operation.func.value
+    if (!(call instanceof xdr.InvokeContractArgs)) throw new Error('No contract call simulated')
+    expect(call.functionName.toString()).toBe('refund_purchases')
+    expect(call.args.map((arg) => scValToNative(arg))).toEqual([BUYER.publicKey(), REFUNDED_RECEIPTS, TREASURY])
+  })
+
+  it.each([
+    ['refunds another investor', tokenizerRefundEntry({ buyer: Keypair.random().publicKey() })],
+    ['names another receipt', tokenizerRefundEntry({ receipts: [4, 9, 3] })],
+    ['names one receipt more', tokenizerRefundEntry({ receipts: [...REFUNDED_RECEIPTS, 7] })],
+    ['names the receipts in another order', tokenizerRefundEntry({ receipts: [2, 4, 9] })],
+    ['refunds for another caller', tokenizerRefundEntry({ caller: Keypair.random().publicKey() })],
+    ['another address would sign', tokenizerRefundEntry({ signer: Keypair.random().publicKey() })],
+    [
+      'also authorizes a payment',
+      tokenizerRefundEntry({
+        subInvocations: [contractCall(USDC, 'transfer', [scv.address(TREASURY), scv.address(SALE), scv.i128(AMOUNT)])],
+      }),
+    ],
+    ['is the treasury’s own cooling-off refund', treasuryRefundEntry()],
+    ['closes the sale', closeEntry()],
+  ])('refuses an entry that %s', async (_, entry) => {
+    stubCloseChain(simulated([entry]))
+
+    expect(await theSale().tokenizerRefund(TOKENIZER_REFUND)).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION },
+    })
+  })
+
+  it.each([
+    ['a treasury that is not an account address', { treasury: SALE }, SALE_REFUSAL.INVALID_TREASURY],
+    ['a buyer that is not an account address', { buyer: 'GNOTANADDRESS' }, SALE_REFUSAL.INVALID_BUYER],
+    ['no receipt', { receipts: [] }, SALE_REFUSAL.INVALID_RECEIPTS],
+    ['more receipts than an investor can hold', { receipts: Array.from({ length: 21 }, (_, number) => number) }, SALE_REFUSAL.INVALID_RECEIPTS],
+    ['a receipt named twice', { receipts: [4, 9, 4] }, SALE_REFUSAL.INVALID_RECEIPTS],
+    ['a receipt that is not a whole number', { receipts: [4.5] }, SALE_REFUSAL.INVALID_RECEIPTS],
+    ['a negative receipt', { receipts: [-1] }, SALE_REFUSAL.INVALID_RECEIPTS],
+    ['a receipt past the largest number the contract counts', { receipts: [4_294_967_296] }, SALE_REFUSAL.INVALID_RECEIPTS],
+  ])('refuses %s, without asking the chain', async (_, change, code) => {
+    const requests = stubCloseChain(simulated([tokenizerRefundEntry()]))
+
+    expect(await theSale().tokenizerRefund({ ...TOKENIZER_REFUND, ...change })).toMatchObject({ success: false, error: { code } })
+    expect(requests).toEqual([])
+  })
+
+  it('prepares a refund of the most receipts an investor can hold', async () => {
+    const receipts = Array.from({ length: 20 }, (_, number) => number)
+    stubCloseChain(simulated([tokenizerRefundEntry({ receipts })]))
+
+    expect(await theSale().tokenizerRefund({ ...TOKENIZER_REFUND, receipts })).toMatchObject({ success: true, data: { receipts } })
+  })
+
+  it.each([
+    [6230, SALE_REFUSAL.UNKNOWN_RECEIPT],
+    [6213, SALE_REFUSAL.NOTHING_RESERVED],
+    [6225, SALE_REFUSAL.SALE_DECIDED],
+    [6222, SALE_REFUSAL.CONTRACT_REFUSED],
+  ])('names contract error %i as %s', async (contractError, code) => {
+    stubCloseChain({ latestLedger: LATEST_LEDGER, error: `HostError: Error(Contract, #${contractError})`, events: [] })
+
+    expect(await theSale().tokenizerRefund(TOKENIZER_REFUND)).toMatchObject({ success: false, error: { code } })
+  })
+
+  it('refuses a moment the chain has already passed', async () => {
+    stubCloseChain(simulated([tokenizerRefundEntry()]))
+
+    expect(await theSale().tokenizerRefund({ ...TOKENIZER_REFUND, validUntil: LATEST_CLOSE_TIME * 1_000 })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.VALID_UNTIL_PASSED },
+    })
+  })
+})
+
+describe('authorizeTokenizerRefund', () => {
+  it('signs the refund with the officers’ signatures in raw public key order and relays the call as prepared', async () => {
+    const refund = await preparedTokenizerRefund()
+    const requests = stubTreasury()
+
+    const authorized = await theSale().authorizeTokenizerRefund({ prepared: refund, signatures: signedBy(refund.entryHash, OFFICERS) })
+
+    if (!authorized.success) throw new Error(authorized.message)
+    const [entry] = simulatedEntries(requests.find(({ method }) => method === 'simulateTransaction')?.params)
+    if (entry?.credentials.type !== 'sorobanCredentialsAddressV2') throw new Error('No address entry simulated')
+    const signers: Array<{ public_key: Uint8Array }> = scValToNative(entry.credentials.addressV2.signature)
+    expect(signers.map(({ public_key }) => toHex(public_key))).toEqual([THIRD, FIRST, SECOND].map((key) => toHex(key.rawPublicKey())))
+    expect(entry.credentials.addressV2.signatureExpirationLedger).toBe(refund.expirationLedger)
+    expect(relayedCall(authorized.data.invocation)).toEqual({
+      method: 'refund_purchases',
+      args: [BUYER.publicKey(), REFUNDED_RECEIPTS, TREASURY],
+    })
+  })
+
+  it('refuses fewer officers than the treasury’s threshold, without simulating', async () => {
+    const refund = await preparedTokenizerRefund()
+    const requests = stubTreasury()
+
+    expect(
+      await theSale().authorizeTokenizerRefund({ prepared: refund, signatures: signedBy(refund.entryHash, [FIRST]) }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.BELOW_THRESHOLD } })
+    expect(requests.map(({ method }) => method)).not.toContain('simulateTransaction')
+  })
+
+  it.each([
+    ['another buyer', () => ({ buyer: Keypair.random().publicKey() })],
+    ['one receipt fewer', () => ({ receipts: REFUNDED_RECEIPTS.slice(1) })],
+    ['the receipts in another order', () => ({ receipts: [2, 4, 9] })],
+    ['the entry of a refund of other receipts', () => ({ entry: tokenizerRefundEntry({ receipts: [1] }).toXDR('base64') })],
+    ['the entry of the treasury’s close', () => ({ entry: closeEntry().toXDR('base64') })],
+    ['no entry at all', () => ({ entry: 'bm90IHhkcg==' })],
+  ])('refuses a prepared refund changed to %s, without asking the chain', async (_, tampering) => {
+    const refund = await preparedTokenizerRefund()
+    const requests = stubTreasury()
+
+    expect(
+      await theSale().authorizeTokenizerRefund({
+        prepared: { ...refund, ...tampering() },
+        signatures: signedBy(refund.entryHash, [FIRST, SECOND]),
+      }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION } })
+    expect(requests).toEqual([])
+  })
+
+  it.each([
+    ['made over another hash', () => signedBy('ab'.repeat(32), [FIRST, SECOND])],
+    ['made by someone who is not an officer', (entryHash: string) => signedBy(entryHash, [FIRST, SECOND, Keypair.random()])],
+  ])('refuses a signature %s', async (_, signatures) => {
+    const refund = await preparedTokenizerRefund()
+    stubTreasury()
+
+    expect(await theSale().authorizeTokenizerRefund({ prepared: refund, signatures: signatures(refund.entryHash) })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.SIGNATURE_MISMATCH },
+    })
+  })
+
+  it('refuses an entry whose expiration ledger has been reached', async () => {
+    const refund = await preparedTokenizerRefund()
+    stubTreasury(simulated([], EXPIRATION_LEDGER))
+
+    expect(
+      await theSale().authorizeTokenizerRefund({ prepared: refund, signatures: signedBy(refund.entryHash, [FIRST, SECOND]) }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.ENTRY_EXPIRED } })
+  })
+
+  it('names the contract’s refusal when a receipt left the reservation before the signed refund landed', async () => {
+    const refund = await preparedTokenizerRefund()
+    stubTreasury({ latestLedger: LATEST_LEDGER, error: 'HostError: Error(Contract, #6230)', events: [] })
+
+    expect(
+      await theSale().authorizeTokenizerRefund({ prepared: refund, signatures: signedBy(refund.entryHash, [FIRST, SECOND]) }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNKNOWN_RECEIPT } })
+  })
+})
+
+describe('tokenizerRefundReceipt', () => {
+  const tokenizerRefunded = (overrides: Parameters<typeof refunded>[0] = {}) =>
+    refunded({ reason: 'owner', receipts: REFUNDED_RECEIPTS, ...overrides })
+
+  it('reads the quotas, the amount returned and the receipts undone from the tokenizer refund event', () => {
+    expect(
+      theSale().tokenizerRefundReceipt({ buyer: BUYER.publicKey(), transaction: settledWith([tokenizerRefunded()]) }),
+    ).toMatchObject({
+      success: true,
+      data: { quotas: 5n, paid: 500_000_000n, receipts: REFUNDED_RECEIPTS, chargedReceipts: [] },
+    })
+  })
+
+  it('names the receipts left charged when the allowlist refused the restore', () => {
+    const skipped = saleEvent(SALE, 'restore_skipped', BUYER.publicKey(), scv.struct({ receipts: scv.vec([scv.u32(4), scv.u32(9)]) }))
+
+    expect(
+      theSale().tokenizerRefundReceipt({ buyer: BUYER.publicKey(), transaction: settledWith([skipped, tokenizerRefunded()]) }),
+    ).toMatchObject({ success: true, data: { receipts: REFUNDED_RECEIPTS, chargedReceipts: [4, 9] } })
+  })
+
+  it.each([
+    ['a cooling-off refund', refunded({ receipts: REFUNDED_RECEIPTS })],
+    ['a failed-sale refund', refunded({ reason: 'failed', receipts: REFUNDED_RECEIPTS })],
+    ['a refund to another investor', tokenizerRefunded({ investor: Keypair.random().publicKey() })],
+    ['a refund another contract emitted', tokenizerRefunded({ contract: USDC })],
+  ])('finds no tokenizer refund in %s', (_, event) => {
+    expect(theSale().tokenizerRefundReceipt({ buyer: BUYER.publicKey(), transaction: settledWith([event]) })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.REFUND_NOT_FOUND },
+    })
+  })
+
+  it('says so when the transaction cannot be read, rather than reporting no refund', () => {
+    expect(
+      theSale().tokenizerRefundReceipt({
         buyer: BUYER.publicKey(),
         transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: 'bm90IHhkcg==' },
       }),

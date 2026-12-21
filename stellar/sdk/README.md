@@ -93,8 +93,10 @@ const receipt = sale.purchaseReceipt({ buyer, transaction: { chainId: CHAIN_ID.S
 | `purchaseNotFound` | The settled transaction holds no purchase by this buyer in this sale |
 | `coolingOffClosed` | No investment of the buyer is still inside its cooling-off window |
 | `nothingReserved` | The buyer holds no investment in this sale |
-| `saleDecided` | The sale is decided, Successful or Failed, or not yet activated, so nothing can be undone; a failed sale refunds everyone through its own refund |
-| `refundNotFound` | The settled transaction holds no cooling-off refund to this buyer in this sale |
+| `saleDecided` | The sale is decided, Successful or Failed, or not yet activated, so nothing can be undone, by the buyer or by the tokenizer; a failed sale refunds everyone through its own refund |
+| `refundNotFound` | The settled transaction holds no refund of the kind asked for, cooling-off or tokenizer, to this buyer in this sale |
+| `invalidReceipts` | A tokenizer refund must name 1 to 20 receipt numbers, each once |
+| `unknownReceipt` | The buyer holds no investment under one of the receipts named, so nothing was refunded |
 | `contractRefused` | The contract refused for another reason; the message carries its error |
 
 ## Closing a sale
@@ -143,9 +145,33 @@ if (!authorized.success) return authorized
 
 `investments` takes any account, a treasury's included. An investment is refundable while the ledger time is at or before its `refundableUntil`. A buyer with nothing reserved has no investments.
 
-The refund returns every investment still inside its window when the transaction lands, so a prepared refund names no amount. An investment whose window closes in between stays, and `refundReceipt` reports the quotas and amount actually returned. If the allowlist refused to restore the buyer's allocation, the money still comes back and `chargedReceipts` names the receipts whose allocation stays consumed; otherwise it is empty.
+The refund returns every investment still inside its window when the transaction lands, so a prepared refund names no amount. An investment whose window closes in between stays, and `refundReceipt` reports the quotas and amount actually returned, and in `receipts` the investments undone (empty for a sale deployed before its refund event carried them). If the allowlist refused to restore the buyer's allocation, the money still comes back and `chargedReceipts` names the receipts whose allocation stays consumed; otherwise it is empty.
 
 The entry covers `cooling_off_refund(buyer)` alone: the payment back and the allowlist restore are the sale's own calls. An investor's entry lives 360 ledgers, as a purchase's does. A treasury's lives until `validUntil`, converted and checked as for a close, and its signatures are checked against the treasury's signers and threshold before the signed refund is simulated. The SDK does not bound `validUntil` by the windows: an approval that outlives the earliest window still refunds the investments inside theirs.
+
+## Tokenizer refunds
+
+The treasury that owns a sale may undo chosen investments of one buyer, without the buyer's signature and whether or not their cooling-off windows are still open, while the sale is Active or Closing. Its officers co-sign one authorization entry, as for a close.
+
+```ts
+const held = await sale.investments({ buyer })
+if (!held.success) return held
+const receipts = held.data.filter(chosen).map(({ receipt }) => receipt)
+
+const refunding = await sale.tokenizerRefund({ treasury, buyer, receipts, validUntil: approvalDeadline })
+if (!refunding.success) return refunding
+// Each officer signs refunding.data.entryHash, within refunding.data.expirationLedger.
+const authorized = await sale.authorizeTokenizerRefund({ prepared: refunding.data, signatures })
+if (!authorized.success) return authorized
+// Relay authorized.data.invocation, then read the refund from the settled transaction.
+const refund = sale.tokenizerRefundReceipt({ buyer, transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta } })
+```
+
+`receipts` names 1 to 20 investments by the receipt numbers `investments` lists, each once; anything else is refused as `invalidReceipts` before the chain is asked. Each investment named is undone whole: its payment goes back to the buyer, its quotas go back on sale. The refund is all or nothing. If the buyer no longer holds one of the receipts when the transaction lands, for instance because they refunded it themselves in the meantime, the contract refuses the whole call as `unknownReceipt` and the treasury prepares another.
+
+The entry covers `refund_purchases(buyer, receipts, treasury)` alone, with the receipts in the order given. `authorizeTokenizerRefund` refuses, without asking the chain, a prepared refund whose buyer, receipts or entry no longer agree with each other, then checks the signatures as `authorizeClose` does. `validUntil` is converted and checked as for a close. Only the sale's owner may refund: another treasury's entry is prepared and signed like any other, and the contract refuses it as `contractRefused`.
+
+`tokenizerRefundReceipt` reports the quotas and amount returned, the `receipts` undone and, as for a cooling-off refund, the `chargedReceipts` whose allocation the allowlist refused to restore. A tokenizer refund that leaves a Closing sale below its minimum puts it back to Active, which `read()` shows.
 
 ## Earning yield
 
