@@ -253,7 +253,10 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     contractRefusals: CONTRACT_REFUSALS,
   })
 
-  async function expirationLedgerFor(server: Server, validUntil: number): Promise<Result<number, SaleRefusal>> {
+  async function expirationLedgerFor(
+    server: Server,
+    validUntil: number,
+  ): Promise<Result<{ ledger: number; closedAt: number }, SaleRefusal>> {
     const [latest, { entries }] = await Promise.all([
       server._getLatestLedger(),
       server.getLedgerEntries(
@@ -279,7 +282,7 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     const latestAllowed = latest.sequence + archival.stateArchivalSettings.maxEntryTtl - 1
     return expirationLedger > latestAllowed
       ? refused(SALE_REFUSAL.VALID_UNTIL_TOO_LATE, `Ledger ${expirationLedger} is past the latest ledger the network allows, ${latestAllowed}`)
-      : succeed(expirationLedger, `The entry expires at ledger ${expirationLedger}`)
+      : succeed({ ledger: expirationLedger, closedAt }, `The entry expires at ledger ${expirationLedger}`)
   }
 
   function treasuryEntryOf(entry: string, treasury: string, covers: TreasuryCall['covers']): xdr.SorobanAuthorizationEntry | undefined {
@@ -322,10 +325,11 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
       if (!expiration.success) return expiration
       if (!requested.success) return requested
       const { entry, latestLedger } = requested.data
-      if (expiration.data <= latestLedger) {
-        return refused(SALE_REFUSAL.VALID_UNTIL_PASSED, `The chain reached ledger ${expiration.data} while the ${method} was prepared`)
+      const { ledger } = expiration.data
+      if (ledger <= latestLedger) {
+        return refused(SALE_REFUSAL.VALID_UNTIL_PASSED, `The chain reached ledger ${ledger} while the ${method} was prepared`)
       }
-      return succeed({ ...signable(entry, expiration.data), treasury }, `The ${method} is prepared for the officers to sign`)
+      return succeed({ ...signable(entry, ledger), treasury }, `The ${method} is prepared for the officers to sign`)
     })
   }
 
@@ -479,8 +483,8 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     }
   }
 
-  function windowsOpen(opensAt: bigint) {
-    return refused(SALE_REFUSAL.COOLING_OFF_OPEN, `A cooling-off window stays open until ${new Date(Number(opensAt) * 1_000).toISOString()}`)
+  function windowsOpen(opensAt: number) {
+    return refused(SALE_REFUSAL.COOLING_OFF_OPEN, `A cooling-off window stays open until ${new Date(opensAt).toISOString()}`)
   }
 
   function answer(server: Server, method: string, args: Array<xdr.ScVal> = [], contract = address): Promise<unknown> {
@@ -497,6 +501,32 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     const operation = Operation.invokeContractFunction({ contract: address, function: method, args: [scv.vec(buyers.map(scv.address))] })
     await view(server, operation)
     return { chainId, buyers, invocation: operation.toXDR('base64') }
+  }
+
+  /**
+   * What each of `buyers` still holds, once the sale's `method` over nobody shows it can serve
+   * them, for `serve` to batch; refuses a buyer that is not an account address before the chain.
+   */
+  async function withHoldings<T>(
+    buyers: Array<string>,
+    method: string,
+    serve: (server: Server, holdings: Array<Holding>) => Promise<Result<T, SaleRefusal>>,
+  ): Promise<Result<T, SaleRefusal>> {
+    const invalid = buyers.filter((buyer) => !StrKey.isValidEd25519PublicKey(buyer))
+    if (invalid.length > 0) return refused(SALE_REFUSAL.INVALID_BUYER, `Not account addresses: ${invalid.join(', ')}`)
+    return onChain(async (server) => {
+      await answer(server, method, [scv.vec([])])
+      const holdings = await holdingsOf(server, [...new Set(buyers)])
+      if (holdings === undefined) return refused(SALE_REFUSAL.UNEXPECTED_RESPONSE, `${address} did not answer like a sale`)
+      return serve(server, holdings)
+    })
+  }
+
+  async function saleOf(server: Server): Promise<SaleView | undefined> {
+    const [state, config, accounting, contracts, finalizableAt] = await Promise.all(
+      ['state', 'config', 'accounting', 'contracts', 'finalizable_at'].map((method) => answer(server, method)),
+    )
+    return saleViewOf(state, config, accounting, contracts, finalizableAt)
   }
 
   async function paymentAssetOf(server: Server): Promise<Asset | undefined> {
@@ -585,10 +615,7 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
 
     read: () =>
       onChain(async (server) => {
-        const [state, config, accounting, contracts, finalizableAt] = await Promise.all(
-          ['state', 'config', 'accounting', 'contracts', 'finalizable_at'].map((method) => answer(server, method)),
-        )
-        const sale = saleViewOf(state, config, accounting, contracts, finalizableAt)
+        const sale = await saleOf(server)
         return sale === undefined
           ? refused(SALE_REFUSAL.UNEXPECTED_RESPONSE, `${address} did not answer like a sale`)
           : succeed(sale, 'Sale read from the chain')
@@ -645,13 +672,8 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     authorizeTokenizerRefund: ({ prepared, signatures }) =>
       authorizedByOfficers({ ...prepared, signatures }, tokenizerRefunding(prepared.buyer, prepared.receipts)),
 
-    failedSaleRefund: async ({ buyers }) => {
-      const invalid = buyers.filter((buyer) => !StrKey.isValidEd25519PublicKey(buyer))
-      if (invalid.length > 0) return refused(SALE_REFUSAL.INVALID_BUYER, `Not account addresses: ${invalid.join(', ')}`)
-      return onChain(async (server) => {
-        await answer(server, 'refund', [scv.vec([])])
-        const holdings = await holdingsOf(server, [...new Set(buyers)])
-        if (holdings === undefined) return refused(SALE_REFUSAL.UNEXPECTED_RESPONSE, `${address} did not answer like a sale`)
+    failedSaleRefund: ({ buyers }) =>
+      withHoldings(buyers, 'refund', async (server, holdings) => {
         if (holdings.length === 0) return succeed({ batches: [], unpayable: [] }, 'No buyer holds an investment')
         const asset = await paymentAssetOf(server)
         if (asset === undefined) {
@@ -663,8 +685,7 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
           buyersCall(server, 'refund', batch),
         )
         return succeed({ batches, unpayable }, `${batches.length} batches ready to relay, ${unpayable.length} buyers left out`)
-      })
-    },
+      }),
 
     finalize: () =>
       onChain(async (server) => {
@@ -674,7 +695,7 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
         const refusal = contractRefusal(simulation.error)
         if (refusal.error.code !== SALE_REFUSAL.COOLING_OFF_OPEN) return refusal
         const opensAt = await answer(server, 'finalizable_at')
-        return typeof opensAt === 'bigint' ? windowsOpen(opensAt) : refusal
+        return typeof opensAt === 'bigint' ? windowsOpen(Number(opensAt) * 1_000) : refusal
       }),
 
     finalizeReceipt({ transaction }) {
@@ -686,18 +707,12 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
         : refused(SALE_REFUSAL.FINALIZE_NOT_FOUND, `No finalize of ${address} in this transaction`)
     },
 
-    release: async ({ buyers }) => {
-      const invalid = buyers.filter((buyer) => !StrKey.isValidEd25519PublicKey(buyer))
-      if (invalid.length > 0) return refused(SALE_REFUSAL.INVALID_BUYER, `Not account addresses: ${invalid.join(', ')}`)
-      return onChain(async (server) => {
-        await answer(server, 'release', [scv.vec([])])
-        const holdings = await holdingsOf(server, [...new Set(buyers)])
-        if (holdings === undefined) return refused(SALE_REFUSAL.UNEXPECTED_RESPONSE, `${address} did not answer like a sale`)
+    release: ({ buyers }) =>
+      withHoldings(buyers, 'release', async (server, holdings) => {
         const holders = holdings.map(({ buyer }) => buyer)
         const batches = await inGroups(groupsOf(holders, MAX_RELEASED_BUYERS), (batch) => buyersCall(server, 'release', batch))
         return succeed(batches, `${batches.length} batches ready to relay`)
-      })
-    },
+      }),
 
     releaseReceipt({ transaction }) {
       const events = eventsOf(transaction.resultMeta)
@@ -722,33 +737,25 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
       const owed = new Map<string, bigint>()
       for (const { payee, amount } of legs) owed.set(payee, (owed.get(payee) ?? 0n) + amount)
       return onChain(async (server) => {
-        const [state, accounting, opensAt, powers, latest, asset, expiration] = await Promise.all([
-          answer(server, 'state'),
-          answer(server, 'accounting'),
-          answer(server, 'finalizable_at'),
-          answer(server, 'powers'),
-          server._getLatestLedger(),
-          paymentAssetOf(server),
-          expirationLedgerFor(server, validUntil),
-        ])
+        const [sale, powers, expiration] = await Promise.all([saleOf(server), answer(server, 'powers'), expirationLedgerFor(server, validUntil)])
         if (!expiration.success) return expiration
         if (!isRecord(powers) || powers.owner !== treasury) {
           return refused(SALE_REFUSAL.INVALID_TREASURY, `${treasury} does not own ${address}`)
         }
-        const [stateName] = Array.isArray(state) ? state : []
-        const saleState = SALE_STATES[String(stateName)]
-        if (!isRecord(accounting) || typeof accounting.raised !== 'bigint' || typeof accounting.withdrawn !== 'bigint' || typeof opensAt !== 'bigint') {
-          return refused(SALE_REFUSAL.UNEXPECTED_RESPONSE, `${address} did not answer like a sale`)
+        if (sale === undefined) return refused(SALE_REFUSAL.UNEXPECTED_RESPONSE, `${address} did not answer like a sale`)
+        const closing = sale.state === SALE_STATE.CLOSING
+        if (closing && sale.finalizableAt !== undefined && sale.finalizableAt > expiration.data.closedAt) {
+          return windowsOpen(sale.finalizableAt)
         }
-        if (saleState === SALE_STATE.CLOSING && BigInt(latest.closeTime) < opensAt) return windowsOpen(opensAt)
-        if (saleState !== SALE_STATE.CLOSING && saleState !== SALE_STATE.SUCCESSFUL) {
+        if (!closing && sale.state !== SALE_STATE.SUCCESSFUL) {
           return refused(SALE_REFUSAL.SALE_NOT_SUCCESSFUL, `${address} is neither finished nor closed, so it pays nothing out`)
         }
         const total = legs.reduce((sum, { amount }) => sum + amount, 0n)
-        const payable = accounting.raised - accounting.withdrawn
+        const payable = closing ? sale.raised : sale.withdrawable
         if (total > payable) {
           return refused(SALE_REFUSAL.EXCEEDS_WITHDRAWABLE, `The payout totals ${total}, above the ${payable} the sale can still pay`)
         }
+        const asset = issuedAssetOf(sale.paymentAsset, await answer(server, 'name', [], sale.paymentAsset), passphrase)
         if (asset === undefined) {
           return refused(SALE_REFUSAL.UNEXPECTED_RESPONSE, `${address} is not paid in an issued asset, so who can receive it cannot be read`)
         }
@@ -757,9 +764,10 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
           const unpayable = [...blocked].map(([payee, reason]) => ({ payee, reason }))
           return refuse({ code: SALE_REFUSAL.UNPAYABLE_PAYEES, unpayable }, `${unpayable.length} payees cannot receive the payment asset`)
         }
-        const entry = unsignedEntry(treasury, contractFn(address, 'withdraw_payment', payoutArgs(legs, treasury)), expiration.data)
+        const { ledger } = expiration.data
+        const entry = unsignedEntry(treasury, contractFn(address, 'withdraw_payment', payoutArgs(legs, treasury)), ledger)
         return succeed(
-          { ...signable(entry, expiration.data), treasury, legs: legs.map(({ payee, amount }) => ({ payee, amount })) },
+          { ...signable(entry, ledger), treasury, legs: legs.map(({ payee, amount }) => ({ payee, amount })) },
           'The payout is prepared for the officers to sign',
         )
       })
@@ -774,7 +782,9 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
         const { account: payee, data } = saleEventOf(event, address, PAYMENT_WITHDRAWN_EVENT) ?? {}
         return typeof payee === 'string' && isRecord(data) && typeof data.amount === 'bigint' ? [{ payee, amount: data.amount }] : []
       })
-      return succeed(legs, `${legs.length} payout legs read from their events`)
+      return legs.length === 0
+        ? refused(SALE_REFUSAL.PAYOUT_NOT_FOUND, `No payout of ${address} in this transaction`)
+        : succeed(legs, `${legs.length} payout legs read from their events`)
     },
   }
 }

@@ -2486,7 +2486,14 @@ function stubPayoutChain({
   const views: Record<string, xdr.ScVal> = {
     state: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(state)]),
     finalizable_at: scv.u64(finalizableAt),
-    accounting: scv.struct({ raised: scv.i128(raised), withdrawn: scv.i128(withdrawn) }),
+    config: scv.struct({ price: scv.i128(100_000_000n) }),
+    accounting: scv.struct({
+      supply: scv.i128(1_000n),
+      sold_tokens: scv.i128(3n),
+      released_tokens: scv.i128(0n),
+      raised: scv.i128(raised),
+      withdrawn: scv.i128(withdrawn),
+    }),
     powers: scv.struct({ owner: scv.address(owner) }),
     contracts: scv.struct({ payment_asset: scv.address(PAYMENT.contract) }),
     name: scv.string(`USDC:${PAYMENT_ISSUER}`),
@@ -2560,6 +2567,26 @@ describe('payout', () => {
     expect(requests.map(({ params }) => (params !== null && typeof params === 'object' && 'transaction' in params ? simulatedMethod(params).method : undefined))).not.toContain('withdraw_payment')
   })
 
+  it('builds the very call testnet accepted for a payout in two legs', async () => {
+    const envelope = xdr.TransactionEnvelope.fromXDR(readFileSync(join(import.meta.dirname, 'fixtures/payout-envelope.xdr'), 'utf8').trim(), 'base64')
+    if (envelope.type !== 'envelopeTypeTx') throw new Error('The fixture is not a transaction envelope')
+    const [operation] = envelope.v1.tx.operations
+    if (operation?.body.type !== 'invokeHostFunction') throw new Error('The fixture invokes no contract')
+    const [accepted] = operation.body.invokeHostFunctionOp.auth
+    const owner = 'GCHHQESGCGARAAX3BIHUEHEKHSAFAHBZ3TI5O3L72ONJVTX2UAWJQ62G'
+    const legs = [
+      { payee: owner, amount: 70_000_000_000n },
+      { payee: 'GDNZNRTBQFYIJWIM55KNY6WEGSFLOIZ6CCQ7DP4OJBDWCVMWDTTXAETC', amount: 10_000_000_000n },
+    ]
+    stubPayoutChain({ owner, raised: 80_000_000_000n, withdrawn: 0n, payees: Object.fromEntries(legs.map(({ payee }) => [payee, { limit: 100_000_000_000n }])) })
+
+    const payout = await theSale('CAYQ6SOR3AL4XOTFMBEUATJ56X2KLSTUUJVXKXXYYHJWCKJIEJNDQJUT').payout({ treasury: owner, legs, validUntil: VALID_UNTIL })
+
+    if (!payout.success) throw new Error(payout.message)
+    const built = xdr.SorobanAuthorizationEntry.fromXDR(payout.data.entry, 'base64')
+    expect(built.rootInvocation.toXDR('base64')).toBe(accepted?.rootInvocation.toXDR('base64'))
+  })
+
   it('prepares the payout of a closed sale once its last cooling-off window is over', async () => {
     stubPayoutChain({ state: 'Closing', payees: RECEIVING })
 
@@ -2626,12 +2653,13 @@ describe('payout', () => {
   })
 
   it.each([
-    ['pays out what was raised and not yet paid out', 'Successful', 200_000_000n, true],
-    ['pays out more than was raised and not yet paid out', 'Successful', 200_000_001n, false],
-    ['pays out, while closed, more than was raised and not yet paid out', 'Closing', 200_000_001n, false],
-  ])('%s', async (_, state, total, success) => {
+    ['pays out what was raised and not yet paid out', 'Successful', 100_000_000n, 200_000_000n, true],
+    ['pays out more than was raised and not yet paid out', 'Successful', 100_000_000n, 200_000_001n, false],
+    ['pays out, while closed, all that was raised', 'Closing', 0n, 300_000_000n, true],
+    ['pays out, while closed, more than was raised', 'Closing', 0n, 300_000_001n, false],
+  ])('%s', async (_, state, withdrawn, total, success) => {
     const [payee] = PAYEES
-    stubPayoutChain({ state, payees: RECEIVING })
+    stubPayoutChain({ state, withdrawn, payees: { [payee]: { limit: 1_000_000_000n } } })
 
     const payout = await theSale().payout({ treasury: TREASURY, legs: [{ payee, amount: total }], validUntil: VALID_UNTIL })
 
@@ -2819,10 +2847,10 @@ describe('payoutReceipt', () => {
     })
   })
 
-  it('reads no legs from a release, nor from a payout another contract emitted', () => {
+  it('finds no payout in a release, nor in a payout another contract emitted', () => {
     const transaction = settledWith([released(SALE, BUYER.publicKey(), 2n), paidOut(USDC, PAYEES[0], 5n)])
 
-    expect(theSale().payoutReceipt({ transaction })).toMatchObject({ success: true, data: [] })
+    expect(theSale().payoutReceipt({ transaction })).toMatchObject({ success: false, error: { code: SALE_REFUSAL.PAYOUT_NOT_FOUND } })
   })
 
   it('says so when the transaction cannot be read, rather than reporting no payout', () => {

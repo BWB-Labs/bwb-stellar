@@ -43,6 +43,7 @@ export const SALE_REFUSAL = {
   TOO_MANY_PAYEES: 'tooManyPayees',
   EXCEEDS_WITHDRAWABLE: 'exceedsWithdrawable',
   UNPAYABLE_PAYEES: 'unpayablePayees',
+  PAYOUT_NOT_FOUND: 'payoutNotFound',
   CONTRACT_REFUSED: 'contractRefused',
 } as const
 

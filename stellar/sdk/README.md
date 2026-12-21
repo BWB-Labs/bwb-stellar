@@ -122,6 +122,7 @@ The entry covers what an investor's does, the purchase and its USDC transfer, wi
 | `invalidPayouts` | A payout names no leg, a payee that is not an account address, or an amount that is not positive |
 | `exceedsWithdrawable` | A payout totals more than the sale raised less what it already paid out |
 | `unpayablePayees` | Some payee cannot receive the payment asset; the refusal lists each in `unpayable`, with the reason |
+| `payoutNotFound` | The settled transaction pays no leg of this sale's payout |
 | `contractRefused` | The contract refused for another reason; the message carries its error |
 
 ## Closing a sale
@@ -298,9 +299,9 @@ The entry covers `withdraw_payment(legs, treasury)` alone, with the legs in the 
 | `exceedsWithdrawable` | The legs total more than the sale raised less what it already paid out |
 | `unpayablePayees` | Some payee cannot receive the payment asset; the refusal's `unpayable` lists each one, with the reason the [failed sale's refund](#failed-sales) gives for a buyer |
 
-A payee named in two legs is paid twice, and the room under their trustline is checked for both together. The entry lives until `validUntil`, converted and checked as for a close. `authorizePayout` refuses, without asking the chain, a prepared payout whose treasury, legs or entry no longer agree with each other, so its amounts must come back as `bigint`. It then checks the signatures and the threshold as for a close, and last simulates the signed payout, which passes only once the sale is finished: before that it is refused as `saleNotSuccessful`, and the same prepared payout and signatures authorize it after the finish lands. A payee that dropped their trustline in the meantime fails the simulation as `trustlineMissing`.
+While the sale is closed, `read().withdrawable` is still zero, so the legs are sized from `raised`. A payee named in two legs is paid twice, and the room under their trustline is checked for both together. The entry lives until `validUntil`, converted and checked as for a close. `authorizePayout` refuses, without asking the chain, a prepared payout whose treasury, legs or entry no longer agree with each other, so its amounts must come back as `bigint`. It then checks the signatures and the threshold as for a close, and last simulates the signed payout, which passes only once the sale is finished: before that it is refused as `saleNotSuccessful`, and the same prepared payout and signatures authorize it after the finish lands. A payee that dropped their trustline in the meantime fails the simulation as `trustlineMissing`.
 
-`payoutReceipt` answers one row for each leg the transaction paid, in order: the `payee` and the `amount`.
+`payoutReceipt` answers one row for each leg the transaction paid, in order: the `payee` and the `amount`. A transaction that paid no leg of this sale is refused as `payoutNotFound`, since every payout pays at least one.
 
 ## Earning yield
 
