@@ -5,6 +5,7 @@ import {
   BRIDGE_REFUSAL,
   CONVERSION_STATE,
   DELIVERY_ATTEMPTS,
+  ARRIVAL_STATUS,
   DELIVERY_OUTCOME,
   reconcile,
   rescale,
@@ -12,7 +13,7 @@ import {
   standingOf,
   WAITING_ON,
   type AttestationStatus,
-  type DeliveryOutcome,
+  type DeliveryReport,
   type SourceReport,
 } from '../src/index.js'
 
@@ -20,12 +21,25 @@ const QUOTE_EXPIRES_AT = 1_000
 const BEFORE_EXPIRY = 999
 const AFTER_EXPIRY = 1_001
 
-function failures(count: number): Array<DeliveryOutcome> {
-  return Array.from({ length: count }, () => DELIVERY_OUTCOME.FAILED)
+const TIMED_OUT: DeliveryReport = { outcome: DELIVERY_OUTCOME.TIMED_OUT }
+
+function failures(count: number): Array<DeliveryReport> {
+  return Array.from({ length: count }, () => ({ outcome: DELIVERY_OUTCOME.FAILED }))
 }
 
-function confirmed(deliveries: Array<DeliveryOutcome>, attestation: AttestationStatus = ATTESTATION_STATUS.READY): SourceReport {
-  return { status: SOURCE_STATUS.CONFIRMED, attestation, deliveries }
+const UNREAD: DeliveryReport = { outcome: DELIVERY_OUTCOME.DELIVERED, arrival: ARRIVAL_STATUS.UNREAD }
+const RECONCILED: DeliveryReport = { outcome: DELIVERY_OUTCOME.DELIVERED, arrival: ARRIVAL_STATUS.RECONCILED }
+const UNRECONCILED: DeliveryReport = { outcome: DELIVERY_OUTCOME.DELIVERED, arrival: ARRIVAL_STATUS.UNRECONCILED }
+
+function confirmed(
+  deliveries: Array<DeliveryReport>,
+  {
+    attestation = ATTESTATION_STATUS.READY,
+    roundStart = 0,
+    trying = true,
+  }: { attestation?: AttestationStatus; roundStart?: number; trying?: boolean } = {},
+): SourceReport {
+  return { status: SOURCE_STATUS.CONFIRMED, attestation, deliveries, roundStart, trying }
 }
 
 describe('rescale', () => {
@@ -107,10 +121,8 @@ describe('standingOf', () => {
       [ATTESTATION_STATUS.READY, failures(DELIVERY_ATTEMPTS), { state: CONVERSION_STATE.AWAITING_STAFF, attempts: 10 }],
       [ATTESTATION_STATUS.READY, failures(DELIVERY_ATTEMPTS + 3), { state: CONVERSION_STATE.AWAITING_STAFF, attempts: 13 }],
       [ATTESTATION_STATUS.PENDING, failures(DELIVERY_ATTEMPTS), { state: CONVERSION_STATE.AWAITING_STAFF, attempts: 10 }],
-      [ATTESTATION_STATUS.READY, [DELIVERY_OUTCOME.DELIVERED], { state: CONVERSION_STATE.DELIVERED }],
-      [ATTESTATION_STATUS.PENDING, [DELIVERY_OUTCOME.DELIVERED], { state: CONVERSION_STATE.DELIVERED }],
     ] as const)('reads attestation %s after %j as %j', (attestation, deliveries, standing) => {
-      expect(standingOf({ quoteExpiresAt: QUOTE_EXPIRES_AT, now: BEFORE_EXPIRY, source: confirmed([...deliveries], attestation) })).toEqual({
+      expect(standingOf({ quoteExpiresAt: QUOTE_EXPIRES_AT, now: BEFORE_EXPIRY, source: confirmed([...deliveries], { attestation }) })).toEqual({
         ...standing,
         leftSource: true,
       })
@@ -139,7 +151,7 @@ describe('standingOf', () => {
   })
 
   it('keeps a delivery whose answer timed out on its way, counting the attempt', () => {
-    expect(standingOf({ quoteExpiresAt: QUOTE_EXPIRES_AT, now: BEFORE_EXPIRY, source: confirmed([DELIVERY_OUTCOME.TIMED_OUT]) })).toEqual({
+    expect(standingOf({ quoteExpiresAt: QUOTE_EXPIRES_AT, now: BEFORE_EXPIRY, source: confirmed([TIMED_OUT]) })).toEqual({
       state: CONVERSION_STATE.IN_TRANSIT,
       waitingOn: WAITING_ON.DELIVERY,
       attempts: 1,
@@ -147,23 +159,64 @@ describe('standingOf', () => {
     })
   })
 
-  it('reads a repeated delivery refused as already delivered as delivered', () => {
-    expect(
-      standingOf({
-        quoteExpiresAt: QUOTE_EXPIRES_AT,
-        now: BEFORE_EXPIRY,
-        source: confirmed([DELIVERY_OUTCOME.TIMED_OUT, DELIVERY_OUTCOME.ALREADY_DELIVERED]),
-      }),
-    ).toEqual({ state: CONVERSION_STATE.DELIVERED, leftSource: true })
+  it.each([
+    ['with the attestation ready', confirmed([RECONCILED])],
+    ['whatever the attestation reads by then', confirmed([RECONCILED], { attestation: ATTESTATION_STATUS.PENDING })],
+    [
+      'when a repeated delivery was refused as already delivered',
+      confirmed([TIMED_OUT, { outcome: DELIVERY_OUTCOME.ALREADY_DELIVERED, arrival: ARRIVAL_STATUS.RECONCILED }]),
+    ],
+    ['on a staff retry after the attempts ran out', confirmed([...failures(DELIVERY_ATTEMPTS + 1), RECONCILED], { roundStart: DELIVERY_ATTEMPTS })],
+    ['when it landed in an earlier round', confirmed([...failures(2), RECONCILED], { roundStart: 3 })],
+    ['once the platform stopped trying', confirmed([RECONCILED], { trying: false })],
+  ] as const)('reads a delivery whose arrival reconciles as delivered, %s', (_, source) => {
+    expect(standingOf({ quoteExpiresAt: QUOTE_EXPIRES_AT, now: BEFORE_EXPIRY, source })).toEqual({ state: CONVERSION_STATE.DELIVERED, leftSource: true })
   })
 
-  it('delivers on a staff retry after the platform ran out of attempts', () => {
+  it.each([
+    ['third', 3],
+    ['tenth, the last of its round', DELIVERY_ATTEMPTS],
+  ] as const)('keeps a delivery that landed on the %s attempt on its way until its arrival is read', (_, attempts) => {
     expect(
-      standingOf({
-        quoteExpiresAt: QUOTE_EXPIRES_AT,
-        now: BEFORE_EXPIRY,
-        source: confirmed([...failures(DELIVERY_ATTEMPTS + 1), DELIVERY_OUTCOME.DELIVERED]),
-      }),
-    ).toEqual({ state: CONVERSION_STATE.DELIVERED, leftSource: true })
+      standingOf({ quoteExpiresAt: QUOTE_EXPIRES_AT, now: BEFORE_EXPIRY, source: confirmed([...failures(attempts - 1), UNREAD]) }),
+    ).toEqual({ state: CONVERSION_STATE.IN_TRANSIT, waitingOn: WAITING_ON.ARRIVAL, attempts, leftSource: true })
+  })
+
+  it('hands a delivery whose amounts do not reconcile to staff', () => {
+    expect(
+      standingOf({ quoteExpiresAt: QUOTE_EXPIRES_AT, now: BEFORE_EXPIRY, source: confirmed([UNRECONCILED]) }),
+    ).toEqual({ state: CONVERSION_STATE.AWAITING_STAFF, attempts: 1, leftSource: true })
+  })
+
+  describe('once staff retried', () => {
+    it.each([
+      [DELIVERY_ATTEMPTS, { state: CONVERSION_STATE.IN_TRANSIT, waitingOn: WAITING_ON.DELIVERY, attempts: 0 }],
+      [DELIVERY_ATTEMPTS + 3, { state: CONVERSION_STATE.IN_TRANSIT, waitingOn: WAITING_ON.DELIVERY, attempts: 3 }],
+      [2 * DELIVERY_ATTEMPTS, { state: CONVERSION_STATE.AWAITING_STAFF, attempts: 10 }],
+    ] as const)('counts only the attempts of the new round, so %i failures in all after a retry at ten read as %j', (failed, standing) => {
+      expect(
+        standingOf({ quoteExpiresAt: QUOTE_EXPIRES_AT, now: BEFORE_EXPIRY, source: confirmed(failures(failed), { roundStart: DELIVERY_ATTEMPTS }) }),
+      ).toEqual({ ...standing, leftSource: true })
+    })
+
+    it('still waits on the arrival of a delivery that landed in an earlier round', () => {
+      expect(
+        standingOf({ quoteExpiresAt: QUOTE_EXPIRES_AT, now: BEFORE_EXPIRY, source: confirmed([...failures(2), UNREAD], { roundStart: 3 }) }),
+      ).toEqual({ state: CONVERSION_STATE.IN_TRANSIT, waitingOn: WAITING_ON.ARRIVAL, attempts: 0, leftSource: true })
+    })
+  })
+
+  describe('once the platform stopped trying', () => {
+    it.each([
+      ['before any attempt, the attestation still pending', confirmed([], { attestation: ATTESTATION_STATUS.PENDING, trying: false }), 0],
+      ['under ten attempts', confirmed(failures(3), { trying: false }), 3],
+      ['with the arrival of a landed delivery unread', confirmed([UNREAD], { trying: false }), 1],
+    ] as const)('hands a conversion stopped %s to staff', (_, source, attempts) => {
+      expect(standingOf({ quoteExpiresAt: QUOTE_EXPIRES_AT, now: BEFORE_EXPIRY, source })).toEqual({
+        state: CONVERSION_STATE.AWAITING_STAFF,
+        attempts,
+        leftSource: true,
+      })
+    })
   })
 })

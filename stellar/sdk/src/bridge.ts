@@ -119,11 +119,21 @@ export const DELIVERY_OUTCOME = {
   TIMED_OUT: 'timedOut',
 } as const
 
-export type DeliveryOutcome = (typeof DELIVERY_OUTCOME)[keyof typeof DELIVERY_OUTCOME]
+export const ARRIVAL_STATUS = {
+  UNREAD: 'unread',
+  RECONCILED: 'reconciled',
+  UNRECONCILED: 'unreconciled',
+} as const
+
+export type ArrivalStatus = (typeof ARRIVAL_STATUS)[keyof typeof ARRIVAL_STATUS]
+
+export type DeliveryReport =
+  | { outcome: typeof DELIVERY_OUTCOME.FAILED | typeof DELIVERY_OUTCOME.TIMED_OUT }
+  | { outcome: typeof DELIVERY_OUTCOME.DELIVERED | typeof DELIVERY_OUTCOME.ALREADY_DELIVERED; arrival: ArrivalStatus }
 
 export type SourceReport =
   | { status: typeof SOURCE_STATUS.UNSIGNED | typeof SOURCE_STATUS.PENDING | typeof SOURCE_STATUS.FAILED }
-  | { status: typeof SOURCE_STATUS.CONFIRMED; attestation: AttestationStatus; deliveries: Array<DeliveryOutcome> }
+  | { status: typeof SOURCE_STATUS.CONFIRMED; attestation: AttestationStatus; deliveries: Array<DeliveryReport>; roundStart: number; trying: boolean }
 
 export type ConversionReport = {
   quoteExpiresAt: number
@@ -144,6 +154,7 @@ export const CONVERSION_STATE = {
 export const WAITING_ON = {
   ATTESTATION: 'attestation',
   DELIVERY: 'delivery',
+  ARRIVAL: 'arrival',
 } as const
 
 export type WaitingOn = (typeof WAITING_ON)[keyof typeof WAITING_ON]
@@ -170,11 +181,18 @@ export function standingOf({ quoteExpiresAt, now, source }: ConversionReport): C
     case SOURCE_STATUS.FAILED:
       return { state: CONVERSION_STATE.FAILED, leftSource: false }
     case SOURCE_STATUS.CONFIRMED: {
-      const { attestation, deliveries } = source
-      if (deliveries.some((outcome) => outcome === DELIVERY_OUTCOME.DELIVERED || outcome === DELIVERY_OUTCOME.ALREADY_DELIVERED)) {
+      const { attestation, deliveries, roundStart, trying } = source
+      const attempts = deliveries.length - roundStart
+      const arrivals = deliveries.flatMap((delivery) => ('arrival' in delivery ? [delivery.arrival] : []))
+      if (arrivals.includes(ARRIVAL_STATUS.RECONCILED)) {
         return { state: CONVERSION_STATE.DELIVERED, leftSource: true }
       }
-      const attempts = deliveries.length
+      if (!trying || arrivals.includes(ARRIVAL_STATUS.UNRECONCILED)) {
+        return { state: CONVERSION_STATE.AWAITING_STAFF, leftSource: true, attempts }
+      }
+      if (arrivals.length > 0) {
+        return { state: CONVERSION_STATE.IN_TRANSIT, leftSource: true, waitingOn: WAITING_ON.ARRIVAL, attempts }
+      }
       if (attempts >= DELIVERY_ATTEMPTS) {
         return { state: CONVERSION_STATE.AWAITING_STAFF, leftSource: true, attempts }
       }
