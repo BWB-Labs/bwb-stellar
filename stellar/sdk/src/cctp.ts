@@ -16,6 +16,7 @@ export const IRIS_HOST = {
 export type IrisHost = (typeof IRIS_HOST)[keyof typeof IRIS_HOST]
 
 const NOT_YET_INDEXED = 404
+const ANSWER_TIMEOUT_MS = 10_000
 const HEX = /^0x[0-9a-fA-F]+$/
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -27,7 +28,7 @@ type Burn = { host: IrisHost; sourceDomain: CctpDomain; transactionHash: string 
 async function ask(url: string, init?: RequestInit): Promise<Result<Response, BridgeRefusal>> {
   let response: Response
   try {
-    response = await fetch(url, init)
+    response = await fetch(url, { ...init, signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS) })
   } catch (error) {
     return refuse({ code: BRIDGE_REFUSAL.PROVIDER_UNAVAILABLE }, `Circle did not answer: ${String(error)}`)
   }

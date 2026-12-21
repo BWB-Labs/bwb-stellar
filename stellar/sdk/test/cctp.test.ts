@@ -21,6 +21,7 @@ function stubCircle(answer: (method: string) => Response | Promise<Response>): A
     vi.fn(async (url: string, init?: RequestInit) => {
       const method = init?.method ?? 'GET'
       requests.push(`${method} ${url}`)
+      if (init?.signal?.aborted) throw init.signal.reason
       return answer(method)
     }),
   )
@@ -46,7 +47,10 @@ function read() {
   return readAttestation({ host: IRIS_HOST.SANDBOX, sourceDomain: CCTP_DOMAIN.STELLAR, transactionHash: BURN_HASH })
 }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 describe('readAttestation', () => {
   it("returns Circle's message and attestation for a burn it has attested, read by the source transaction", async () => {
@@ -117,6 +121,17 @@ describe('requestAttestationAgain', () => {
     stubReattest(answer)
 
     expect(await requestAgain()).toMatchObject({ success: false, error: { code: BRIDGE_REFUSAL.PROVIDER_UNAVAILABLE } })
+  })
+
+  it('refuses as unavailable when Circle has not answered the request within ten seconds', async () => {
+    const timeout = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockReturnValueOnce(new AbortController().signal)
+      .mockReturnValueOnce(AbortSignal.abort(new DOMException('The operation timed out', 'TimeoutError')))
+    stubReattest(() => new Response('', { status: 200 }))
+
+    expect(await requestAgain()).toMatchObject({ success: false, error: { code: BRIDGE_REFUSAL.PROVIDER_UNAVAILABLE } })
+    expect(timeout).toHaveBeenLastCalledWith(10_000)
   })
 
   it('refuses as unavailable, and requests nothing, when Circle is unreachable for the message', async () => {
