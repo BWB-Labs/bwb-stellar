@@ -322,6 +322,15 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     })
   }
 
+  function treasuryBuying(amount: bigint): TreasuryCall {
+    return {
+      method: 'buy',
+      operation: (treasury, auth) => buyOperation(treasury, amount, auth),
+      covers: (entry, treasury) => coversPurchase(entry, { sale: address, buyer: treasury, amount }),
+      authorized: 'Purchase authorized',
+    }
+  }
+
   const closing: TreasuryCall = { method: 'close', operation: closeOperation, covers: coversTreasuryCall('close'), authorized: 'Close authorized' }
   const refunding: TreasuryCall = {
     method: 'cooling_off_refund',
@@ -384,6 +393,14 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
         call: (auth) => buyOperation(prepared.buyer, prepared.amount, auth),
         message: 'Purchase authorized',
       }),
+
+    treasuryBuy: async ({ treasury, amount, validUntil }) => {
+      const prepared = await preparedForOfficers({ treasury, validUntil }, treasuryBuying(amount))
+      return prepared.success ? succeed({ ...prepared.data, amount }, prepared.message) : prepared
+    },
+
+    authorizeTreasuryBuy: ({ prepared, signatures }) =>
+      authorizedByOfficers({ ...prepared, signatures }, treasuryBuying(prepared.amount)),
 
     close: ({ treasury, validUntil }) => preparedForOfficers({ treasury, validUntil }, closing),
 

@@ -53,6 +53,11 @@ export type PreparedPurchase = PreparedEntry & {
   amount: bigint
 }
 
+export type PreparedTreasuryPurchase = PreparedEntry & {
+  treasury: string
+  amount: bigint
+}
+
 export type PreparedClose = {
   chainId: StellarChainId
   treasury: string
@@ -124,6 +129,15 @@ export type SaleView = {
 export type Sale = {
   buy(purchase: { buyer: string; amount: bigint }): Promise<Result<PreparedPurchase, SaleRefusal>>
   authorize(signed: { prepared: PreparedPurchase; signature: string }): Promise<Result<AuthorizedPurchase, SaleRefusal>>
+  treasuryBuy(purchase: {
+    treasury: string
+    amount: bigint
+    validUntil: number
+  }): Promise<Result<PreparedTreasuryPurchase, SaleRefusal>>
+  authorizeTreasuryBuy(signed: {
+    prepared: PreparedTreasuryPurchase
+    signatures: Array<AddressSignature>
+  }): Promise<Result<AuthorizedPurchase, SaleRefusal>>
   close(closing: { treasury: string; validUntil: number }): Promise<Result<PreparedClose, SaleRefusal>>
   authorizeClose(signed: { prepared: PreparedClose; signatures: Array<AddressSignature> }): Promise<Result<AuthorizedClose, SaleRefusal>>
   purchaseReceipt(settled: { buyer: string; transaction: SettledTransaction }): Result<PurchaseReceipt, SaleRefusal>
