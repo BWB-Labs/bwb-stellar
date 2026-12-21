@@ -192,7 +192,9 @@ export type SaleView = {
   pricePerQuota: bigint
   supply: bigint
   soldQuotas: bigint
+  releasedQuotas: bigint
   raised: bigint
+  withdrawable: bigint
   paymentAsset: string
 }
 

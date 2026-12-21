@@ -640,7 +640,13 @@ describe('read', () => {
     if (method === 'finalizable_at') return scv.u64(finalizableAt)
     if (method === 'config') return scv.struct({ price: scv.i128(100_000_000n) })
     if (method === 'accounting') {
-      return scv.struct({ supply: scv.i128(1_000n), sold_tokens: scv.i128(3n), raised: scv.i128(300_000_000n) })
+      return scv.struct({
+        supply: scv.i128(1_000n),
+        sold_tokens: scv.i128(3n),
+        raised: scv.i128(300_000_000n),
+        released_tokens: scv.i128(2n),
+        withdrawn: scv.i128(100_000_000n),
+      })
     }
     return scv.struct({ payment_asset: nativeToScVal(USDC, { type: 'address' }) })
   }
@@ -687,6 +693,18 @@ describe('read', () => {
       success: true,
       data: { state: saleState, finalizableAt: 1_793_086_401_000 },
     })
+  })
+
+  it('reports the quotas delivered and what the sale can still pay out', async () => {
+    stubSale('Successful')
+
+    expect(await theSale().read()).toMatchObject({ success: true, data: { releasedQuotas: 2n, withdrawable: 200_000_000n } })
+  })
+
+  it('reports nothing to pay out before the sale is finished', async () => {
+    stubSale('Closing')
+
+    expect(await theSale().read()).toMatchObject({ success: true, data: { withdrawable: 0n } })
   })
 
   it('reports no finalization time before the first purchase', async () => {

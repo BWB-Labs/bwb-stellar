@@ -615,19 +615,22 @@ function saleViewOf(
   const saleState = SALE_STATES[String(stateName)]
   if (saleState === undefined || !isRecord(config) || !isRecord(accounting) || !isRecord(contracts)) return undefined
   const { price } = config
-  const { supply, sold_tokens: soldQuotas, raised } = accounting
+  const { supply, sold_tokens: soldQuotas, released_tokens: releasedQuotas, raised, withdrawn } = accounting
   const { payment_asset: paymentAsset } = contracts
   if (
     typeof price !== 'bigint' ||
     typeof supply !== 'bigint' ||
     typeof soldQuotas !== 'bigint' ||
+    typeof releasedQuotas !== 'bigint' ||
     typeof raised !== 'bigint' ||
+    typeof withdrawn !== 'bigint' ||
     typeof paymentAsset !== 'string' ||
     typeof finalizableAt !== 'bigint'
   ) {
     return undefined
   }
-  const terms = { state: saleState, pricePerQuota: price, supply, soldQuotas, raised, paymentAsset }
+  const withdrawable = saleState === SALE_STATE.SUCCESSFUL ? raised - withdrawn : 0n
+  const terms = { state: saleState, pricePerQuota: price, supply, soldQuotas, releasedQuotas, raised, withdrawable, paymentAsset }
   return finalizableAt === 0n ? terms : { ...terms, finalizableAt: Number(finalizableAt) * 1_000 }
 }
 
