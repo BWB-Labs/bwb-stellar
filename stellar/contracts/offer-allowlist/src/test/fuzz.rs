@@ -72,6 +72,24 @@ fn oracle_end() -> u64 {
     timestamp(ORACLE_LAST_YEAR + 1, 1, 1, 0, 0, 0)
 }
 
+/// First second with no period: the month after the last one a `u32` names
+/// (April of year 357,913,941).
+fn period_end() -> u64 {
+    timestamp(357_913_941, 5, 1, 0, 0, 0)
+}
+
+/// A timestamp for the monotonic check. Uniform `u64`s almost never have a
+/// period (the valid range is 0.06% of them), so most draws come from real
+/// ledger times, the whole valid range and the seconds around its end.
+fn instant() -> impl Strategy<Value = u64> {
+    prop_oneof![
+        3 => 0..oracle_end(),
+        3 => 0..period_end(),
+        2 => (period_end() - 3)..=(period_end() + 3),
+        1 => any::<u64>(),
+    ]
+}
+
 /// `from_timestamp` names the month the walking calendar puts `t` in, and
 /// changes from `t - 1` exactly when `t` is the first second of a month.
 fn check_period_matches_calendar(t: u64) {
@@ -423,7 +441,7 @@ proptest! {
     }
 
     #[test]
-    fn the_period_never_goes_backwards(a in any::<u64>(), b in any::<u64>()) {
+    fn the_period_never_goes_backwards(a in instant(), b in instant()) {
         check_period_is_monotonic(a, b);
     }
 
