@@ -7,6 +7,9 @@ import {
   SALE_STATE,
   type AuthorizedPurchase,
   type Investment,
+  type PreparedPurchase,
+  type PreparedTreasuryPurchase,
+  type Purchase,
   type PurchaseReceipt,
   type RefundReceipt,
   type Sale,
@@ -14,6 +17,7 @@ import {
   type SaleRefusalCode,
   type SaleState,
   type SaleView,
+  type TreasuryPurchase,
 } from '../sale.js'
 import {
   contractCallOf,
@@ -331,6 +335,33 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     }
   }
 
+  function buy(purchase: TreasuryPurchase): Promise<Result<PreparedTreasuryPurchase, SaleRefusal>>
+  function buy(purchase: Purchase): Promise<Result<PreparedPurchase, SaleRefusal>>
+  async function buy(
+    purchase: Purchase | TreasuryPurchase,
+  ): Promise<Result<PreparedPurchase | PreparedTreasuryPurchase, SaleRefusal>> {
+    const { amount } = purchase
+    if ('treasury' in purchase) {
+      const prepared = await preparedForOfficers(purchase, treasuryBuying(amount))
+      return prepared.success ? succeed({ ...prepared.data, amount }, prepared.message) : prepared
+    }
+    const { buyer } = purchase
+    if (!StrKey.isValidEd25519PublicKey(buyer)) {
+      return refused(SALE_REFUSAL.INVALID_BUYER, `${buyer} is not an account address`)
+    }
+    return onChain(async (server) => {
+      const prepared = await prepareEntry(server, {
+        operation: buyOperation(buyer, amount, []),
+        signer: buyer,
+        covers: (entry) => coversPurchase(entry, { sale: address, buyer, amount }),
+        unexpected: 'The purchase did not ask the buyer for one entry covering it',
+      })
+      return prepared.success
+        ? succeed({ ...prepared.data, buyer, amount }, 'Purchase prepared for the buyer to sign')
+        : prepared
+    })
+  }
+
   const closing: TreasuryCall = { method: 'close', operation: closeOperation, covers: coversTreasuryCall('close'), authorized: 'Close authorized' }
   const refunding: TreasuryCall = {
     method: 'cooling_off_refund',
@@ -367,40 +398,23 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
   }
 
   return {
-    buy: async ({ buyer, amount }) => {
-      if (!StrKey.isValidEd25519PublicKey(buyer)) {
-        return refused(SALE_REFUSAL.INVALID_BUYER, `${buyer} is not an account address`)
-      }
-      return onChain(async (server) => {
-        const prepared = await prepareEntry(server, {
-          operation: buyOperation(buyer, amount, []),
-          signer: buyer,
-          covers: (entry) => coversPurchase(entry, { sale: address, buyer, amount }),
-          unexpected: 'The purchase did not ask the buyer for one entry covering it',
-        })
-        return prepared.success
-          ? succeed({ ...prepared.data, buyer, amount }, 'Purchase prepared for the buyer to sign')
-          : prepared
-      })
-    },
+    buy,
 
-    authorize: ({ prepared, signature }) =>
-      authorize({
+    authorize: (signed) => {
+      if ('signatures' in signed) {
+        const { prepared, signatures } = signed
+        return authorizedByOfficers({ ...prepared, signatures }, treasuryBuying(prepared.amount))
+      }
+      const { prepared, signature } = signed
+      return authorize({
         prepared,
         signer: prepared.buyer,
         signature,
         covers: (entry) => coversPurchase(entry, { sale: address, buyer: prepared.buyer, amount: prepared.amount }),
         call: (auth) => buyOperation(prepared.buyer, prepared.amount, auth),
         message: 'Purchase authorized',
-      }),
-
-    treasuryBuy: async ({ treasury, amount, validUntil }) => {
-      const prepared = await preparedForOfficers({ treasury, validUntil }, treasuryBuying(amount))
-      return prepared.success ? succeed({ ...prepared.data, amount }, prepared.message) : prepared
+      })
     },
-
-    authorizeTreasuryBuy: ({ prepared, signatures }) =>
-      authorizedByOfficers({ ...prepared, signatures }, treasuryBuying(prepared.amount)),
 
     close: ({ treasury, validUntil }) => preparedForOfficers({ treasury, validUntil }, closing),
 

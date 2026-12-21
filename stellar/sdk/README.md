@@ -63,18 +63,18 @@ const receipt = sale.purchaseReceipt({ buyer, transaction: { chainId: CHAIN_ID.S
 
 `buy` returns one authorization entry covering the purchase and its USDC transfer. `authorize` checks the signature against that entry and simulates the signed call again, so the relay assembles resources that cover signature verification. The source of the relayed transaction must not be the buyer.
 
-A treasury buys through `treasuryBuy` and `authorizeTreasuryBuy`: its officers co-sign the one entry, as for a [close](#closing-a-sale).
+A treasury buys through the same two calls. Naming a `treasury` and a `validUntil` in place of a `buyer` prepares one entry for its officers to co-sign, as for a [close](#closing-a-sale), and `authorize` takes their `signatures` in place of one `signature`.
 
 ```ts
-const buying = await sale.treasuryBuy({ treasury, amount, validUntil: approvalDeadline })
+const buying = await sale.buy({ treasury, amount, validUntil: approvalDeadline })
 if (!buying.success) return buying
 // Each officer signs buying.data.entryHash, within buying.data.expirationLedger.
-const authorized = await sale.authorizeTreasuryBuy({ prepared: buying.data, signatures })
+const authorized = await sale.authorize({ prepared: buying.data, signatures })
 if (!authorized.success) return authorized
 // Relay authorized.data.invocation, then read the purchase with purchaseReceipt({ buyer: treasury, transaction }).
 ```
 
-The entry covers what an investor's does, the purchase and its USDC transfer, with the treasury as the buyer. It lives until `validUntil`, converted and checked as for a close. `authorizeTreasuryBuy` refuses, without asking the chain, a prepared purchase whose treasury, amount or entry no longer agree with each other, then checks the signatures as for a close. A prepared purchase stored while the officers sign must come back with its `amount` as a `bigint`. Preparing reserves nothing: the signed purchase is simulated again, and refused if the quotas, the allocation or the balance ran out in the meantime.
+The entry covers what an investor's does, the purchase and its USDC transfer, with the treasury as the buyer. It lives until `validUntil`, converted and checked as for a close. `authorize` refuses, without asking the chain, a prepared purchase whose treasury, amount or entry no longer agree with each other, then checks the signatures as for a close. A prepared purchase stored while the officers sign must come back with its `amount` as a `bigint`. Preparing reserves nothing: the signed purchase is simulated again, and refused if the quotas, the allocation or the balance ran out in the meantime.
 
 | Refusal | Meaning |
 |---|---|

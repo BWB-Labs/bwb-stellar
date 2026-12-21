@@ -1585,12 +1585,12 @@ const TREASURY_PURCHASE = { treasury: TREASURY, amount: AMOUNT, validUntil: VALI
 
 async function preparedTreasuryPurchase() {
   stubCloseChain(simulated([treasuryPurchaseEntry()]))
-  const purchase = await theSale().treasuryBuy(TREASURY_PURCHASE)
+  const purchase = await theSale().buy(TREASURY_PURCHASE)
   if (!purchase.success) throw new Error(purchase.message)
   return purchase.data
 }
 
-describe('treasuryBuy', () => {
+describe('buy by a treasury', () => {
   it('returns the one entry the treasury’s officers sign, valid until the moment the caller names', async () => {
     const purchase = await preparedTreasuryPurchase()
 
@@ -1609,7 +1609,7 @@ describe('treasuryBuy', () => {
   it('simulates the sale’s buy with the treasury as the buyer and the amount', async () => {
     const requests = stubCloseChain(simulated([treasuryPurchaseEntry()]))
 
-    await theSale().treasuryBuy(TREASURY_PURCHASE)
+    await theSale().buy(TREASURY_PURCHASE)
 
     const { method, args } = simulatedMethod(requests.find(({ method }) => method === 'simulateTransaction')?.params)
     expect(method).toBe('buy')
@@ -1628,7 +1628,7 @@ describe('treasuryBuy', () => {
   ])('refuses an entry that %s', async (_, entry) => {
     stubCloseChain(simulated([entry]))
 
-    expect(await theSale().treasuryBuy(TREASURY_PURCHASE)).toMatchObject({
+    expect(await theSale().buy(TREASURY_PURCHASE)).toMatchObject({
       success: false,
       error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION },
     })
@@ -1637,7 +1637,7 @@ describe('treasuryBuy', () => {
   it('refuses a treasury that is not an account address, without asking the chain', async () => {
     const requests = stubCloseChain(simulated([treasuryPurchaseEntry()]))
 
-    expect(await theSale().treasuryBuy({ ...TREASURY_PURCHASE, treasury: SALE })).toMatchObject({
+    expect(await theSale().buy({ ...TREASURY_PURCHASE, treasury: SALE })).toMatchObject({
       success: false,
       error: { code: SALE_REFUSAL.INVALID_TREASURY },
     })
@@ -1647,7 +1647,7 @@ describe('treasuryBuy', () => {
   it.each(PURCHASE_REFUSALS)('names contract error %i as %s', async (contractError, code) => {
     stubCloseChain({ latestLedger: LATEST_LEDGER, error: `HostError: Error(Contract, #${contractError})`, events: [] })
 
-    expect(await theSale().treasuryBuy(TREASURY_PURCHASE)).toMatchObject({ success: false, error: { code } })
+    expect(await theSale().buy(TREASURY_PURCHASE)).toMatchObject({ success: false, error: { code } })
   })
 
   it.each([
@@ -1656,16 +1656,16 @@ describe('treasuryBuy', () => {
   ])('refuses a moment %s', async (_, validUntil, code) => {
     stubCloseChain(simulated([treasuryPurchaseEntry()]))
 
-    expect(await theSale().treasuryBuy({ ...TREASURY_PURCHASE, validUntil })).toMatchObject({ success: false, error: { code } })
+    expect(await theSale().buy({ ...TREASURY_PURCHASE, validUntil })).toMatchObject({ success: false, error: { code } })
   })
 })
 
-describe('authorizeTreasuryBuy', () => {
+describe('authorize by a treasury’s officers', () => {
   it('signs the purchase with the officers’ signatures in raw public key order and relays the call as prepared', async () => {
     const purchase = await preparedTreasuryPurchase()
     const requests = stubTreasury()
 
-    const authorized = await theSale().authorizeTreasuryBuy({ prepared: purchase, signatures: signedBy(purchase.entryHash, OFFICERS) })
+    const authorized = await theSale().authorize({ prepared: purchase, signatures: signedBy(purchase.entryHash, OFFICERS) })
 
     if (!authorized.success) throw new Error(authorized.message)
     const [entry] = simulatedEntries(requests.find(({ method }) => method === 'simulateTransaction')?.params)
@@ -1681,8 +1681,8 @@ describe('authorizeTreasuryBuy', () => {
     const signatures = signedBy(purchase.entryHash, OFFICERS)
     stubTreasury()
 
-    const inOrder = await theSale().authorizeTreasuryBuy({ prepared: purchase, signatures })
-    const reversed = await theSale().authorizeTreasuryBuy({ prepared: purchase, signatures: [...signatures].reverse() })
+    const inOrder = await theSale().authorize({ prepared: purchase, signatures })
+    const reversed = await theSale().authorize({ prepared: purchase, signatures: [...signatures].reverse() })
 
     expect(inOrder.success).toBe(true)
     expect(reversed).toEqual(inOrder)
@@ -1693,7 +1693,7 @@ describe('authorizeTreasuryBuy', () => {
     const requests = stubTreasury()
 
     expect(
-      await theSale().authorizeTreasuryBuy({ prepared: purchase, signatures: signedBy(purchase.entryHash, [FIRST]) }),
+      await theSale().authorize({ prepared: purchase, signatures: signedBy(purchase.entryHash, [FIRST]) }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.BELOW_THRESHOLD } })
     expect(requests.map(({ method }) => method)).not.toContain('simulateTransaction')
   })
@@ -1703,7 +1703,7 @@ describe('authorizeTreasuryBuy', () => {
     stubTreasury()
 
     expect(
-      await theSale().authorizeTreasuryBuy({ prepared: purchase, signatures: signedBy(purchase.entryHash, [FIRST, FIRST]) }),
+      await theSale().authorize({ prepared: purchase, signatures: signedBy(purchase.entryHash, [FIRST, FIRST]) }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.BELOW_THRESHOLD } })
   })
 
@@ -1715,7 +1715,7 @@ describe('authorizeTreasuryBuy', () => {
     stubTreasury()
 
     expect(
-      await theSale().authorizeTreasuryBuy({ prepared: purchase, signatures: signatures(purchase.entryHash) }),
+      await theSale().authorize({ prepared: purchase, signatures: signatures(purchase.entryHash) }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.SIGNATURE_MISMATCH } })
   })
 
@@ -1732,7 +1732,7 @@ describe('authorizeTreasuryBuy', () => {
     const requests = stubTreasury()
 
     expect(
-      await theSale().authorizeTreasuryBuy({ prepared: purchase, signatures: signedBy(purchase.entryHash, [FIRST, SECOND]) }),
+      await theSale().authorize({ prepared: purchase, signatures: signedBy(purchase.entryHash, [FIRST, SECOND]) }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION } })
     expect(requests).toEqual([])
   })
@@ -1742,7 +1742,7 @@ describe('authorizeTreasuryBuy', () => {
     const requests = stubTreasury()
 
     expect(
-      await theSale().authorizeTreasuryBuy({
+      await theSale().authorize({
         // @ts-expect-error a stored prepared purchase can come back with its amount as text
         prepared: { ...purchase, amount: String(purchase.amount) },
         signatures: signedBy(purchase.entryHash, [FIRST, SECOND]),
@@ -1756,7 +1756,7 @@ describe('authorizeTreasuryBuy', () => {
     const requests = stubTreasury()
 
     expect(
-      await theSale().authorizeTreasuryBuy({
+      await theSale().authorize({
         prepared: { ...purchase, expirationLedger: purchase.expirationLedger + 1 },
         signatures: signedBy(purchase.entryHash, [FIRST, SECOND]),
       }),
@@ -1777,7 +1777,7 @@ describe('authorizeTreasuryBuy', () => {
 
     for (const other of [closing.data, ownRefund, tokenizerRefund]) {
       expect(
-        await theSale().authorizeTreasuryBuy({
+        await theSale().authorize({
           prepared: { ...other, amount: AMOUNT },
           signatures: signedBy(other.entryHash, [FIRST, SECOND]),
         }),
@@ -1796,7 +1796,7 @@ describe('authorizeTreasuryBuy', () => {
     stubTreasury(simulated([], EXPIRATION_LEDGER))
 
     expect(
-      await theSale().authorizeTreasuryBuy({ prepared: purchase, signatures: signedBy(purchase.entryHash, [FIRST, SECOND]) }),
+      await theSale().authorize({ prepared: purchase, signatures: signedBy(purchase.entryHash, [FIRST, SECOND]) }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.ENTRY_EXPIRED } })
   })
 
@@ -1805,7 +1805,7 @@ describe('authorizeTreasuryBuy', () => {
     stubTreasury({ latestLedger: LATEST_LEDGER, error: 'HostError: Error(Contract, #6207)', events: [] })
 
     expect(
-      await theSale().authorizeTreasuryBuy({ prepared: purchase, signatures: signedBy(purchase.entryHash, [FIRST, SECOND]) }),
+      await theSale().authorize({ prepared: purchase, signatures: signedBy(purchase.entryHash, [FIRST, SECOND]) }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.EXCEEDS_SUPPLY } })
   })
 })
