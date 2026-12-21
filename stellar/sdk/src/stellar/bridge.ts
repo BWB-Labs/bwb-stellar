@@ -20,7 +20,7 @@ import {
   type PreparedSend,
   type TokenAmount,
 } from '../bridge.js'
-import { CCTP_DOMAIN, IRIS_HOST, readAttestation } from '../cctp.js'
+import { CCTP_DOMAIN, IRIS_HOST, readAttestation, requestAttestationAgain } from '../cctp.js'
 import { CHAIN_ID, type ChainId } from '../chains.js'
 import { refuse, succeed, type Result, type ResultError } from '../result.js'
 import {
@@ -62,6 +62,7 @@ const NO_DESTINATION_CALLER = new Uint8Array(32)
 const CONTRACT_REFUSALS: Record<string, BridgeRefusalCode> = {
   13: BRIDGE_REFUSAL.TRUSTLINE_MISSING,
   6908: BRIDGE_REFUSAL.ALREADY_DELIVERED,
+  7117: BRIDGE_REFUSAL.ATTESTATION_EXPIRED,
 }
 
 type Movement = { name: 'transfer'; from: string; to: string; units: bigint } | { name: 'mint'; to: string; units: bigint }
@@ -308,6 +309,13 @@ export function stellarBridge(chainId: StellarChainId, rpc: StellarRpc): Bridge 
       return (
         onThisChain(source) ??
         readAttestation({ host: iris, sourceDomain: CCTP_DOMAIN.STELLAR, transactionHash: source.transactionHash })
+      )
+    },
+
+    async requestAttestationAgain(source) {
+      return (
+        onThisChain(source) ??
+        requestAttestationAgain({ host: iris, sourceDomain: CCTP_DOMAIN.STELLAR, transactionHash: source.transactionHash })
       )
     },
 

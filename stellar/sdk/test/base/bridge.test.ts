@@ -1,7 +1,20 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { createPublicClient, decodeAbiParameters, decodeFunctionData, encodeAbiParameters, encodeFunctionData, http, isHex, parseAbi, type Hex } from 'viem'
+import {
+  concat,
+  createPublicClient,
+  decodeAbiParameters,
+  decodeFunctionData,
+  encodeAbiParameters,
+  encodeFunctionData,
+  http,
+  isHex,
+  numberToHex,
+  parseAbi,
+  sliceHex,
+  type Hex,
+} from 'viem'
 import { baseSepolia } from 'viem/chains'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -57,17 +70,19 @@ const RECEIPTS: Record<string, unknown> = {
 }
 const FAST_MESSAGES = fixture('fast-burn-messages.json')
 const STELLAR_MESSAGE = fixture('stellar-burn-messages.json').messages[0]
+const EXPIRATION_BLOCK = 6_150_603n
 
 const FEES = fixture('fees.json')
 const FAST_ALLOWANCE = fixture('fast-allowance.json')
 
-type Circle = { allowance?: number; fees?: unknown; messages?: { status: number; body?: unknown } }
+type Circle = { allowance?: number; fees?: unknown; messages?: { status: number; body?: unknown }; reattest?: number }
 
 function stubChains({
   circle = {},
   usedNonce = 0n,
-}: { circle?: Circle; usedNonce?: bigint } = {}): Array<string> {
-  const { allowance = FAST_ALLOWANCE.allowance, fees = FEES, messages = { status: 200, body: FAST_MESSAGES } } = circle
+  blockNumber = 0n,
+}: { circle?: Circle; usedNonce?: bigint; blockNumber?: bigint } = {}): Array<string> {
+  const { allowance = FAST_ALLOWANCE.allowance, fees = FEES, messages = { status: 200, body: FAST_MESSAGES }, reattest = 200 } = circle
   const asked: Array<string> = []
   vi.stubGlobal(
     'fetch',
@@ -80,7 +95,9 @@ function stubChains({
           const result =
             method === 'eth_getTransactionReceipt'
               ? (RECEIPTS[String(params[0])] ?? null)
-              : encodeAbiParameters([{ type: 'uint256' }], [usedNonce])
+              : method === 'eth_blockNumber'
+                ? numberToHex(blockNumber)
+                : encodeAbiParameters([{ type: 'uint256' }], [usedNonce])
           return { jsonrpc: '2.0', id, result }
         }
         return Response.json(Array.isArray(requests) ? requests.map(answer) : answer(requests))
@@ -92,11 +109,16 @@ function stubChains({
       if (url.pathname === '/v2/burn/USDC/fees/6/27') {
         return Response.json(fees)
       }
+      if (url.pathname.startsWith('/v2/reattest/')) {
+        return new Response(null, { status: reattest })
+      }
       return messages.body === undefined ? new Response(null, { status: messages.status }) : Response.json(messages.body, { status: messages.status })
     }),
   )
   return asked
 }
+
+const EXPIRING_MESSAGE = concat([sliceHex(hex(STELLAR_MESSAGE.message), 0, 344), numberToHex(EXPIRATION_BLOCK, { size: 32 })])
 
 function bridge() {
   return baseBridge({ chainId: CHAIN_ID.BASE_TESTNET, client: createPublicClient({ chain: baseSepolia, transport: http(RPC_URL) }) })
@@ -383,9 +405,37 @@ describe('attestation', () => {
   })
 })
 
+describe('requestAttestationAgain', () => {
+  it('asks Circle to attest a Fast burn again', async () => {
+    const asked = stubChains()
+
+    expect(await bridge().requestAttestationAgain({ chainId: CHAIN_ID.BASE_TESTNET, transactionHash: FAST_BURN })).toMatchObject({ success: true })
+    expect(asked).toEqual(['/v2/messages/6', `/v2/reattest/${FAST_MESSAGES.messages[0].eventNonce}`])
+  })
+
+  it('refuses when Circle refuses the request', async () => {
+    stubChains({ circle: { reattest: 400 } })
+
+    expect(await bridge().requestAttestationAgain({ chainId: CHAIN_ID.BASE_TESTNET, transactionHash: FAST_BURN })).toMatchObject({
+      success: false,
+      error: { code: BRIDGE_REFUSAL.PROVIDER_REFUSED },
+    })
+  })
+
+  it('refuses a burn made on another chain, and asks Circle nothing', async () => {
+    const asked = stubChains()
+
+    expect(await bridge().requestAttestationAgain({ chainId: CHAIN_ID.STELLAR_TESTNET, transactionHash: FAST_BURN })).toMatchObject({
+      success: false,
+      error: { code: BRIDGE_REFUSAL.CHAIN_MISMATCH },
+    })
+    expect(asked).toEqual([])
+  })
+})
+
 describe('receive', () => {
-  it('prepares receiveMessage on the message transmitter for a burn from Stellar', async () => {
-    stubChains()
+  it('prepares receiveMessage on the message transmitter for a burn from Stellar, which never expires, without reading the height', async () => {
+    const asked = stubChains()
 
     const delivery = await bridge().receive({ message: STELLAR_MESSAGE.message, attestation: STELLAR_MESSAGE.attestation })
 
@@ -393,6 +443,34 @@ describe('receive', () => {
     const [[call]] = decodeAbiParameters(EXECUTIONS, hex(delivery.data.payload))
     expect(call?.target).toBe('0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275')
     expect(decodeFunctionData({ abi: ABI, data: call?.callData ?? '0x' }).args).toEqual([STELLAR_MESSAGE.message, STELLAR_MESSAGE.attestation])
+    expect(asked).toEqual(['eth_call'])
+  })
+
+  it.each([
+    ['the block it expires at', EXPIRATION_BLOCK],
+    ['a later block', EXPIRATION_BLOCK + 1n],
+  ])('refuses a message as expired once Base has reached %s', async (_, blockNumber) => {
+    stubChains({ blockNumber })
+
+    expect(await bridge().receive({ message: EXPIRING_MESSAGE, attestation: STELLAR_MESSAGE.attestation })).toMatchObject({
+      success: false,
+      error: { code: BRIDGE_REFUSAL.ATTESTATION_EXPIRED },
+    })
+  })
+
+  it('prepares a message that expires at a later block than Base has reached', async () => {
+    stubChains({ blockNumber: EXPIRATION_BLOCK - 1n })
+
+    expect(await bridge().receive({ message: EXPIRING_MESSAGE, attestation: STELLAR_MESSAGE.attestation })).toMatchObject({ success: true })
+  })
+
+  it('reports an expired message whose nonce Base already used as already delivered', async () => {
+    stubChains({ usedNonce: 1n, blockNumber: EXPIRATION_BLOCK + 1n })
+
+    expect(await bridge().receive({ message: EXPIRING_MESSAGE, attestation: STELLAR_MESSAGE.attestation })).toMatchObject({
+      success: false,
+      error: { code: BRIDGE_REFUSAL.ALREADY_DELIVERED },
+    })
   })
 
   it('reports a message whose nonce Base already used as already delivered', async () => {
