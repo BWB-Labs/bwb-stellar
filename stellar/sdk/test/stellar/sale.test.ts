@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import {
   Address,
+  type Asset,
   buildAuthorizationEntryPreimage,
   hash,
   Keypair,
@@ -21,17 +22,18 @@ import {
   createBwbSdk,
   SALE_REFUSAL,
   SALE_STATE,
+  UNPAYABLE_REASON,
   type PreparedPurchase,
   type PreparedRefund,
   type Sale,
   type SaleRefusalCode,
   type StellarChainId,
 } from '../../src/index.js'
-import { connect, NETWORK, type Network } from '../../src/stellar/network.js'
+import { connect, NETWORK, usdcOf, type Network } from '../../src/stellar/network.js'
 import { createRelay } from '../../src/stellar/relay.js'
 import { keypairSigner, toHex } from '../../src/stellar/signing.js'
 import { scv } from '../../src/stellar/soroban.js'
-import { accountEntry, RPC_URL, stubChain, stubJsonRpc } from './support/chain.js'
+import { accountEntry, rpcError, RPC_URL, stubChain, stubJsonRpc } from './support/chain.js'
 import { contractCall, entryFor, LATEST_LEDGER, signatureOver, signatureOverEntry, simulatedWith } from './support/soroban.js'
 
 const RECEIPT_BUYER = 'GBW4N3ZYILVVU3R7B4ONAEMZS7PN6FTGD4OIY2ROPTK4CKHAHPU6JEJM'
@@ -1807,5 +1809,443 @@ describe('authorize by a treasury’s officers', () => {
     expect(
       await theSale().authorize({ prepared: purchase, signatures: signedBy(purchase.entryHash, [FIRST, SECOND]) }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.EXCEEDS_SUPPLY } })
+  })
+})
+
+function cancelEntry({ caller = TREASURY, signer = TREASURY }: { caller?: string; signer?: string } = {}) {
+  return entryFor(contractCall(SALE, 'cancel', [scv.address(caller)]), [], signer)
+}
+
+async function preparedCancel() {
+  stubCloseChain(simulated([cancelEntry()]))
+  const cancelling = await theSale().cancel({ treasury: TREASURY, validUntil: VALID_UNTIL })
+  if (!cancelling.success) throw new Error(cancelling.message)
+  return cancelling.data
+}
+
+describe('cancel', () => {
+  it('returns the one entry the treasury’s officers sign to fail the sale, valid until the moment the caller names', async () => {
+    const cancelling = await preparedCancel()
+
+    const entry = xdr.SorobanAuthorizationEntry.fromXDR(cancelling.entry, 'base64')
+    const expectedHash = hash(buildAuthorizationEntryPreimage(entry, EXPIRATION_LEDGER, Networks.TESTNET).toXDR())
+    expect(cancelling).toEqual({
+      chainId: CHAIN_ID.STELLAR_TESTNET,
+      treasury: TREASURY,
+      entry: cancelEntry().toXDR('base64'),
+      entryHash: toHex(expectedHash),
+      expirationLedger: EXPIRATION_LEDGER,
+    })
+  })
+
+  it.each([
+    ['fails the sale for another caller', cancelEntry({ caller: Keypair.random().publicKey() })],
+    ['another address would sign', cancelEntry({ signer: Keypair.random().publicKey() })],
+    ['closes the sale', closeEntry()],
+  ])('refuses an entry that %s', async (_, entry) => {
+    stubCloseChain(simulated([entry]))
+
+    expect(await theSale().cancel({ treasury: TREASURY, validUntil: VALID_UNTIL })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION },
+    })
+  })
+
+  it('refuses a treasury that is not an account address, without asking the chain', async () => {
+    const requests = stubCloseChain(simulated([cancelEntry()]))
+
+    expect(await theSale().cancel({ treasury: SALE, validUntil: VALID_UNTIL })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.INVALID_TREASURY },
+    })
+    expect(requests).toEqual([])
+  })
+
+  it.each([
+    [6225, SALE_REFUSAL.SALE_DECIDED],
+    [6222, SALE_REFUSAL.CONTRACT_REFUSED],
+  ])('names contract error %i as %s', async (contractError, code) => {
+    stubCloseChain({ latestLedger: LATEST_LEDGER, error: `HostError: Error(Contract, #${contractError})`, events: [] })
+
+    expect(await theSale().cancel({ treasury: TREASURY, validUntil: VALID_UNTIL })).toMatchObject({ success: false, error: { code } })
+  })
+
+  it('refuses a moment the chain has already passed', async () => {
+    stubCloseChain(simulated([cancelEntry()]))
+
+    expect(await theSale().cancel({ treasury: TREASURY, validUntil: LATEST_CLOSE_TIME * 1_000 })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.VALID_UNTIL_PASSED },
+    })
+  })
+})
+
+describe('authorizeCancel', () => {
+  it('signs the entry with the officers’ signatures in raw public key order and relays the call as prepared', async () => {
+    const cancelling = await preparedCancel()
+    const requests = stubTreasury()
+
+    const authorized = await theSale().authorizeCancel({ prepared: cancelling, signatures: signedBy(cancelling.entryHash, OFFICERS) })
+
+    if (!authorized.success) throw new Error(authorized.message)
+    const [entry] = simulatedEntries(requests.find(({ method }) => method === 'simulateTransaction')?.params)
+    if (entry?.credentials.type !== 'sorobanCredentialsAddressV2') throw new Error('No address entry simulated')
+    const signers: Array<{ public_key: Uint8Array }> = scValToNative(entry.credentials.addressV2.signature)
+    expect(signers.map(({ public_key }) => toHex(public_key))).toEqual([THIRD, FIRST, SECOND].map((key) => toHex(key.rawPublicKey())))
+    expect(relayedCall(authorized.data.invocation)).toEqual({ method: 'cancel', args: [TREASURY] })
+  })
+
+  it('refuses fewer officers than the treasury’s threshold, without simulating', async () => {
+    const cancelling = await preparedCancel()
+    const requests = stubTreasury()
+
+    expect(
+      await theSale().authorizeCancel({ prepared: cancelling, signatures: signedBy(cancelling.entryHash, [FIRST]) }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.BELOW_THRESHOLD } })
+    expect(requests.map(({ method }) => method)).not.toContain('simulateTransaction')
+  })
+
+  it('refuses a signature by someone who is not an officer', async () => {
+    const cancelling = await preparedCancel()
+    stubTreasury()
+
+    expect(
+      await theSale().authorizeCancel({
+        prepared: cancelling,
+        signatures: signedBy(cancelling.entryHash, [FIRST, SECOND, Keypair.random()]),
+      }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.SIGNATURE_MISMATCH } })
+  })
+
+  it('takes no close for a cancellation, nor a cancellation for a close, a refund or a purchase', async () => {
+    const cancelling = await preparedCancel()
+    const requests = stubTreasury()
+    const signatures = signedBy(cancelling.entryHash, [FIRST, SECOND])
+    const refusal = { success: false, error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION } }
+
+    expect(
+      await theSale().authorizeCancel({ prepared: { ...cancelling, entry: closeEntry().toXDR('base64') }, signatures }),
+    ).toMatchObject(refusal)
+    expect(await theSale().authorizeClose({ prepared: cancelling, signatures })).toMatchObject(refusal)
+    expect(await theSale().authorizeRefund({ prepared: cancelling, signatures })).toMatchObject(refusal)
+    expect(await theSale().authorize({ prepared: { ...cancelling, amount: AMOUNT }, signatures })).toMatchObject(refusal)
+    expect(requests).toEqual([])
+  })
+
+  it('names the contract’s refusal when the sale was decided while the officers signed', async () => {
+    const cancelling = await preparedCancel()
+    stubTreasury({ latestLedger: LATEST_LEDGER, error: 'HostError: Error(Contract, #6225)', events: [] })
+
+    expect(
+      await theSale().authorizeCancel({ prepared: cancelling, signatures: signedBy(cancelling.entryHash, [FIRST, SECOND]) }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.SALE_DECIDED } })
+  })
+})
+
+const PAYMENT = usdcOf(NETWORK.TESTNET)
+const PAYMENT_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5'
+const TRUSTLINE_LIMIT = 1_000_000_000n
+const AUTHORIZED = 1
+const FROZEN = 0
+const FROZEN_KEEPING_OFFERS = 2
+
+type HeldTrustline = { flags?: number; balance?: bigint; limit?: bigint; buying?: bigint }
+
+function trustlineEntry(
+  buyer: string,
+  { flags = AUTHORIZED, balance = 0n, limit = TRUSTLINE_LIMIT, buying }: HeldTrustline,
+  asset: Asset = PAYMENT.asset,
+) {
+  const accountId = Keypair.fromPublicKey(buyer).xdrPublicKey()
+  const trustline = asset.toTrustLineXDRObject()
+  return {
+    key: xdr.LedgerKey.trustline(new xdr.LedgerKeyTrustLine({ accountId, asset: trustline })).toXDR('base64'),
+    xdr: xdr.LedgerEntryData.trustline(
+      new xdr.TrustLineEntry({
+        accountId,
+        asset: trustline,
+        balance,
+        limit,
+        flags,
+        ext:
+          buying === undefined
+            ? xdr.TrustLineEntryExt.v0()
+            : xdr.TrustLineEntryExt.v1(
+                new xdr.TrustLineEntryV1({
+                  liabilities: new xdr.Liabilities({ buying, selling: 0n }),
+                  ext: xdr.TrustLineEntryV1Ext.v0(),
+                }),
+              ),
+      }),
+    ).toXDR('base64'),
+    lastModifiedLedgerSeq: 1,
+  }
+}
+
+type Holding = { purchases: number; trustline?: HeldTrustline | null }
+
+const PAID = 500_000_000n
+
+function refusedWith(contractError: number) {
+  return { latestLedger: LATEST_LEDGER, error: `HostError: Error(Contract, #${contractError})`, events: [] }
+}
+
+function stubHoldings(
+  holdings: Record<string, Holding>,
+  {
+    paymentAsset = PAYMENT.contract,
+    name = scv.string(`USDC:${PAYMENT_ISSUER}`),
+    refund = () => simulated([]),
+  }: { paymentAsset?: string; name?: xdr.ScVal; refund?: (buyers: Array<string>) => Record<string, unknown> } = {},
+) {
+  const answers: Record<string, (args: Array<xdr.ScVal>) => xdr.ScVal> = {
+    contracts: () => scv.struct({ payment_asset: scv.address(paymentAsset) }),
+    name: () => name,
+    reservation: ([investor]) => {
+      const holding = holdings[String(scValToNative(investor))]
+      return holding === undefined
+        ? xdr.ScVal.scvVoid()
+        : reservationOf(Array.from({ length: holding.purchases }, (_, receipt) => [receipt, purchaseAt(1n, 1_793_000_000n)]))
+    },
+  }
+  return stubJsonRpc(({ method, params }) => {
+    if (method === 'getNetwork') return { passphrase: Networks.TESTNET, protocolVersion: 23 }
+    if (method === 'getLedgerEntries') {
+      const keys = typeof params === 'object' && params !== null && 'keys' in params && Array.isArray(params.keys) ? params.keys : []
+      if (keys.length > 200) return rpcError(-32602, `key count (${keys.length}) exceeds maximum supported (200)`)
+      const entries = Object.entries(holdings)
+        .flatMap(([buyer, { trustline = {} }]) => (trustline === null ? [] : [trustlineEntry(buyer, trustline)]))
+        .filter(({ key }) => keys.includes(key))
+      return { entries: entries.reverse(), latestLedger: LATEST_LEDGER }
+    }
+    const { method: called, args } = simulatedMethod(params)
+    if (called === 'refund') return refund(scValToNative(args[0]))
+    return simulatedWith(answers[called]?.(args) ?? xdr.ScVal.scvVoid())
+  })
+}
+
+const holders = (count: number) => Array.from({ length: count }, () => Keypair.random().publicKey())
+
+async function refunding(buyers: Array<string>) {
+  const refund = await theSale().failedSaleRefund({ buyers })
+  if (!refund.success) throw new Error(refund.message)
+  return { ...refund.data, paid: refund.data.batches.map((batch) => batch.buyers) }
+}
+
+describe('failedSaleRefund', () => {
+  it('returns the refund of the buyers who still hold investments, each once, for anyone to relay', async () => {
+    const [first, second, refundedAlready] = holders(3)
+    stubHoldings({ [first]: { purchases: 1 }, [second]: { purchases: 3 } })
+
+    const { batches, unpayable } = await refunding([second, refundedAlready, first, second])
+
+    expect(batches).toEqual([
+      { chainId: CHAIN_ID.STELLAR_TESTNET, buyers: [second, first], invocation: expect.any(String) },
+    ])
+    expect(batches.map(({ invocation }) => relayedCall(invocation))).toEqual([{ method: 'refund', args: [[second, first]] }])
+    expect(unpayable).toEqual([])
+  })
+
+  it.each([
+    ['16 buyers with one investment each', Array(16).fill(1), [16]],
+    ['a 17th buyer in the next batch', Array(17).fill(1), [16, 1]],
+    ['two buyers at 20 investments and one at 2, the heaviest batch the contract takes', [20, 20, 2], [3]],
+    ['a buyer who would pass 48 event units in the next batch', [20, 20, 3], [2, 1]],
+    ['three buyers at 20 investments, two to a batch', [20, 20, 20], [2, 1]],
+  ])('puts %s', async (_, investments, sizes) => {
+    const buyers = holders(investments.length)
+    stubHoldings(Object.fromEntries(buyers.map((buyer, position) => [buyer, { purchases: investments[position] }])))
+
+    const { paid } = await refunding(buyers)
+
+    expect(paid.map((batch) => batch.length)).toEqual(sizes)
+    expect(paid.flat()).toEqual(buyers)
+  })
+
+  it('refuses a sale that has not failed, even when nobody is left to refund', async () => {
+    stubHoldings({}, { refund: () => refusedWith(6203) })
+
+    expect(await theSale().failedSaleRefund({ buyers: holders(1) })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.SALE_NOT_FAILED },
+    })
+  })
+
+  it('refuses when a batch would fail, with the contract’s reason', async () => {
+    const [buyer] = holders(1)
+    stubHoldings({ [buyer]: { purchases: 1 } }, { refund: (buyers) => (buyers.length === 0 ? simulated([]) : refusedWith(11)) })
+
+    expect(await theSale().failedSaleRefund({ buyers: [buyer] })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.BALANCE_FROZEN },
+    })
+  })
+
+  it.each([
+    ['has no trustline', null, UNPAYABLE_REASON.TRUSTLINE_MISSING],
+    ['is frozen', { flags: FROZEN }, UNPAYABLE_REASON.BALANCE_FROZEN],
+    ['is frozen but keeps its open offers', { flags: FROZEN_KEEPING_OFFERS }, UNPAYABLE_REASON.BALANCE_FROZEN],
+    ['has no room under its limit', { balance: TRUSTLINE_LIMIT - PAID + 1n }, UNPAYABLE_REASON.TRUSTLINE_LIMIT_EXCEEDED],
+    ['has its room taken by open offers', { balance: TRUSTLINE_LIMIT - PAID, buying: 1n }, UNPAYABLE_REASON.TRUSTLINE_LIMIT_EXCEEDED],
+  ])('sets aside a buyer whose account %s, and still pays the others', async (_, trustline, reason) => {
+    const [paidFirst, blocked, paidNext] = holders(3)
+    stubHoldings({ [paidFirst]: { purchases: 1 }, [blocked]: { purchases: 1, trustline }, [paidNext]: { purchases: 1 } })
+
+    expect(await refunding([paidFirst, blocked, paidNext])).toMatchObject({
+      paid: [[paidFirst, paidNext]],
+      unpayable: [{ buyer: blocked, reason }],
+    })
+  })
+
+  it('pays the asset’s own issuer, who needs no trustline', async () => {
+    stubHoldings({ [PAYMENT_ISSUER]: { purchases: 1, trustline: null } })
+
+    expect(await refunding([PAYMENT_ISSUER])).toMatchObject({ paid: [[PAYMENT_ISSUER]], unpayable: [] })
+  })
+
+  it('pays a buyer whose refund fills their trustline exactly', async () => {
+    const [buyer] = holders(1)
+    stubHoldings({ [buyer]: { purchases: 1, trustline: { balance: TRUSTLINE_LIMIT - PAID } } })
+
+    expect(await refunding([buyer])).toMatchObject({ paid: [[buyer]], unpayable: [] })
+  })
+
+  it('leaves out who was refunded, and pays who was blocked, when asked again', async () => {
+    const [refundedFirst, blocked] = holders(2)
+    stubHoldings({ [refundedFirst]: { purchases: 2 }, [blocked]: { purchases: 1, trustline: null } })
+    const first = await refunding([refundedFirst, blocked])
+    stubHoldings({ [blocked]: { purchases: 1 } })
+
+    expect(first.paid).toEqual([[refundedFirst]])
+    expect(await refunding([refundedFirst, blocked])).toMatchObject({ paid: [[blocked]], unpayable: [] })
+  })
+
+  it('has nothing to relay when nobody holds an investment any more', async () => {
+    stubHoldings({})
+
+    expect(await refunding(holders(2))).toMatchObject({ batches: [], unpayable: [] })
+  })
+
+  it('refunds more buyers than one read of the ledger takes', async () => {
+    const buyers = holders(201)
+    stubHoldings(Object.fromEntries(buyers.map((buyer) => [buyer, { purchases: 1 }])))
+
+    const { paid, unpayable } = await refunding(buyers)
+
+    expect(paid.flat()).toEqual(buyers)
+    expect(unpayable).toEqual([])
+  })
+
+  it('refuses a buyer that is not an account address, without asking the chain', async () => {
+    const requests = stubHoldings({})
+
+    expect(await theSale().failedSaleRefund({ buyers: [BUYER.publicKey(), SALE] })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.INVALID_BUYER },
+    })
+    expect(requests).toEqual([])
+  })
+
+  it.each([
+    ['a token that is not an issued asset', { name: scv.string('Demo token') }],
+    ['a token that takes the name of an issued asset', { paymentAsset: USDC }],
+    ['a token whose name only looks like an issued asset', { name: scv.string('USDC:nobody') }],
+  ])('refuses a sale paid in %s, since who can receive it cannot be read', async (_, payment) => {
+    const [buyer] = holders(1)
+    stubHoldings({ [buyer]: { purchases: 1 } }, payment)
+
+    expect(await theSale().failedSaleRefund({ buyers: [buyer] })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.UNEXPECTED_RESPONSE },
+    })
+  })
+
+  it('says the response was unexpected when a buyer’s investments do not read like a sale’s', async () => {
+    stubViews({ refund: xdr.ScVal.scvVoid(), reservation: scv.struct({ schema: scv.u32(1) }) })
+
+    expect(await theSale().failedSaleRefund({ buyers: holders(1) })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.UNEXPECTED_RESPONSE },
+    })
+  })
+
+  it('says the chain is unavailable, not that trustlines are missing, when they cannot be read', async () => {
+    const [buyer] = holders(1)
+    stubHoldings({ [buyer]: { purchases: 1 } })
+    const answer = globalThis.fetch
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) =>
+      String(init.body).includes('getLedgerEntries') ? Promise.reject(new Error('offline')) : answer(url, init),
+    )
+
+    expect(await theSale().failedSaleRefund({ buyers: [buyer] })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.CHAIN_UNAVAILABLE },
+    })
+  })
+})
+
+describe('refundReceipt for the buyers of a failed sale', () => {
+  const failedRefund = (investor: string, receipts?: Array<number>) => refunded({ reason: 'failed', investor, receipts })
+  const skippedRestore = (investor: string, receipts: Array<number>) =>
+    saleEvent(SALE, 'restore_skipped', investor, scv.struct({ receipts: scv.vec(receipts.map(scv.u32)) }))
+
+  it('reads one row for each buyer the batch refunded, with the receipts whose allocation was not restored', () => {
+    const [first, second] = holders(2)
+    const transaction = settledWith([failedRefund(first, [4, 9]), skippedRestore(second, [2]), failedRefund(second, [2])])
+
+    expect(theSale().refundReceipt({ buyers: [first, second], transaction })).toMatchObject({
+      success: true,
+      data: [
+        { buyer: first, quotas: 5n, paid: 500_000_000n, receipts: [4, 9], chargedReceipts: [] },
+        { buyer: second, quotas: 5n, paid: 500_000_000n, receipts: [2], chargedReceipts: [2] },
+      ],
+    })
+  })
+
+  it('answers a list, as its type says, when a settled refund names both a buyer and the buyers', () => {
+    const [buyer] = holders(1)
+    const settled = { buyer, buyers: [buyer], transaction: settledWith([failedRefund(buyer, [4])]) }
+
+    const receipts = theSale().refundReceipt(settled)
+
+    if (!receipts.success) throw new Error(receipts.message)
+    expect(receipts.data.map((row) => row.buyer)).toEqual([buyer])
+  })
+
+  it('names no receipts for a sale whose event carries no list', () => {
+    const [buyer] = holders(1)
+
+    expect(theSale().refundReceipt({ buyers: [buyer], transaction: settledWith([failedRefund(buyer)]) })).toMatchObject({
+      success: true,
+      data: [{ buyer, paid: 500_000_000n, receipts: [] }],
+    })
+  })
+
+  it('reads a buyer named twice once, and leaves out a buyer the batch did not refund', () => {
+    const [paid, unpaid] = holders(2)
+
+    expect(
+      theSale().refundReceipt({ buyers: [paid, unpaid, paid], transaction: settledWith([failedRefund(paid, [4])]) }),
+    ).toMatchObject({ success: true, data: [{ buyer: paid }] })
+  })
+
+  it.each([
+    ['a cooling-off refund', refunded({ receipts: [4] })],
+    ['a tokenizer refund', refunded({ reason: 'owner', receipts: [4] })],
+    ['a refund another contract emitted', refunded({ reason: 'failed', contract: USDC })],
+  ])('reads no rows from %s', (_, event) => {
+    expect(theSale().refundReceipt({ buyers: [BUYER.publicKey()], transaction: settledWith([event]) })).toMatchObject({
+      success: true,
+      data: [],
+    })
+  })
+
+  it('says so when the transaction cannot be read, rather than reporting no refunds', () => {
+    expect(
+      theSale().refundReceipt({
+        buyers: [BUYER.publicKey()],
+        transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: 'bm90IHhkcg==' },
+      }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNREADABLE_TRANSACTION } })
   })
 })

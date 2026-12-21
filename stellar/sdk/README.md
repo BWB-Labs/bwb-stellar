@@ -90,23 +90,24 @@ The entry covers what an investor's does, the purchase and its USDC transfer, wi
 | `allocationExceeded` | The purchase exceeds the investor's allocation this period |
 | `tooManyReceipts` | The investor holds the most live receipts this sale allows |
 | `saleNotActive` | The sale is not open for buying, so it cannot be closed either |
-| `belowMinimum` | The sale has not sold its minimum, so it cannot close; cancel it instead |
+| `belowMinimum` | The sale has not sold its minimum, so it cannot close; fail it with `cancel` instead |
 | `notWholeQuotas` | The amount is not an exact multiple of the price |
 | `exceedsSupply` | Fewer quotas are left than the amount buys |
 | `tooManyPurchases` | The investor holds the most live purchases this offering allows |
 | `insufficientBalance` | The buyer holds too little of the payment asset |
 | `balanceFrozen` | The asset's issuer froze the balance |
 | `trustlineMissing` | The buyer has no trustline for the payment asset |
-| `entryExpired` | The signed entry reached its expiration ledger; prepare the purchase, close or refund again |
-| `validUntilPassed` | The `validUntil` of a close, or of a treasury's purchase or refund, has already passed on chain |
-| `validUntilTooLate` | The `validUntil` of a close, or of a treasury's purchase or refund, is later than the network lets an entry live |
+| `entryExpired` | The signed entry reached its expiration ledger; prepare the call again |
+| `validUntilPassed` | The `validUntil` of a treasury's call has already passed on chain |
+| `validUntilTooLate` | The `validUntil` of a treasury's call is later than the network lets an entry live |
 | `signatureMismatch` | A signature is not over this entry as prepared, or not by the buyer or a signer of the treasury |
-| `belowThreshold` | Fewer officers signed the purchase, close or refund than the treasury's threshold |
-| `unexpectedAuthorization` | The simulation asked for something other than one entry covering this purchase, close or refund, or a prepared one no longer holds it |
+| `belowThreshold` | Fewer officers signed than the treasury's threshold |
+| `unexpectedAuthorization` | The simulation asked for something other than one entry covering the call, or a prepared call no longer holds it |
 | `purchaseNotFound` | The settled transaction holds no purchase by this buyer in this sale |
 | `coolingOffClosed` | No investment of the buyer is still inside its cooling-off window |
 | `nothingReserved` | The buyer holds no investment in this sale |
-| `saleDecided` | The sale is decided, Successful or Failed, or not yet activated, so nothing can be undone, by the buyer or by the tokenizer; a failed sale refunds everyone through its own refund |
+| `saleDecided` | The sale is decided, Successful or Failed, or not yet activated, so it cannot be failed and no investment can be undone, by the buyer or by the tokenizer; a failed sale refunds everyone through [its own refund](#failed-sales) |
+| `saleNotFailed` | The sale has not failed, so its buyers cannot be refunded all at once |
 | `refundNotFound` | The settled transaction holds no refund of the kind asked for, cooling-off or tokenizer, to this buyer in this sale |
 | `invalidReceipts` | A tokenizer refund must name 1 to 20 receipt numbers, each once |
 | `unknownReceipt` | The buyer holds no investment under one of the receipts named, so nothing was refunded |
@@ -185,6 +186,51 @@ const refund = sale.tokenizerRefundReceipt({ buyer, transaction: { chainId: CHAI
 The entry covers `refund_purchases(buyer, receipts, treasury)` alone, with the receipts in the order given. `authorizeTokenizerRefund` refuses, without asking the chain, a prepared refund whose buyer, receipts or entry no longer agree with each other, then checks the signatures and `validUntil` as for a close. Only the sale's owner may refund: for any other treasury, preparing the refund is refused as `contractRefused`, so there is nothing to sign.
 
 `tokenizerRefundReceipt` reports the quotas and amount returned, the `receipts` undone and, as for a cooling-off refund, the `chargedReceipts` whose allocation the allowlist refused to restore. A tokenizer refund that leaves a Closing sale below its minimum puts it back to Active, which `read()` shows.
+
+## Failed sales
+
+The treasury that owns a sale may declare it failed while it is Active or Closing, whether or not it reached its minimum. Its officers co-sign one authorization entry, as for a close. From then on nobody can buy, and every buyer can be refunded.
+
+```ts
+const cancelling = await sale.cancel({ treasury, validUntil: approvalDeadline })
+if (!cancelling.success) return cancelling
+// Each officer signs cancelling.data.entryHash, within cancelling.data.expirationLedger.
+const authorized = await sale.authorizeCancel({ prepared: cancelling.data, signatures })
+if (!authorized.success) return authorized
+// Relay authorized.data.invocation; read() then reports the sale as failed.
+```
+
+The entry covers `cancel(treasury)` alone, and its signatures and `validUntil` are checked as for a close. A sale that is already failed or finalized is refused as `saleDecided`. Only the sale's owner may fail it: for any other treasury, preparing the cancellation is refused as `contractRefused`.
+
+Once the sale has failed, `failedSaleRefund` prepares the refund of every buyer named. Nobody signs it: the sale pays each buyer itself, and anyone may relay the calls.
+
+```ts
+const refund = await sale.failedSaleRefund({ buyers })
+if (!refund.success) return refund
+for (const { buyers, invocation } of refund.data.batches) {
+  // Relay invocation, then read who was paid from the settled transaction.
+  const receipts = sale.refundReceipt({ buyers, transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta } })
+}
+for (const { buyer, reason } of refund.data.unpayable) {
+  // Nothing was prepared for this buyer; call again once the reason is gone.
+}
+```
+
+One call to the contract refunds at most 16 buyers and 48 event units, 2 for each buyer and 1 for each investment they hold, so the buyers come back in `batches`, each simulated. Before the sale fails, the refund is refused as `saleNotFailed`.
+
+Call it again with the same buyers at any moment, for instance after a batch did not land. It reads from the chain what each buyer still holds, so those already refunded drop out. A batch relayed twice pays nobody twice.
+
+One buyer who cannot receive the payment asset fails their whole batch, so such buyers come back in `unpayable` instead. The SDK reads each buyer's trustline and applies the checks the asset's contract makes on a payment:
+
+| Reason | The buyer's trustline |
+|---|---|
+| `trustlineMissing` | Does not exist |
+| `balanceFrozen` | Lacks the issuer's full authorization (`AUTHORIZED_FLAG`), which includes one left only with `AUTHORIZED_TO_MAINTAIN_LIABILITIES_FLAG` |
+| `trustlineLimitExceeded` | Has no room for the refund under its limit, counting what its open offers may still buy |
+
+A freeze of the sale's own balance is no buyer's fault: it refuses the whole refund as `balanceFrozen`. A sale paid in a token that is not an issued Stellar asset is refused as `unexpectedResponse`.
+
+`refundReceipt` with the `buyers` of a batch in place of one `buyer` answers one row for each buyer that transaction refunded: what it answers for a [cooling-off refund](#cooling-off-refunds), and the `buyer`. A failed sale's refund is read with `buyers` even for one buyer: with `buyer`, only a cooling-off refund is found. A batch whose buyers had all been refunded already pays nobody and reads as an empty list, not as `refundNotFound`.
 
 ## Earning yield
 
