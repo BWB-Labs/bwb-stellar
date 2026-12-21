@@ -87,12 +87,16 @@ export type PreparedClose = {
   expirationLedger: number
 }
 
+export type PreparedCancel = PreparedEntry & { treasury: string }
+
 export type AuthorizedPurchase = {
   chainId: StellarChainId
   invocation: string
 }
 
 export type AuthorizedClose = AuthorizedPurchase
+
+export type AuthorizedCancel = AuthorizedPurchase
 
 export type PurchaseReceipt = {
   quotas: bigint
@@ -172,6 +176,8 @@ export type Sale = {
   authorize(signed: SignedPurchase | SignedTreasuryPurchase): Promise<Result<AuthorizedPurchase, SaleRefusal>>
   close(closing: { treasury: string; validUntil: number }): Promise<Result<PreparedClose, SaleRefusal>>
   authorizeClose(signed: { prepared: PreparedClose; signatures: Array<AddressSignature> }): Promise<Result<AuthorizedClose, SaleRefusal>>
+  cancel(cancelling: { treasury: string; validUntil: number }): Promise<Result<PreparedCancel, SaleRefusal>>
+  authorizeCancel(signed: { prepared: PreparedCancel; signatures: Array<AddressSignature> }): Promise<Result<AuthorizedCancel, SaleRefusal>>
   purchaseReceipt(settled: { buyer: string; transaction: SettledTransaction }): Result<PurchaseReceipt, SaleRefusal>
   read(): Promise<Result<SaleView, SaleRefusal>>
   investments(holder: { buyer: string }): Promise<Result<Array<Investment>, SaleRefusal>>

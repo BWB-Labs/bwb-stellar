@@ -1809,3 +1809,133 @@ describe('authorize by a treasury’s officers', () => {
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.EXCEEDS_SUPPLY } })
   })
 })
+
+function cancelEntry({ caller = TREASURY, signer = TREASURY }: { caller?: string; signer?: string } = {}) {
+  return entryFor(contractCall(SALE, 'cancel', [scv.address(caller)]), [], signer)
+}
+
+async function preparedCancel() {
+  stubCloseChain(simulated([cancelEntry()]))
+  const cancelling = await theSale().cancel({ treasury: TREASURY, validUntil: VALID_UNTIL })
+  if (!cancelling.success) throw new Error(cancelling.message)
+  return cancelling.data
+}
+
+describe('cancel', () => {
+  it('returns the one entry the treasury’s officers sign to fail the sale, valid until the moment the caller names', async () => {
+    const cancelling = await preparedCancel()
+
+    const entry = xdr.SorobanAuthorizationEntry.fromXDR(cancelling.entry, 'base64')
+    const expectedHash = hash(buildAuthorizationEntryPreimage(entry, EXPIRATION_LEDGER, Networks.TESTNET).toXDR())
+    expect(cancelling).toEqual({
+      chainId: CHAIN_ID.STELLAR_TESTNET,
+      treasury: TREASURY,
+      entry: cancelEntry().toXDR('base64'),
+      entryHash: toHex(expectedHash),
+      expirationLedger: EXPIRATION_LEDGER,
+    })
+  })
+
+  it.each([
+    ['fails the sale for another caller', cancelEntry({ caller: Keypair.random().publicKey() })],
+    ['another address would sign', cancelEntry({ signer: Keypair.random().publicKey() })],
+    ['closes the sale', closeEntry()],
+  ])('refuses an entry that %s', async (_, entry) => {
+    stubCloseChain(simulated([entry]))
+
+    expect(await theSale().cancel({ treasury: TREASURY, validUntil: VALID_UNTIL })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION },
+    })
+  })
+
+  it('refuses a treasury that is not an account address, without asking the chain', async () => {
+    const requests = stubCloseChain(simulated([cancelEntry()]))
+
+    expect(await theSale().cancel({ treasury: SALE, validUntil: VALID_UNTIL })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.INVALID_TREASURY },
+    })
+    expect(requests).toEqual([])
+  })
+
+  it.each([
+    [6225, SALE_REFUSAL.SALE_DECIDED],
+    [6222, SALE_REFUSAL.CONTRACT_REFUSED],
+  ])('names contract error %i as %s', async (contractError, code) => {
+    stubCloseChain({ latestLedger: LATEST_LEDGER, error: `HostError: Error(Contract, #${contractError})`, events: [] })
+
+    expect(await theSale().cancel({ treasury: TREASURY, validUntil: VALID_UNTIL })).toMatchObject({ success: false, error: { code } })
+  })
+
+  it('refuses a moment the chain has already passed', async () => {
+    stubCloseChain(simulated([cancelEntry()]))
+
+    expect(await theSale().cancel({ treasury: TREASURY, validUntil: LATEST_CLOSE_TIME * 1_000 })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.VALID_UNTIL_PASSED },
+    })
+  })
+})
+
+describe('authorizeCancel', () => {
+  it('signs the entry with the officers’ signatures in raw public key order and relays the call as prepared', async () => {
+    const cancelling = await preparedCancel()
+    const requests = stubTreasury()
+
+    const authorized = await theSale().authorizeCancel({ prepared: cancelling, signatures: signedBy(cancelling.entryHash, OFFICERS) })
+
+    if (!authorized.success) throw new Error(authorized.message)
+    const [entry] = simulatedEntries(requests.find(({ method }) => method === 'simulateTransaction')?.params)
+    if (entry?.credentials.type !== 'sorobanCredentialsAddressV2') throw new Error('No address entry simulated')
+    const signers: Array<{ public_key: Uint8Array }> = scValToNative(entry.credentials.addressV2.signature)
+    expect(signers.map(({ public_key }) => toHex(public_key))).toEqual([THIRD, FIRST, SECOND].map((key) => toHex(key.rawPublicKey())))
+    expect(relayedCall(authorized.data.invocation)).toEqual({ method: 'cancel', args: [TREASURY] })
+  })
+
+  it('refuses fewer officers than the treasury’s threshold, without simulating', async () => {
+    const cancelling = await preparedCancel()
+    const requests = stubTreasury()
+
+    expect(
+      await theSale().authorizeCancel({ prepared: cancelling, signatures: signedBy(cancelling.entryHash, [FIRST]) }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.BELOW_THRESHOLD } })
+    expect(requests.map(({ method }) => method)).not.toContain('simulateTransaction')
+  })
+
+  it('refuses a signature by someone who is not an officer', async () => {
+    const cancelling = await preparedCancel()
+    stubTreasury()
+
+    expect(
+      await theSale().authorizeCancel({
+        prepared: cancelling,
+        signatures: signedBy(cancelling.entryHash, [FIRST, SECOND, Keypair.random()]),
+      }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.SIGNATURE_MISMATCH } })
+  })
+
+  it('takes no close for a cancellation, nor a cancellation for a close, a refund or a purchase', async () => {
+    const cancelling = await preparedCancel()
+    const requests = stubTreasury()
+    const signatures = signedBy(cancelling.entryHash, [FIRST, SECOND])
+    const refusal = { success: false, error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION } }
+
+    expect(
+      await theSale().authorizeCancel({ prepared: { ...cancelling, entry: closeEntry().toXDR('base64') }, signatures }),
+    ).toMatchObject(refusal)
+    expect(await theSale().authorizeClose({ prepared: cancelling, signatures })).toMatchObject(refusal)
+    expect(await theSale().authorizeRefund({ prepared: cancelling, signatures })).toMatchObject(refusal)
+    expect(await theSale().authorize({ prepared: { ...cancelling, amount: AMOUNT }, signatures })).toMatchObject(refusal)
+    expect(requests).toEqual([])
+  })
+
+  it('names the contract’s refusal when the sale was decided while the officers signed', async () => {
+    const cancelling = await preparedCancel()
+    stubTreasury({ latestLedger: LATEST_LEDGER, error: 'HostError: Error(Contract, #6225)', events: [] })
+
+    expect(
+      await theSale().authorizeCancel({ prepared: cancelling, signatures: signedBy(cancelling.entryHash, [FIRST, SECOND]) }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.SALE_DECIDED } })
+  })
+})

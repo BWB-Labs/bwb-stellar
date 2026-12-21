@@ -368,6 +368,7 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
   }
 
   const closing = namingTreasury('close', 'Close authorized')
+  const cancelling = namingTreasury('cancel', 'Cancellation authorized')
   const refunding = namingTreasury('cooling_off_refund', 'Refund authorized')
 
   function coolingOffRefund(refund: TreasuryRefund): Promise<Result<PreparedTreasuryRefund, SaleRefusal>>
@@ -440,6 +441,10 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     close: ({ treasury, validUntil }) => preparedForOfficers({ treasury, validUntil }, closing),
 
     authorizeClose: ({ prepared, signatures }) => authorizedByOfficers({ ...prepared, signatures }, closing),
+
+    cancel: ({ treasury, validUntil }) => preparedForOfficers({ treasury, validUntil }, cancelling),
+
+    authorizeCancel: ({ prepared, signatures }) => authorizedByOfficers({ ...prepared, signatures }, cancelling),
 
     purchaseReceipt({ buyer, transaction }) {
       const events = eventsOf(transaction.resultMeta)
