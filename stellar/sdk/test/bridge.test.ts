@@ -101,14 +101,14 @@ describe('standingOf', () => {
   describe('once the source confirmed', () => {
     it.each([
       [ATTESTATION_STATUS.PENDING, [], { state: CONVERSION_STATE.IN_TRANSIT, waitingOn: WAITING_ON.ATTESTATION, attempts: 0 }],
-      [ATTESTATION_STATUS.EXPIRED, failures(2), { state: CONVERSION_STATE.IN_TRANSIT, waitingOn: WAITING_ON.ATTESTATION, attempts: 2 }],
+      [ATTESTATION_STATUS.PENDING, failures(2), { state: CONVERSION_STATE.IN_TRANSIT, waitingOn: WAITING_ON.ATTESTATION, attempts: 2 }],
       [ATTESTATION_STATUS.READY, [], { state: CONVERSION_STATE.IN_TRANSIT, waitingOn: WAITING_ON.DELIVERY, attempts: 0 }],
       [ATTESTATION_STATUS.READY, failures(DELIVERY_ATTEMPTS - 1), { state: CONVERSION_STATE.IN_TRANSIT, waitingOn: WAITING_ON.DELIVERY, attempts: 9 }],
       [ATTESTATION_STATUS.READY, failures(DELIVERY_ATTEMPTS), { state: CONVERSION_STATE.AWAITING_STAFF, attempts: 10 }],
       [ATTESTATION_STATUS.READY, failures(DELIVERY_ATTEMPTS + 3), { state: CONVERSION_STATE.AWAITING_STAFF, attempts: 13 }],
-      [ATTESTATION_STATUS.EXPIRED, failures(DELIVERY_ATTEMPTS), { state: CONVERSION_STATE.AWAITING_STAFF, attempts: 10 }],
+      [ATTESTATION_STATUS.PENDING, failures(DELIVERY_ATTEMPTS), { state: CONVERSION_STATE.AWAITING_STAFF, attempts: 10 }],
       [ATTESTATION_STATUS.READY, [DELIVERY_OUTCOME.DELIVERED], { state: CONVERSION_STATE.DELIVERED }],
-      [ATTESTATION_STATUS.EXPIRED, [DELIVERY_OUTCOME.DELIVERED], { state: CONVERSION_STATE.DELIVERED }],
+      [ATTESTATION_STATUS.PENDING, [DELIVERY_OUTCOME.DELIVERED], { state: CONVERSION_STATE.DELIVERED }],
     ] as const)('reads attestation %s after %j as %j', (attestation, deliveries, standing) => {
       expect(standingOf({ quoteExpiresAt: QUOTE_EXPIRES_AT, now: BEFORE_EXPIRY, source: confirmed([...deliveries], attestation) })).toEqual({
         ...standing,
