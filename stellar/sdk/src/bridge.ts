@@ -13,6 +13,7 @@ export const BRIDGE_REFUSAL = {
   PROVIDER_UNAVAILABLE: 'providerUnavailable',
   PROVIDER_REFUSED: 'providerRefused',
   ATTESTATION_NOT_EXPIRED: 'attestationNotExpired',
+  ATTESTATION_EXPIRED: 'attestationExpired',
   INVALID_HOLDER: 'invalidHolder',
   SIGNATURE_MISMATCH: 'signatureMismatch',
   UNEXPECTED_AUTHORIZATION: 'unexpectedAuthorization',
@@ -33,13 +34,12 @@ export type TokenAmount = { units: bigint; decimals: number }
 export const ATTESTATION_STATUS = {
   PENDING: 'pending',
   READY: 'ready',
-  EXPIRED: 'expired',
 } as const
 
 export type AttestationStatus = (typeof ATTESTATION_STATUS)[keyof typeof ATTESTATION_STATUS]
 
 export type Attestation =
-  | { status: typeof ATTESTATION_STATUS.PENDING | typeof ATTESTATION_STATUS.EXPIRED }
+  | { status: typeof ATTESTATION_STATUS.PENDING }
   | { status: typeof ATTESTATION_STATUS.READY; message: string; attestation: string }
 
 export type PreparedSend = {

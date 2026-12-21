@@ -62,6 +62,7 @@ const NO_DESTINATION_CALLER = new Uint8Array(32)
 const CONTRACT_REFUSALS: Record<string, BridgeRefusalCode> = {
   13: BRIDGE_REFUSAL.TRUSTLINE_MISSING,
   6908: BRIDGE_REFUSAL.ALREADY_DELIVERED,
+  7117: BRIDGE_REFUSAL.ATTESTATION_EXPIRED,
 }
 
 type Movement = { name: 'transfer'; from: string; to: string; units: bigint } | { name: 'mint'; to: string; units: bigint }

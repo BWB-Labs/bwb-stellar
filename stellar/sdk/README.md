@@ -212,8 +212,8 @@ A conversion moves a holder's token currency between their own accounts, in one 
 | `send` | Prepares what the holder signs at the source, capped at `maxFee`, and when those signatures expire (`expiresAt`, Unix milliseconds) |
 | `authorizeSend` | Takes one signature per entry of `toSign`, in its order, and returns what to submit, in order |
 | `attestation` | Reads, by the source transaction, the provider's proof that the value left the source |
-| `requestAttestationAgain` | Asks the provider, by the source transaction, for a new proof once the one it issued has expired |
-| `receive` | Prepares the delivery at the destination from that proof |
+| `requestAttestationAgain` | Asks the provider, by the source transaction, for a new proof, once `receive` has refused the one it issued as `attestationExpired` |
+| `receive` | Prepares the delivery at the destination from that proof, and refuses a proof the destination no longer takes as `attestationExpired` |
 | `sentReceipt` | Reads what left the source |
 | `receivedReceipt` | Reads what arrived at the destination and the fee the provider kept |
 
@@ -248,6 +248,9 @@ Once value has left the source, the only end is `delivered`, whatever the quote'
 | `chainMismatch` | The client serves another chain than the strategy's, or the side named is on another chain |
 | `chainUnavailable` | No endpoint of the chain answered |
 | `providerUnavailable` | Circle did not answer, answered 5xx, or limited the rate |
+| `providerRefused` | Circle refused to attest the burn again |
+| `attestationNotExpired` | The burn has no attestation yet, or one that never expires, so there is nothing to ask for again |
+| `attestationExpired` | The destination reached the attestation's expiration; ask for the attestation again, then deliver the new one |
 | `invalidHolder` | The holder is not an account address |
 | `signatureMismatch` | A signature is missing, out of order, or not the holder's over the entry |
 | `unexpectedAuthorization` | The prepared send is not the allowance and the burn this strategy prepares |
@@ -264,7 +267,7 @@ From Stellar the holder signs two entries in one step, an allowance and the burn
 
 `authorizeSend` checks both signatures before anything reaches the chain, then simulates the signed allowance. It returns two invocations for the relay: the allowance, then the burn, which can only be prepared once the allowance has landed. The allowance passes for a holder with no USDC trustline or too little USDC, so such a holder is refused only when the burn is prepared, after the allowance has landed; the balance stays untouched. `attestation` reads Circle's sandbox on testnet and its production API on mainnet, by the burn's transaction; a burn Circle has not seen yet reads as pending. A burn from Stellar has standard finality and its attestation never expires, so `requestAttestationAgain` refuses it as `attestationNotExpired`.
 
-Into Stellar, `receive` prepares `mint_and_forward` on Circle's CctpForwarder with the message and attestation; Circle relays nothing into Stellar, so the platform submits it. A recipient with no USDC trustline is refused as `trustlineMissing` in simulation, before the ledger, and the same message is delivered once the trustline exists. A message already minted is refused as `alreadyDelivered`.
+Into Stellar, `receive` prepares `mint_and_forward` on Circle's CctpForwarder with the message and attestation; Circle relays nothing into Stellar, so the platform submits it. A recipient with no USDC trustline is refused as `trustlineMissing` in simulation, before the ledger, and the same message is delivered once the trustline exists. A message already minted is refused as `alreadyDelivered`. A Fast message carries the ledger it expires at, and once Stellar has reached that ledger Circle's TokenMessengerMinter refuses it with contract error 7117, which `receive` reports as `attestationExpired`. A message both minted and expired reads as `alreadyDelivered`, since the nonce is checked first.
 
 `sentReceipt` reads the USDC that moved into the TokenMessengerMinter; `receivedReceipt` reads what the forwarder paid the recipient and, as the fee, what Circle minted to anyone else. Both are in seven decimals, ready for `reconcile`.
 
@@ -291,8 +294,8 @@ const sent = await bridge.send({ holder, recipient, destinationChainId: CHAIN_ID
 - `authorizeSend` takes the one signature over the holder's user operation and returns one submission, `abi.encode(bytes batch, bytes signature)`. It refuses a burn that does not go to `CctpForwarder` as `send` built it. The wallet provider builds the user operation and its hash, so the SDK checks the signature's count, the batch and the expiry, never the signer.
 - `checkSendIntoStellar({ chainId, payload, recipient })` refuses a batch as `invalidRecipient` unless its one burn goes to Stellar with `CctpForwarder` as recipient and destination caller and hook data that forwards to `recipient` and nothing else, and as `unexpectedAuthorization` when the batch is anything but the USDC allowance followed by a burn of that same amount. Any other value loses the funds, so the batch is checked again before it is relayed.
 - `attestation` reads Circle's message and attestation by the burn's transaction hash; a burn Circle has not seen or not confirmed is `pending`.
-- `requestAttestationAgain` reads Circle's message for the burn and asks Circle to attest it again, `POST /v2/reattest/{nonce}` with the nonce Circle gave the message. A Fast attestation expires at a Stellar ledger, after which the delivery is refused, and Circle issues a new one with a later expiration on request. A burn Circle has not attested yet, or one with standard finality, is refused as `attestationNotExpired` and Circle is not asked. The SDK does not know the Stellar ledger, so it asks for any attested Fast burn, and Circle's refusal comes back as `providerRefused`. After a request, `attestation` may still answer the earlier attestation until Circle has issued the new one.
-- `receive` prepares `receiveMessage` on Circle's message transmitter as a batch of one call, which anyone may send since a burn into Base leaves the destination caller open. A message whose nonce Base has already used is refused as `alreadyDelivered`.
+- `requestAttestationAgain` reads Circle's message for the burn and asks Circle to attest it again, `POST /v2/reattest/{nonce}` with the nonce Circle gave the message. Call it once the destination's `receive` has refused the message as `attestationExpired`: a Fast attestation expires at a Stellar ledger, and Circle issues a new one with a later expiration on request. A burn Circle has not attested yet, or one with standard finality, is refused as `attestationNotExpired` and Circle is not asked. The call does not read the Stellar ledger, so it asks for any attested Fast burn, and Circle's refusal comes back as `providerRefused`. After a request, `attestation` may still answer the earlier message and attestation, which `receive` refuses again, until Circle has issued the new ones; one request is enough. Until the message changes, give `standingOf` the attestation as `pending`, since the earlier one cannot be delivered.
+- `receive` prepares `receiveMessage` on Circle's message transmitter as a batch of one call, which anyone may send since a burn into Base leaves the destination caller open. A message whose nonce Base has already used is refused as `alreadyDelivered`. A message that carries an expiration block is refused as `attestationExpired` once Base has reached that block, as the token messenger would revert it; a burn from Stellar has standard finality and carries none, so its delivery reads no height.
 - `sentReceipt` reads the burn's amount, and `receivedReceipt` the amount minted and the fee Circle kept, at six decimals, for `reconcile`.
 
 | Contract | Base Sepolia | Base |

@@ -360,6 +360,14 @@ describe('receive', () => {
     })
   })
 
+  it('refuses a message past its expiration ledger as expired', async () => {
+    stubChain({ simulated: [simulationRefused(7117)] })
+
+    const delivery = await theBridge().receive({ message: MESSAGE, attestation: ATTESTATION })
+
+    expect(delivery).toMatchObject({ success: false, error: { code: BRIDGE_REFUSAL.ATTESTATION_EXPIRED } })
+  })
+
   it('refuses a recipient with no USDC trustline, and prepares the same message once the trustline exists', async () => {
     stubChain({ simulated: [simulationRefused(13), simulationSucceeded()] })
     const bridge = theBridge()
