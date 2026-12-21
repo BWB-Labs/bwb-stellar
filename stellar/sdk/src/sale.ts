@@ -39,12 +39,19 @@ export const SALE_REFUSAL = {
   FINALIZE_NOT_FOUND: 'finalizeNotFound',
   SALE_NOT_SUCCESSFUL: 'saleNotSuccessful',
   SALE_NOT_WHITELISTED: 'saleNotWhitelisted',
+  INVALID_PAYOUTS: 'invalidPayouts',
+  TOO_MANY_PAYEES: 'tooManyPayees',
+  EXCEEDS_WITHDRAWABLE: 'exceedsWithdrawable',
+  UNPAYABLE_PAYEES: 'unpayablePayees',
   CONTRACT_REFUSED: 'contractRefused',
 } as const
 
 export type SaleRefusalCode = (typeof SALE_REFUSAL)[keyof typeof SALE_REFUSAL]
 
-export type SaleRefusal = { code: SaleRefusalCode }
+/** Every refusal names its code; one that names payees who cannot be paid also lists them, with the reason. */
+export type SaleRefusal =
+  | { code: Exclude<SaleRefusalCode, typeof SALE_REFUSAL.UNPAYABLE_PAYEES> }
+  | { code: typeof SALE_REFUSAL.UNPAYABLE_PAYEES; unpayable: Array<UnpayablePayee> }
 
 export const SALE_STATE = {
   PREPARING: 'preparing',
@@ -113,6 +120,12 @@ export type FinalizeReceipt = { burned: bigint }
 export type ReleaseBatch = AuthorizedPurchase & { buyers: Array<string> }
 
 export type ReleaseReceipt = { buyer: string; quotas: bigint; paid: bigint }
+
+export type PayoutLeg = { payee: string; amount: bigint }
+
+export type PreparedPayout = PreparedEntry & { treasury: string; legs: Array<PayoutLeg> }
+
+export type AuthorizedPayout = AuthorizedPurchase
 
 export type PurchaseReceipt = {
   quotas: bigint
@@ -196,6 +209,8 @@ export const UNPAYABLE_REASON = {
 
 export type UnpayableReason = (typeof UNPAYABLE_REASON)[keyof typeof UNPAYABLE_REASON]
 
+export type UnpayablePayee = { payee: string; reason: UnpayableReason }
+
 export type FailedSaleRefund = {
   batches: Array<AuthorizedRefund & { buyers: Array<string> }>
   unpayable: Array<{ buyer: string; reason: UnpayableReason }>
@@ -245,4 +260,7 @@ export type Sale = {
   finalizeReceipt(settled: { transaction: SettledTransaction }): Result<FinalizeReceipt, SaleRefusal>
   release(release: { buyers: Array<string> }): Promise<Result<Array<ReleaseBatch>, SaleRefusal>>
   releaseReceipt(settled: { transaction: SettledTransaction }): Result<Array<ReleaseReceipt>, SaleRefusal>
+  payout(payout: { treasury: string; legs: Array<PayoutLeg>; validUntil: number }): Promise<Result<PreparedPayout, SaleRefusal>>
+  authorizePayout(signed: { prepared: PreparedPayout; signatures: Array<AddressSignature> }): Promise<Result<AuthorizedPayout, SaleRefusal>>
+  payoutReceipt(settled: { transaction: SettledTransaction }): Result<Array<PayoutLeg>, SaleRefusal>
 }

@@ -33,6 +33,7 @@ import {
   type StellarChainId,
   type StellarRpc,
 } from './network.js'
+import { contractFn, unsignedEntry } from './contract-calls.js'
 import { fromHex, isSignatureOf, toHex } from './signing.js'
 import { scv, simulateOperation } from './soroban.js'
 
@@ -75,33 +76,6 @@ function contractRefusal(simulationError: string): ResultError<BridgeRefusal> {
   const [, contractCode] = simulationError.match(/Error\(Contract, #(\d+)\)/) ?? []
   const code = contractCode === undefined ? undefined : CONTRACT_REFUSALS[contractCode]
   return refused(code ?? BRIDGE_REFUSAL.CONTRACT_REFUSED, `The contract refused the call: ${simulationError}`)
-}
-
-function contractFn(contract: string, method: string, args: Array<xdr.ScVal>) {
-  return new xdr.SorobanAuthorizedInvocation({
-    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
-      new xdr.InvokeContractArgs({ contractAddress: Address.fromString(contract).toScAddress(), functionName: method, args }),
-    ),
-    subInvocations: [],
-  })
-}
-
-function randomNonce(): bigint {
-  return new DataView(crypto.getRandomValues(new Uint8Array(8)).buffer).getBigInt64(0)
-}
-
-function unsignedEntry(holder: string, rootInvocation: xdr.SorobanAuthorizedInvocation, expirationLedger: number) {
-  return new xdr.SorobanAuthorizationEntry({
-    credentials: xdr.SorobanCredentials.sorobanCredentialsAddressV2(
-      new xdr.SorobanAddressCredentials({
-        address: Address.fromString(holder).toScAddress(),
-        nonce: randomNonce(),
-        signatureExpirationLedger: expirationLedger,
-        signature: xdr.ScVal.scvVoid(),
-      }),
-    ),
-    rootInvocation,
-  })
 }
 
 function callOf({ rootInvocation }: xdr.SorobanAuthorizationEntry) {

@@ -33,6 +33,35 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
+/** An authorized call of `method` on `contract`, with no call under it. */
+export function contractFn(contract: string, method: string, args: Array<xdr.ScVal>) {
+  return new xdr.SorobanAuthorizedInvocation({
+    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+      new xdr.InvokeContractArgs({ contractAddress: Address.fromString(contract).toScAddress(), functionName: method, args }),
+    ),
+    subInvocations: [],
+  })
+}
+
+function randomNonce(): bigint {
+  return new DataView(crypto.getRandomValues(new Uint8Array(8)).buffer).getBigInt64(0)
+}
+
+/** An entry `holder` signs for `rootInvocation`, built without a simulation, as one asks it. */
+export function unsignedEntry(holder: string, rootInvocation: xdr.SorobanAuthorizedInvocation, expirationLedger: number) {
+  return new xdr.SorobanAuthorizationEntry({
+    credentials: xdr.SorobanCredentials.sorobanCredentialsAddressV2(
+      new xdr.SorobanAddressCredentials({
+        address: Address.fromString(holder).toScAddress(),
+        nonce: randomNonce(),
+        signatureExpirationLedger: expirationLedger,
+        signature: xdr.ScVal.scvVoid(),
+      }),
+    ),
+    rootInvocation,
+  })
+}
+
 export type ContractCall = { contract: string; method: string; args: Array<unknown> }
 
 /** The contract call an authorized invocation covers, with its arguments decoded; undefined for anything else. */
@@ -121,7 +150,9 @@ export function contractCalls<Code extends string>({
   }
 
   /** Runs `call` on a server of the client's chain and turns what goes wrong into a refusal. */
-  async function onChain<T>(call: (server: Server) => Promise<Result<T, Refusal>>): Promise<Result<T, Refusal>> {
+  async function onChain<T, Other = never>(
+    call: (server: Server) => Promise<Result<T, Refusal | Other>>,
+  ): Promise<Result<T, Refusal | Other>> {
     try {
       return await rpc((server, served) =>
         toHex(hash(served)) === chainId

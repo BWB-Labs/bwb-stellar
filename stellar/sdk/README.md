@@ -83,7 +83,7 @@ The entry covers what an investor's does, the purchase and its USDC transfer, wi
 | `chainMismatch` | The configured client reports another network id than its chain id |
 | `chainUnavailable` | No endpoint answered |
 | `invalidBuyer` | The buyer is not an account address |
-| `invalidTreasury` | The treasury is not an account address, or holds no account on chain |
+| `invalidTreasury` | The treasury is not an account address, holds no account on chain, or does not own the sale whose raise it pays out |
 | `unexpectedResponse` | The address did not answer like a sale |
 | `unreadableTransaction` | The settled transaction is malformed or in a format this version cannot read |
 | `investorNotEnabled` | The investor is not on the allowlist |
@@ -118,6 +118,10 @@ The entry covers what an investor's does, the purchase and its USDC transfer, wi
 | `finalizeNotFound` | The settled transaction holds no finish of this sale |
 | `saleNotSuccessful` | The sale is not finished, so its quotas cannot be delivered nor its raise paid out |
 | `saleNotWhitelisted` | The offering token no longer lets the sale send quotas: its admin removed the sale from the token's whitelist |
+| `tooManyPayees` | A payout names more than 30 legs |
+| `invalidPayouts` | A payout names no leg, a payee that is not an account address, or an amount that is not positive |
+| `exceedsWithdrawable` | A payout totals more than the sale raised less what it already paid out |
+| `unpayablePayees` | Some payee cannot receive the payment asset; the refusal lists each in `unpayable`, with the reason |
 | `contractRefused` | The contract refused for another reason; the message carries its error |
 
 ## Closing a sale
@@ -268,6 +272,35 @@ One call to the contract delivers to at most 30 buyers, so the buyers come back 
 No single buyer can fail a batch: the offering token keeps no trustlines and takes any account the sale sends to. A release fails whole, and is refused as such: `paused` while the sale or the offering token is paused, `saleNotWhitelisted` when the token's admin removed the sale from the token's whitelist, and `quotasMissing` when quotas were moved out of the sale's balance after it was finished.
 
 `releaseReceipt` answers one row for each buyer the transaction delivered to: the `buyer`, the `quotas` delivered and what they `paid` for them.
+
+The treasury that owns the sale pays out its raise in one payout, whose officers co-sign one authorization entry with the payees and amounts fixed. They may sign it before the sale is finished, once its last cooling-off window is over, so that one approval covers the finish, the releases and the payout.
+
+```ts
+const paying = await sale.payout({ treasury, legs: [{ payee, amount }], validUntil: approvalDeadline })
+if (!paying.success) return paying
+// Each officer signs paying.data.entryHash, within paying.data.expirationLedger.
+// Relay the finish first: before it lands, authorizePayout is refused as saleNotSuccessful.
+const authorized = await sale.authorizePayout({ prepared: paying.data, signatures })
+if (!authorized.success) return authorized
+// Relay authorized.data.invocation, then read each leg paid from the settled transaction.
+const paid = sale.payoutReceipt({ transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta } })
+```
+
+The entry covers `withdraw_payment(legs, treasury)` alone, with the legs in the order given: the sale pays each leg from its own balance. Since the contract refuses that call until the sale is finished, the SDK builds the entry itself rather than from a simulation, and checks before anything is signed:
+
+| Refusal | When |
+|---|---|
+| `tooManyPayees` | More than 30 legs, the most one call pays |
+| `invalidPayouts` | No leg, a payee that is not an account address (which also keeps the sale from paying itself), or an amount that is not positive |
+| `invalidTreasury` | The treasury does not own the sale |
+| `coolingOffOpen` | The sale is closed and a cooling-off window is still open; the message names when it closes |
+| `saleNotSuccessful` | The sale is neither closed nor finished |
+| `exceedsWithdrawable` | The legs total more than the sale raised less what it already paid out |
+| `unpayablePayees` | Some payee cannot receive the payment asset; the refusal's `unpayable` lists each one, with the reason the [failed sale's refund](#failed-sales) gives for a buyer |
+
+A payee named in two legs is paid twice, and the room under their trustline is checked for both together. The entry lives until `validUntil`, converted and checked as for a close. `authorizePayout` refuses, without asking the chain, a prepared payout whose treasury, legs or entry no longer agree with each other, so its amounts must come back as `bigint`. It then checks the signatures and the threshold as for a close, and last simulates the signed payout, which passes only once the sale is finished: before that it is refused as `saleNotSuccessful`, and the same prepared payout and signatures authorize it after the finish lands. A payee that dropped their trustline in the meantime fails the simulation as `trustlineMissing`.
+
+`payoutReceipt` answers one row for each leg the transaction paid, in order: the `payee` and the `amount`.
 
 ## Earning yield
 

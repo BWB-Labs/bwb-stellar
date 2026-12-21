@@ -1,13 +1,14 @@
 import { type Asset, authorizeEntry, inspectAuthEntry, Operation, scValToNative, StrKey, xdr } from '@stellar/stellar-sdk/base'
 import { Api, type Server } from '@stellar/stellar-sdk/rpc'
 
-import { succeed, type Result } from '../result.js'
+import { refuse, succeed, type Result } from '../result.js'
 import {
   SALE_REFUSAL,
   SALE_STATE,
   type AuthorizedPurchase,
   type FailedSaleRefundReceipt,
   type Investment,
+  type PayoutLeg,
   type PreparedPurchase,
   type PreparedRefund,
   type PreparedTreasuryPurchase,
@@ -29,11 +30,13 @@ import {
 import {
   contractCallOf,
   contractCalls,
+  contractFn,
   emittedBy,
   entryOf,
   eventsOf,
   isRecord,
   TOKEN_CONTRACT_REFUSALS,
+  unsignedEntry,
 } from './contract-calls.js'
 import { batchesOf, groupsOf, holdingsIn, issuedAssetOf, unpayableAmong, type Holding } from './failed-sale.js'
 import type { StellarChainId, StellarRpc } from './network.js'
@@ -46,6 +49,7 @@ const REFUNDED_EVENT = 'refunded'
 const RESTORE_SKIPPED_EVENT = 'restore_skipped'
 const FINALIZED_EVENT = 'finalized'
 const RELEASED_EVENT = 'released'
+const PAYMENT_WITHDRAWN_EVENT = 'payment_withdrawn'
 const COOLING_OFF_REASON = 'cooling_off'
 const TOKENIZER_REASON = 'owner'
 const FAILED_REASON = 'failed'
@@ -53,8 +57,12 @@ const MAX_REFUNDED_RECEIPTS = 20
 const U32_MAX = 4_294_967_295
 const CALLS_AT_ONCE = 16
 const MAX_RELEASED_BUYERS = 30
+const MAX_PAYOUT_LEGS = 30
 
-const CONTRACT_REFUSALS: Record<string, SaleRefusalCode> = {
+/** The codes a contract call refuses with: every one but the payout's list of payees who cannot be paid. */
+type SaleCallCode = Exclude<SaleRefusalCode, typeof SALE_REFUSAL.UNPAYABLE_PAYEES>
+
+const CONTRACT_REFUSALS: Record<string, SaleCallCode> = {
   ...TOKEN_CONTRACT_REFUSALS,
   100: SALE_REFUSAL.QUOTAS_MISSING,
   1000: SALE_REFUSAL.PAUSED,
@@ -71,6 +79,7 @@ const CONTRACT_REFUSALS: Record<string, SaleRefusalCode> = {
   6213: SALE_REFUSAL.NOTHING_RESERVED,
   6214: SALE_REFUSAL.COOLING_OFF_OPEN,
   6217: SALE_REFUSAL.QUOTAS_MISSING,
+  6218: SALE_REFUSAL.EXCEEDS_WITHDRAWABLE,
   6220: SALE_REFUSAL.TOO_MANY_PURCHASES,
   6221: SALE_REFUSAL.SALE_NOT_CLOSING,
   6225: SALE_REFUSAL.SALE_DECIDED,
@@ -152,6 +161,30 @@ function coversTokenizerRefund(
     Array.isArray(receipts) &&
     named.length === receipts.length &&
     named.every((receipt, position) => receipt === receipts[position])
+  )
+}
+
+function payoutArgs(legs: Array<PayoutLeg>, treasury: string) {
+  const payouts = legs.map(({ payee, amount }) => scv.struct({ recipient: scv.address(payee), amount: scv.i128(amount) }))
+  return [scv.vec(payouts), scv.address(treasury)]
+}
+
+function coversPayout(
+  { rootInvocation }: xdr.SorobanAuthorizationEntry,
+  { sale, treasury, legs }: { sale: string; treasury: string; legs: Array<PayoutLeg> },
+) {
+  const root = contractCallOf(rootInvocation)
+  const [paid, caller] = root?.args ?? []
+  return (
+    rootInvocation.subInvocations.length === 0 &&
+    root?.contract === sale &&
+    root.method === 'withdraw_payment' &&
+    root.args.length === 2 &&
+    caller === treasury &&
+    Array.isArray(paid) &&
+    Array.isArray(legs) &&
+    paid.length === legs.length &&
+    paid.every((leg, position) => isRecord(leg) && leg.recipient === legs[position]?.payee && leg.amount === legs[position]?.amount)
   )
 }
 
@@ -436,6 +469,20 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     }
   }
 
+  function paying(legs: Array<PayoutLeg>): TreasuryCall {
+    return {
+      method: 'withdraw_payment',
+      operation: (treasury, auth) =>
+        Operation.invokeContractFunction({ contract: address, function: 'withdraw_payment', args: payoutArgs(legs, treasury), auth }),
+      covers: (entry, treasury) => coversPayout(entry, { sale: address, treasury, legs }),
+      authorized: 'Payout authorized',
+    }
+  }
+
+  function windowsOpen(opensAt: bigint) {
+    return refused(SALE_REFUSAL.COOLING_OFF_OPEN, `A cooling-off window stays open until ${new Date(Number(opensAt) * 1_000).toISOString()}`)
+  }
+
   function answer(server: Server, method: string, args: Array<xdr.ScVal> = [], contract = address): Promise<unknown> {
     return view(server, Operation.invokeContractFunction({ contract, function: method, args }))
   }
@@ -610,8 +657,8 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
         if (asset === undefined) {
           return refused(SALE_REFUSAL.UNEXPECTED_RESPONSE, `${address} is not paid in an issued asset, so who can receive it cannot be read`)
         }
-        const unpayable = await unpayableAmong(server, asset, holdings)
-        const blocked = new Set(unpayable.map(({ buyer }) => buyer))
+        const blocked = await unpayableAmong(server, asset, new Map(holdings.map(({ buyer, paid }) => [buyer, paid])))
+        const unpayable = [...blocked].map(([buyer, reason]) => ({ buyer, reason }))
         const batches = await inGroups(batchesOf(holdings.filter(({ buyer }) => !blocked.has(buyer))), (batch) =>
           buyersCall(server, 'refund', batch),
         )
@@ -627,9 +674,7 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
         const refusal = contractRefusal(simulation.error)
         if (refusal.error.code !== SALE_REFUSAL.COOLING_OFF_OPEN) return refusal
         const opensAt = await answer(server, 'finalizable_at')
-        return typeof opensAt === 'bigint'
-          ? refused(SALE_REFUSAL.COOLING_OFF_OPEN, `A cooling-off window stays open until ${new Date(Number(opensAt) * 1_000).toISOString()}`)
-          : refusal
+        return typeof opensAt === 'bigint' ? windowsOpen(opensAt) : refusal
       }),
 
     finalizeReceipt({ transaction }) {
@@ -664,6 +709,72 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
           : []
       })
       return succeed(releases, `${releases.length} releases read from their events`)
+    },
+
+    payout: async ({ treasury, legs, validUntil }) => {
+      if (!StrKey.isValidEd25519PublicKey(treasury)) {
+        return refused(SALE_REFUSAL.INVALID_TREASURY, `${treasury} is not an account address`)
+      }
+      if (legs.length > MAX_PAYOUT_LEGS) return refused(SALE_REFUSAL.TOO_MANY_PAYEES, `A payout pays at most ${MAX_PAYOUT_LEGS} legs`)
+      if (legs.length === 0 || !legs.every(({ payee, amount }) => StrKey.isValidEd25519PublicKey(payee) && typeof amount === 'bigint' && amount > 0n)) {
+        return refused(SALE_REFUSAL.INVALID_PAYOUTS, 'A payout pays at least one leg, each a positive amount to an account address')
+      }
+      const owed = new Map<string, bigint>()
+      for (const { payee, amount } of legs) owed.set(payee, (owed.get(payee) ?? 0n) + amount)
+      return onChain(async (server) => {
+        const [state, accounting, opensAt, powers, latest, asset, expiration] = await Promise.all([
+          answer(server, 'state'),
+          answer(server, 'accounting'),
+          answer(server, 'finalizable_at'),
+          answer(server, 'powers'),
+          server._getLatestLedger(),
+          paymentAssetOf(server),
+          expirationLedgerFor(server, validUntil),
+        ])
+        if (!expiration.success) return expiration
+        if (!isRecord(powers) || powers.owner !== treasury) {
+          return refused(SALE_REFUSAL.INVALID_TREASURY, `${treasury} does not own ${address}`)
+        }
+        const [stateName] = Array.isArray(state) ? state : []
+        const saleState = SALE_STATES[String(stateName)]
+        if (!isRecord(accounting) || typeof accounting.raised !== 'bigint' || typeof accounting.withdrawn !== 'bigint' || typeof opensAt !== 'bigint') {
+          return refused(SALE_REFUSAL.UNEXPECTED_RESPONSE, `${address} did not answer like a sale`)
+        }
+        if (saleState === SALE_STATE.CLOSING && BigInt(latest.closeTime) < opensAt) return windowsOpen(opensAt)
+        if (saleState !== SALE_STATE.CLOSING && saleState !== SALE_STATE.SUCCESSFUL) {
+          return refused(SALE_REFUSAL.SALE_NOT_SUCCESSFUL, `${address} is neither finished nor closed, so it pays nothing out`)
+        }
+        const total = legs.reduce((sum, { amount }) => sum + amount, 0n)
+        const payable = accounting.raised - accounting.withdrawn
+        if (total > payable) {
+          return refused(SALE_REFUSAL.EXCEEDS_WITHDRAWABLE, `The payout totals ${total}, above the ${payable} the sale can still pay`)
+        }
+        if (asset === undefined) {
+          return refused(SALE_REFUSAL.UNEXPECTED_RESPONSE, `${address} is not paid in an issued asset, so who can receive it cannot be read`)
+        }
+        const blocked = await unpayableAmong(server, asset, owed)
+        if (blocked.size > 0) {
+          const unpayable = [...blocked].map(([payee, reason]) => ({ payee, reason }))
+          return refuse({ code: SALE_REFUSAL.UNPAYABLE_PAYEES, unpayable }, `${unpayable.length} payees cannot receive the payment asset`)
+        }
+        const entry = unsignedEntry(treasury, contractFn(address, 'withdraw_payment', payoutArgs(legs, treasury)), expiration.data)
+        return succeed(
+          { ...signable(entry, expiration.data), treasury, legs: legs.map(({ payee, amount }) => ({ payee, amount })) },
+          'The payout is prepared for the officers to sign',
+        )
+      })
+    },
+
+    authorizePayout: ({ prepared, signatures }) => authorizedByOfficers({ ...prepared, signatures }, paying(prepared.legs)),
+
+    payoutReceipt({ transaction }) {
+      const events = eventsOf(transaction.resultMeta)
+      if (events === undefined) return refused(SALE_REFUSAL.UNREADABLE_TRANSACTION, 'The settled transaction could not be read')
+      const legs = events.flatMap((event) => {
+        const { account: payee, data } = saleEventOf(event, address, PAYMENT_WITHDRAWN_EVENT) ?? {}
+        return typeof payee === 'string' && isRecord(data) && typeof data.amount === 'bigint' ? [{ payee, amount: data.amount }] : []
+      })
+      return succeed(legs, `${legs.length} payout legs read from their events`)
     },
   }
 }
