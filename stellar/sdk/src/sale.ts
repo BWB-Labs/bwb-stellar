@@ -37,6 +37,8 @@ export const SALE_REFUSAL = {
   QUOTAS_MISSING: 'quotasMissing',
   PAUSED: 'paused',
   FINALIZE_NOT_FOUND: 'finalizeNotFound',
+  SALE_NOT_SUCCESSFUL: 'saleNotSuccessful',
+  SALE_NOT_WHITELISTED: 'saleNotWhitelisted',
   CONTRACT_REFUSED: 'contractRefused',
 } as const
 
@@ -107,6 +109,10 @@ export type AuthorizedCancel = AuthorizedPurchase
 export type AuthorizedFinalize = AuthorizedPurchase
 
 export type FinalizeReceipt = { burned: bigint }
+
+export type ReleaseBatch = AuthorizedPurchase & { buyers: Array<string> }
+
+export type ReleaseReceipt = { buyer: string; quotas: bigint; paid: bigint }
 
 export type PurchaseReceipt = {
   quotas: bigint
@@ -237,4 +243,6 @@ export type Sale = {
   failedSaleRefund(refund: { buyers: Array<string> }): Promise<Result<FailedSaleRefund, SaleRefusal>>
   finalize(): Promise<Result<AuthorizedFinalize, SaleRefusal>>
   finalizeReceipt(settled: { transaction: SettledTransaction }): Result<FinalizeReceipt, SaleRefusal>
+  release(release: { buyers: Array<string> }): Promise<Result<Array<ReleaseBatch>, SaleRefusal>>
+  releaseReceipt(settled: { transaction: SettledTransaction }): Result<Array<ReleaseReceipt>, SaleRefusal>
 }

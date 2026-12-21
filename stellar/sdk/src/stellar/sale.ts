@@ -45,21 +45,25 @@ const PURCHASED_EVENT = 'purchased'
 const REFUNDED_EVENT = 'refunded'
 const RESTORE_SKIPPED_EVENT = 'restore_skipped'
 const FINALIZED_EVENT = 'finalized'
+const RELEASED_EVENT = 'released'
 const COOLING_OFF_REASON = 'cooling_off'
 const TOKENIZER_REASON = 'owner'
 const FAILED_REASON = 'failed'
 const MAX_REFUNDED_RECEIPTS = 20
 const U32_MAX = 4_294_967_295
 const CALLS_AT_ONCE = 16
+const MAX_RELEASED_BUYERS = 30
 
 const CONTRACT_REFUSALS: Record<string, SaleRefusalCode> = {
   ...TOKEN_CONTRACT_REFUSALS,
   100: SALE_REFUSAL.QUOTAS_MISSING,
   1000: SALE_REFUSAL.PAUSED,
+  6000: SALE_REFUSAL.SALE_NOT_WHITELISTED,
   6100: SALE_REFUSAL.INVESTOR_NOT_ENABLED,
   6101: SALE_REFUSAL.ALLOCATION_EXCEEDED,
   6107: SALE_REFUSAL.TOO_MANY_RECEIPTS,
   6201: SALE_REFUSAL.SALE_NOT_ACTIVE,
+  6202: SALE_REFUSAL.SALE_NOT_SUCCESSFUL,
   6203: SALE_REFUSAL.SALE_NOT_FAILED,
   6206: SALE_REFUSAL.NOT_WHOLE_QUOTAS,
   6207: SALE_REFUSAL.EXCEEDS_SUPPLY,
@@ -441,6 +445,13 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
     return holdings.every((holding) => holding !== undefined) ? holdings.flat() : undefined
   }
 
+  /** The sale's `method` over `buyers`, simulated, for anyone to relay; throws the contract's refusal. */
+  async function buyersCall(server: Server, method: string, buyers: Array<string>) {
+    const operation = Operation.invokeContractFunction({ contract: address, function: method, args: [scv.vec(buyers.map(scv.address))] })
+    await view(server, operation)
+    return { chainId, buyers, invocation: operation.toXDR('base64') }
+  }
+
   async function paymentAssetOf(server: Server): Promise<Asset | undefined> {
     const contracts = await answer(server, 'contracts')
     if (!isRecord(contracts) || typeof contracts.payment_asset !== 'string') return undefined
@@ -601,15 +612,9 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
         }
         const unpayable = await unpayableAmong(server, asset, holdings)
         const blocked = new Set(unpayable.map(({ buyer }) => buyer))
-        const batches = await inGroups(batchesOf(holdings.filter(({ buyer }) => !blocked.has(buyer))), async (batch) => {
-          const operation = Operation.invokeContractFunction({
-            contract: address,
-            function: 'refund',
-            args: [scv.vec(batch.map(scv.address))],
-          })
-          await view(server, operation)
-          return { chainId, buyers: batch, invocation: operation.toXDR('base64') }
-        })
+        const batches = await inGroups(batchesOf(holdings.filter(({ buyer }) => !blocked.has(buyer))), (batch) =>
+          buyersCall(server, 'refund', batch),
+        )
         return succeed({ batches, unpayable }, `${batches.length} batches ready to relay, ${unpayable.length} buyers left out`)
       })
     },
@@ -634,6 +639,31 @@ export function stellarSale(chainId: StellarChainId, rpc: StellarRpc, address: s
       return typeof finalized?.burned === 'bigint'
         ? succeed({ burned: finalized.burned }, 'Finalize read from its event')
         : refused(SALE_REFUSAL.FINALIZE_NOT_FOUND, `No finalize of ${address} in this transaction`)
+    },
+
+    release: async ({ buyers }) => {
+      const invalid = buyers.filter((buyer) => !StrKey.isValidEd25519PublicKey(buyer))
+      if (invalid.length > 0) return refused(SALE_REFUSAL.INVALID_BUYER, `Not account addresses: ${invalid.join(', ')}`)
+      return onChain(async (server) => {
+        await answer(server, 'release', [scv.vec([])])
+        const holdings = await holdingsOf(server, [...new Set(buyers)])
+        if (holdings === undefined) return refused(SALE_REFUSAL.UNEXPECTED_RESPONSE, `${address} did not answer like a sale`)
+        const holders = holdings.map(({ buyer }) => buyer)
+        const batches = await inGroups(groupsOf(holders, MAX_RELEASED_BUYERS), (batch) => buyersCall(server, 'release', batch))
+        return succeed(batches, `${batches.length} batches ready to relay`)
+      })
+    },
+
+    releaseReceipt({ transaction }) {
+      const events = eventsOf(transaction.resultMeta)
+      if (events === undefined) return refused(SALE_REFUSAL.UNREADABLE_TRANSACTION, 'The settled transaction could not be read')
+      const releases = events.flatMap((event) => {
+        const { account: buyer, data } = saleEventOf(event, address, RELEASED_EVENT) ?? {}
+        return typeof buyer === 'string' && isRecord(data) && typeof data.tokens === 'bigint' && typeof data.paid === 'bigint'
+          ? [{ buyer, quotas: data.tokens, paid: data.paid }]
+          : []
+      })
+      return succeed(releases, `${releases.length} releases read from their events`)
     },
   }
 }

@@ -116,6 +116,8 @@ The entry covers what an investor's does, the purchase and its USDC transfer, wi
 | `quotasMissing` | Quotas the sale sold have been moved out of its balance |
 | `paused` | The sale or its offering token is paused |
 | `finalizeNotFound` | The settled transaction holds no finish of this sale |
+| `saleNotSuccessful` | The sale is not finished, so its quotas cannot be delivered nor its raise paid out |
+| `saleNotWhitelisted` | The offering token no longer lets the sale send quotas: its admin removed the sale from the token's whitelist |
 | `contractRefused` | The contract refused for another reason; the message carries its error |
 
 ## Closing a sale
@@ -249,6 +251,23 @@ const finished = sale.finalizeReceipt({ transaction: { chainId: CHAIN_ID.STELLAR
 ```
 
 Nobody signs `finalize`: anyone may relay it, and the SDK simulates it before returning it. Before `read().finalizableAt` it is refused as `coolingOffOpen`, with that time in the message; a sale that is not closing, still active or already finished or failed, as `saleNotClosing`. It is also refused as `quotasMissing` when quotas the sale sold have been moved out of its balance, and as `paused` while the offering token is paused, since the burn cannot run; both are the tokenizer's to undo, or it fails the sale with `cancel`. `finalizeReceipt` reports the quotas `burned`, and refuses a transaction with no finish of this sale as `finalizeNotFound`.
+
+Once the sale is finished, `release` prepares the delivery of every buyer's quotas. Nobody signs it either.
+
+```ts
+const release = await sale.release({ buyers })
+if (!release.success) return release
+for (const { buyers, invocation } of release.data) {
+  // Relay invocation, then read who received what from the settled transaction.
+  const delivered = sale.releaseReceipt({ transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta } })
+}
+```
+
+One call to the contract delivers to at most 30 buyers, so the buyers come back in batches, each simulated. It reads from the chain who still holds quotas, so a buyer named twice is served once, and those already delivered to drop out: call it again with the same buyers after a batch did not land. A batch relayed twice delivers nothing twice. Before the sale is finished, the release is refused as `saleNotSuccessful`.
+
+No single buyer can fail a batch: the offering token keeps no trustlines and takes any account the sale sends to. A release fails whole, and is refused as such: `paused` while the sale or the offering token is paused, `saleNotWhitelisted` when the token's admin removed the sale from the token's whitelist, and `quotasMissing` when quotas were moved out of the sale's balance after it was finished.
+
+`releaseReceipt` answers one row for each buyer the transaction delivered to: the `buyer`, the `quotas` delivered and what they `paid` for them.
 
 ## Earning yield
 

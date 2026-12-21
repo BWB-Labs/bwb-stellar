@@ -2013,8 +2013,8 @@ function stubHoldings(
   {
     paymentAsset = PAYMENT.contract,
     name = scv.string(`USDC:${PAYMENT_ISSUER}`),
-    refund = () => simulated([]),
-  }: { paymentAsset?: string; name?: xdr.ScVal; refund?: (buyers: Array<string>) => Record<string, unknown> } = {},
+    batch = () => simulated([]),
+  }: { paymentAsset?: string; name?: xdr.ScVal; batch?: (buyers: Array<string>) => Record<string, unknown> } = {},
 ) {
   const answers: Record<string, (args: Array<xdr.ScVal>) => xdr.ScVal> = {
     contracts: () => scv.struct({ payment_asset: scv.address(paymentAsset) }),
@@ -2037,7 +2037,7 @@ function stubHoldings(
       return { entries: entries.reverse(), latestLedger: LATEST_LEDGER }
     }
     const { method: called, args } = simulatedMethod(params)
-    if (called === 'refund') return refund(scValToNative(args[0]))
+    if (called === 'refund' || called === 'release') return batch(scValToNative(args[0]))
     return simulatedWith(answers[called]?.(args) ?? xdr.ScVal.scvVoid())
   })
 }
@@ -2081,7 +2081,7 @@ describe('failedSaleRefund', () => {
   })
 
   it('refuses a sale that has not failed, even when nobody is left to refund', async () => {
-    stubHoldings({}, { refund: () => refusedWith(6203) })
+    stubHoldings({}, { batch: () => refusedWith(6203) })
 
     expect(await theSale().failedSaleRefund({ buyers: holders(1) })).toMatchObject({
       success: false,
@@ -2091,7 +2091,7 @@ describe('failedSaleRefund', () => {
 
   it('refuses when a batch would fail, with the contract’s reason', async () => {
     const [buyer] = holders(1)
-    stubHoldings({ [buyer]: { purchases: 1 } }, { refund: (buyers) => (buyers.length === 0 ? simulated([]) : refusedWith(11)) })
+    stubHoldings({ [buyer]: { purchases: 1 } }, { batch: (buyers) => (buyers.length === 0 ? simulated([]) : refusedWith(11)) })
 
     expect(await theSale().failedSaleRefund({ buyers: [buyer] })).toMatchObject({
       success: false,
@@ -2344,6 +2344,122 @@ describe('finalizeReceipt', () => {
   it('says so when the transaction cannot be read, rather than reporting no finish', () => {
     expect(
       theSale().finalizeReceipt({ transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: 'bm90IHhkcg==' } }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNREADABLE_TRANSACTION } })
+  })
+})
+
+async function releasing(buyers: Array<string>) {
+  const release = await theSale().release({ buyers })
+  if (!release.success) throw new Error(release.message)
+  return release.data.map((batch) => batch.buyers)
+}
+
+describe('release', () => {
+  it('returns the delivery of the buyers who still hold quotas, each once, for anyone to relay', async () => {
+    const [first, second, deliveredAlready] = holders(3)
+    stubHoldings({ [first]: { purchases: 1 }, [second]: { purchases: 3 } })
+
+    const release = await theSale().release({ buyers: [second, deliveredAlready, first, second] })
+
+    if (!release.success) throw new Error(release.message)
+    expect(release.data).toEqual([{ chainId: CHAIN_ID.STELLAR_TESTNET, buyers: [second, first], invocation: expect.any(String) }])
+    expect(release.data.map(({ invocation }) => relayedCall(invocation))).toEqual([{ method: 'release', args: [[second, first]] }])
+  })
+
+  it.each([
+    [30, [30]],
+    [31, [30, 1]],
+    [61, [30, 30, 1]],
+  ])('delivers %i buyers in batches of %j', async (count, sizes) => {
+    const buyers = holders(count)
+    stubHoldings(Object.fromEntries(buyers.map((buyer) => [buyer, { purchases: 20 }])))
+
+    const delivered = await releasing(buyers)
+
+    expect(delivered.map((batch) => batch.length)).toEqual(sizes)
+    expect(delivered.flat()).toEqual(buyers)
+  })
+
+  it('refuses a sale that has not been finished, even when nobody is left to deliver to', async () => {
+    stubHoldings({}, { batch: () => refusedWith(6202) })
+
+    expect(await theSale().release({ buyers: holders(1) })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.SALE_NOT_SUCCESSFUL },
+    })
+  })
+
+  it.each([
+    [1000, SALE_REFUSAL.PAUSED],
+    [6000, SALE_REFUSAL.SALE_NOT_WHITELISTED],
+    [100, SALE_REFUSAL.QUOTAS_MISSING],
+  ])('refuses the whole release when a batch would fail with contract error %i, as %s', async (contractError, code) => {
+    const [buyer] = holders(1)
+    stubHoldings({ [buyer]: { purchases: 1 } }, { batch: (buyers) => (buyers.length === 0 ? simulated([]) : refusedWith(contractError)) })
+
+    expect(await theSale().release({ buyers: [buyer] })).toMatchObject({ success: false, error: { code } })
+  })
+
+  it('leaves out who received their quotas when asked again', async () => {
+    const [deliveredFirst, deliveredNext] = holders(2)
+    stubHoldings({ [deliveredNext]: { purchases: 1 } })
+
+    expect(await releasing([deliveredFirst, deliveredNext])).toEqual([[deliveredNext]])
+  })
+
+  it('has nothing to relay when nobody holds quotas any more', async () => {
+    stubHoldings({})
+
+    expect(await releasing(holders(2))).toEqual([])
+  })
+
+  it('refuses a buyer that is not an account address, without asking the chain', async () => {
+    const requests = stubHoldings({})
+
+    expect(await theSale().release({ buyers: [BUYER.publicKey(), SALE] })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.INVALID_BUYER },
+    })
+    expect(requests).toEqual([])
+  })
+
+  it('says the response was unexpected when a buyer’s reservation does not read like a sale’s', async () => {
+    stubViews({ release: xdr.ScVal.scvVoid(), reservation: scv.struct({ schema: scv.u32(1) }) })
+
+    expect(await theSale().release({ buyers: holders(1) })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.UNEXPECTED_RESPONSE },
+    })
+  })
+})
+
+function released(contract: string, investor: string, tokens: bigint) {
+  return saleEvent(contract, 'released', investor, scv.struct({ paid: scv.i128(tokens * 100_000_000n), tokens: scv.i128(tokens) }))
+}
+
+describe('releaseReceipt', () => {
+  it('reads each buyer the release delivered to, with their quotas and what they paid for them', () => {
+    const [first, second] = holders(2)
+
+    expect(theSale().releaseReceipt({ transaction: settledWith([released(SALE, first, 2n), released(SALE, second, 5n)]) })).toEqual({
+      success: true,
+      data: [
+        { buyer: first, quotas: 2n, paid: 200_000_000n },
+        { buyer: second, quotas: 5n, paid: 500_000_000n },
+      ],
+      message: expect.any(String),
+    })
+  })
+
+  it('reads no rows from a refund, nor from a release another contract emitted', () => {
+    const transaction = settledWith([refunded({ reason: 'failed' }), released(USDC, BUYER.publicKey(), 2n)])
+
+    expect(theSale().releaseReceipt({ transaction })).toMatchObject({ success: true, data: [] })
+  })
+
+  it('says so when the transaction cannot be read, rather than reporting no release', () => {
+    expect(
+      theSale().releaseReceipt({ transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: 'bm90IHhkcg==' } }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNREADABLE_TRANSACTION } })
   })
 })
