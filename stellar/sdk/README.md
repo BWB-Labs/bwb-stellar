@@ -14,6 +14,7 @@ Balance and payment reads are not part of this release.
 | [`relay`](src/stellar/relay.ts) | `createRelay`, `RELAY_FAILURE` | `submitAsPlatform` for envelopes only platform keys sign; `prepareForSigners` and `submitSigned` for envelopes users or officers sign. Every envelope is sourced from a channel and fee-bumped by the sponsor. |
 | [`treasury`](src/stellar/treasury.ts) | `treasuryCreationOperations`, `signerChangeOperations`, `readSignerSet` | An organization's treasury is a native multisig: its officers are its signers, at one threshold, with the master key disabled. |
 | [`offering`](src/stellar/offering.ts) | `offeringTerms`, `deploymentDigest`, `deploymentOperation`, `isStepApplied`, `DEPLOYMENT_STEPS` | Derives an offering's contract addresses, the digest its officers sign, and the four deployment steps: token, sale, allowlist grant and activation. |
+| [`yield`](src/yield.ts) | `client.yield({ vault })`, `accruedYield`, `annualYield`, `YIELD_REFUSAL` | Deposits into and withdraws all from a yield vault with one signature each, and reads position, share price and rate. See [Earning yield](#earning-yield). |
 | [`soroban`](src/stellar/soroban.ts) | `createContractOperation`, `invokeContractOperation`, `prepareSorobanTransaction`, `simulateRead`, `contractExists`, `scv` | Contract calls: simulation, resource assembly and read-only views. |
 
 Every function that can fail for an expected reason returns a `Result`: `{ success: true, data }` or `{ success: false, error: { code } }`. The relay's codes are:
@@ -69,23 +70,235 @@ const receipt = sale.purchaseReceipt({ buyer, transaction: { chainId: CHAIN_ID.S
 | `chainMismatch` | The configured client reports another network id than its chain id |
 | `chainUnavailable` | No endpoint answered |
 | `invalidBuyer` | The buyer is not an account address |
+| `invalidTreasury` | The treasury is not an account address, or holds no account on chain |
 | `unexpectedResponse` | The address did not answer like a sale |
 | `unreadableTransaction` | The settled transaction is malformed or in a format this version cannot read |
 | `investorNotEnabled` | The investor is not on the allowlist |
 | `allocationExceeded` | The purchase exceeds the investor's allocation this period |
 | `tooManyReceipts` | The investor holds the most live receipts this sale allows |
-| `saleNotActive` | The sale is not open for buying |
+| `saleNotActive` | The sale is not open for buying, so it cannot be closed either |
+| `belowMinimum` | The sale has not sold its minimum, so it cannot close; cancel it instead |
 | `notWholeQuotas` | The amount is not an exact multiple of the price |
 | `exceedsSupply` | Fewer quotas are left than the amount buys |
 | `tooManyPurchases` | The investor holds the most live purchases this offering allows |
 | `insufficientBalance` | The buyer holds too little of the payment asset |
 | `balanceFrozen` | The asset's issuer froze the balance |
 | `trustlineMissing` | The buyer has no trustline for the payment asset |
-| `entryExpired` | The signed entry reached its expiration ledger; prepare the purchase again |
-| `signatureMismatch` | The signature is not the buyer's over this entry |
-| `unexpectedAuthorization` | The simulation asked for something other than one entry covering this purchase |
+| `entryExpired` | The signed entry reached its expiration ledger; prepare the purchase, close or refund again |
+| `validUntilPassed` | The `validUntil` of a close or a treasury's refund has already passed on chain |
+| `validUntilTooLate` | The `validUntil` of a close or a treasury's refund is later than the network lets an entry live |
+| `signatureMismatch` | A signature is not over this entry as prepared, or not by the buyer or a signer of the treasury |
+| `belowThreshold` | Fewer officers signed the close or the refund than the treasury's threshold |
+| `unexpectedAuthorization` | The simulation asked for something other than one entry covering this purchase, close or refund, or a prepared close or treasury refund no longer holds it |
 | `purchaseNotFound` | The settled transaction holds no purchase by this buyer in this sale |
+| `coolingOffClosed` | No investment of the buyer is still inside its cooling-off window |
+| `nothingReserved` | The buyer holds no investment in this sale |
+| `saleDecided` | The sale is decided, Successful or Failed, or not yet activated, so nothing can be undone; a failed sale refunds everyone through its own refund |
+| `refundNotFound` | The settled transaction holds no cooling-off refund to this buyer in this sale |
 | `contractRefused` | The contract refused for another reason; the message carries its error |
+
+## Closing a sale
+
+The treasury that owns a sale closes it, and its officers co-sign one authorization entry. A sale that sells out closes during its last purchase, with no entry to sign.
+
+```ts
+const closing = await sale.close({ treasury, validUntil: proposalDeadline + 5 * 60_000 })
+if (!closing.success) return closing
+// Each officer signs closing.data.entryHash, within closing.data.expirationLedger.
+const authorized = await sale.authorizeClose({ prepared: closing.data, signatures })
+if (!authorized.success) return authorized
+// Relay authorized.data.invocation.
+```
+
+`close` simulates the close and returns the one entry the treasury signs. `validUntil` is the moment, in Unix milliseconds, until which the signed entry must stay valid: the platform passes its proposal deadline plus five minutes, so officers who sign at the end of the window still have time for the close to land. The SDK turns it into an expiration ledger from the latest ledger's close time and the network's target ledger time, rounding up to the next ledger. Ledgers that close faster than the target spend the entry early, which the five minutes absorb. A purchase entry keeps its fixed 360 ledgers, about thirty minutes. A moment the chain has already reached, or reaches while the close is prepared, is refused as `validUntilPassed`, and one past the longest lifetime the network allows an entry (`max_entry_ttl`, about 180 days on testnet) as `validUntilTooLate`. `authorizeClose` takes one `{ address, signature }` per officer, each a `0x`-prefixed hex ed25519 signature over the entry hash. Without asking the chain, it refuses an entry that is not this treasury's close of this sale, and a signature that is not over the entry as prepared, expiration ledger included. It then reads the treasury's signers and refuses a signature by anyone else, or fewer distinct officers than the treasury's threshold, before anything is simulated. Last, it puts every signature on the entry in raw public key order and simulates the signed close again.
+
+`read()` reports `finalizableAt` from the sale's first purchase on: the time, in Unix milliseconds, from which the sale can be finalized and its distribution begin. The contract counts it from the latest purchase and keeps it after `finalize`, so a Successful sale still reports its distribution date. While the sale is Active the time moves with each purchase, and a Failed sale distributes nothing. Before any purchase the field is absent.
+
+## Cooling-off refunds
+
+A buyer may undo their investments while each one's cooling-off window is open. `investments` lists what the buyer holds; an investor refunds through `coolingOffRefund` and `authorizeRefund`, as `buy` and `authorize` do; a treasury refunds through `treasuryCoolingOffRefund` and `authorizeTreasuryRefund`, as `close` and `authorizeClose` do; `refundReceipt` reads what came back, for either.
+
+```ts
+const held = await sale.investments({ buyer })
+if (!held.success) return held
+// Each investment: { receipt, quotas, paid, purchasedAt, refundableUntil }, times in Unix milliseconds.
+
+const prepared = await sale.coolingOffRefund({ buyer })
+if (!prepared.success) return prepared
+// The buyer signs prepared.data.entryHash with their wallet.
+const authorized = await sale.authorizeRefund({ prepared: prepared.data, signature })
+if (!authorized.success) return authorized
+// Relay authorized.data.invocation, then read the refund from the settled transaction.
+const refund = sale.refundReceipt({ buyer, transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta } })
+```
+
+```ts
+const refunding = await sale.treasuryCoolingOffRefund({ treasury, validUntil: approvalDeadline })
+if (!refunding.success) return refunding
+// Each officer signs refunding.data.entryHash, within refunding.data.expirationLedger.
+const authorized = await sale.authorizeTreasuryRefund({ prepared: refunding.data, signatures })
+if (!authorized.success) return authorized
+// Relay authorized.data.invocation, then read the refund with refundReceipt({ buyer: treasury, transaction }).
+```
+
+`investments` takes any account, a treasury's included. An investment is refundable while the ledger time is at or before its `refundableUntil`. A buyer with nothing reserved has no investments.
+
+The refund returns every investment still inside its window when the transaction lands, so a prepared refund names no amount. An investment whose window closes in between stays, and `refundReceipt` reports the quotas and amount actually returned. If the allowlist refused to restore the buyer's allocation, the money still comes back and `chargedReceipts` names the receipts whose allocation stays consumed; otherwise it is empty.
+
+The entry covers `cooling_off_refund(buyer)` alone: the payment back and the allowlist restore are the sale's own calls. An investor's entry lives 360 ledgers, as a purchase's does. A treasury's lives until `validUntil`, converted and checked as for a close, and its signatures are checked against the treasury's signers and threshold before the signed refund is simulated. The SDK does not bound `validUntil` by the windows: an approval that outlives the earliest window still refunds the investments inside theirs.
+
+## Earning yield
+
+The yield module puts an amount from the investor's wallet into a yield vault and takes it all back out, each time with one signature from the investor. The interface names no provider; the Stellar implementation talks to a [DeFindex](https://docs.defindex.io) vault of one asset by calling the vault contract directly. It follows the sale's steps: prepare, the owner signs the entry hash, authorize, relay.
+
+```ts
+const client = bwb.select(CHAIN_ID.STELLAR_TESTNET)
+if (!client.success) return client
+const vault = client.data.yield({ vault: vaultAddress })
+
+const view = await vault.read() // asset, sharePrice, totalFunds, fees, strategies, paused, ledger, closeTime
+const prepared = await vault.deposit({ owner, amount }) // the app chooses the amount
+if (!prepared.success) return prepared
+// The owner signs prepared.data.entryHash with their wallet.
+const authorized = await vault.authorize({ prepared: prepared.data, signature })
+if (!authorized.success) return authorized
+// Relay authorized.data.invocation from a channel under the sponsor's fee-bump, then:
+const receipt = vault.receipt({ owner, transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta } })
+
+const position = await vault.position({ owner }) // shares and their value now
+const earned = vault.accruedYield({ value: position.data.value, receipts }) // may be negative
+const rate = vault.annualYield({ from: aDayOrMoreAgo, to: today }) // 0.08 is 8% a year
+
+const out = await vault.withdraw({ owner }) // always burns every share the owner holds
+```
+
+- `deposit` asks for exactly the amount; `withdraw` has no amount and sets a minimum out 0.5% below what the withdraw pays when simulated (with no minimum) just before.
+- Amounts are integers in the asset's smallest unit. Shares have 7 decimals; `sharePrice` is asset units per whole share (10^7 share units), rounded down.
+- Every read carries a `ledger` and its `closeTime`: the latest ledger when the read began. Its values come from that ledger or one a few seconds newer, never older, so the stamp never makes data look fresher than it is.
+- `accruedYield` is the current value minus everything deposited since the last withdraw; the app keeps the receipts. `annualYield` compounds the change between two share-price readings and refuses readings less than a day apart (`historyTooShort`) or a newer one more than 48 hours old, or with a close time or `now` that is not a finite number (`staleReading`), and a reading without a share price, from a vault with no shares (`noSharePrice`). Store the share price once a day to feed it.
+- DeFindex pauses strategies, not vaults. The SDK applies no rule for a paused strategy: deposits and withdrawals go through, and `paused` is true in `read()` when any strategy is paused. A deposit made then stays idle in the vault.
+
+Refusals are the sale's chain, signature, balance and `contractRefused` codes, plus `invalidOwner`, `invalidAmount`, `unsupportedVault` (not a vault, more than one asset, or an asset whose decimals cannot be read), `nothingToWithdraw`, `receiptNotFound`, `historyTooShort`, `staleReading` and `noSharePrice`.
+
+### Testnet vault
+
+[`scripts/defindex-vault.sh`](../scripts/defindex-vault.sh) creates the vault the module points at and records it as `defindex-vault` in `deployments/<network>.json`; `--help` lists its settings and `--dry-run` prints every command without sending one. Three things to know before running it:
+
+- DeFindex's `fixed_apr` strategy is not installed on testnet. A build from `strategies/fixed_apr` in [defindex-io/stellar-contracts](https://github.com/defindex-io/stellar-contracts) is committed in `stellar/defindex/wasm/` (how it was built is in that crate's `src/lib.rs`); the script uploads it by default, or another file given as `FIXED_APR_WASM`.
+- A vault's first deposit stays idle even with `invest: true`, because the vault invests new deposits in the ratio already invested, which is zero. The script's last step has the manager `rebalance` the first deposit into the strategy, so later deposits go straight in.
+- The strategy credits yield only when someone calls its `harvest(from)`, which needs no authorization. The share price rises after each harvest, not continuously.
+
+### Reconciliation export
+
+`bun run yield-export` reads the vault's `deposit` and `withdraw` events from the RPC over a ledger range and writes a CSV that reconciles shares, underlying value, deposits, withdrawals and income (SCF D6, criterion 2):
+
+```bash
+bun run yield-export --start-ledger 1234567 --out yield-export.csv   # vault from deployments/testnet.json
+bun run yield-export --start-ledger 1234567 --end-ledger 1240000 --vault C... --rpc https://...
+```
+
+Each event carries the vault's total shares and total funds just before it, so each row has the share price the event ran at and the totals before and after it. Without `--end-ledger` the vault's totals are read first and the range runs to the ledger of that read, ending with a `snapshot` row of those totals (a flow landing after the read is left out of both); the RPC serves no past state, so a closed range (`--end-ledger` included) has no snapshot. `income` is the change in total funds since the previous row that no deposit or withdraw explains: the yield harvested in between, net of fees.
+
+The export checks that every event starts from the shares the previous one left and that the last one leaves the vault's current total supply, so shares minted minus shares burned equals the supply. It prints the summary and any break to stderr and exits 1 when the rows do not reconcile. The vault's first deposit mints 1,000 shares to the vault itself (DeFindex's minimum liquidity); the event counts them, so they reconcile. Rows hold ledger, time, transaction, account address and amounts, nothing else.
+
+The RPC keeps events for about seven days. Run the export within a week of the flow and commit the CSV with the evidence.
+
+## Bridging between chains
+
+A conversion moves a holder's token currency between their own accounts, in one hop or several. A bridge is the hop that takes it from one chain, the source, to another, the destination. The `Bridge` interface has one strategy per chain:
+
+| Method | What it does |
+|---|---|
+| `send` | Prepares what the holder signs at the source, capped at `maxFee`, and when those signatures expire (`expiresAt`, Unix milliseconds) |
+| `authorizeSend` | Takes one signature per entry of `toSign`, in its order, and returns what to submit, in order |
+| `attestation` | Reads, by the source transaction, the provider's proof that the value left the source |
+| `receive` | Prepares the delivery at the destination from that proof |
+| `sentReceipt` | Reads what left the source |
+| `receivedReceipt` | Reads what arrived at the destination and the fee the provider kept |
+
+The pure rules below need no chain.
+
+`rescale(amount, decimals)` moves an amount between six and seven decimals. Adding a digit is always exact; removing one is refused as `losesPrecision` unless that digit is zero.
+
+`reconcile({ sent, received, fee })` checks that what left the source equals what arrived plus the fee. It compares at the finer of the decimals, so no digit is dropped to make the sides agree, and refuses a mismatch as `amountsDisagree`.
+
+`standingOf({ quoteExpiresAt, now, source })` says where a conversion stands from what the source chain, the provider and each delivery attempt report:
+
+| State | When | Left the source |
+|---|---|---|
+| `awaitingSignature` | Nobody signed and the quote has not expired | No |
+| `expired` | Nobody signed before the quote expired | No |
+| `sending` | Signed and sent, not confirmed yet | No |
+| `failed` | The source refused it; the balance is untouched | No |
+| `inTransit` | Confirmed at the source, waiting on the proof or on a delivery, with the attempts so far | Yes |
+| `awaitingStaff` | Ten delivery attempts failed or timed out; a person retries it | Yes |
+| `delivered` | A delivery landed, or was refused because an earlier one already had | Yes |
+
+Once value has left the source, the only end is `delivered`, whatever the quote's expiry says.
+
+| Refusal | Meaning |
+|---|---|
+| `losesPrecision` | The amount has a digit the target decimals cannot hold |
+| `amountsDisagree` | What left the source differs from what arrived plus the fee |
+| `trustlineMissing` | The destination account cannot hold the token currency |
+| `invalidRecipient` | The recipient or the account allowed to deliver is not the one the destination requires |
+| `alreadyDelivered` | The destination already accepted this delivery |
+| `destinationNotSupported` | The strategy cannot reach that chain from this one |
+| `chainMismatch` | The client serves another chain than the strategy's, or the side named is on another chain |
+| `chainUnavailable` | No endpoint of the chain answered |
+| `providerUnavailable` | Circle did not answer, answered 5xx, or limited the rate |
+| `invalidHolder` | The holder is not an account address |
+| `signatureMismatch` | A signature is missing, out of order, or not the holder's over the entry |
+| `unexpectedAuthorization` | The prepared send is not the allowance and the burn this strategy prepares |
+| `entryExpired` | The chain reached the entries' expiration ledger; prepare the send again |
+| `contractRefused` | The contract refused for another reason; the message carries its error |
+| `unexpectedResponse` | The chain or Circle answered in a shape this version cannot read |
+| `transactionNotFound` | The chain does not hold the transaction, or no longer does |
+| `transactionFailed` | The transaction failed on chain |
+| `transferNotFound` | The transaction moved no USDC the way a burn or a delivery does |
+
+### From and into Stellar
+
+From Stellar the holder signs two entries in one step, an allowance and the burn, because the burn's authorization does not cover the debit. `send` returns them in that order: the USDC allowance for Circle's TokenMessengerMinter, for exactly the amount and live until the entries' expiration ledger, and `deposit_for_burn` into Base. The entries expire 360 ledgers after the latest, about thirty minutes, and `expiresAt` estimates that moment from the latest ledger's close time and the network's target ledger time. The burn names the Base recipient and leaves the destination caller open, so any account can deliver it. It asks for standard finality: Circle offers no fast transfer from Stellar, whose standard attestation took 13 seconds on testnet, and charges no fee. The amount is in USDC's seven decimals and must end in a zero, since the message carries six and the burn would leave the seventh digit behind.
+
+`authorizeSend` checks both signatures before anything reaches the chain, then simulates the signed allowance. It returns two invocations for the relay: the allowance, then the burn, which can only be prepared once the allowance has landed. The allowance passes for a holder with no USDC trustline or too little USDC, so such a holder is refused only when the burn is prepared, after the allowance has landed; the balance stays untouched. `attestation` reads Circle's sandbox on testnet and its production API on mainnet, by the burn's transaction; a burn Circle has not seen yet reads as pending.
+
+Into Stellar, `receive` prepares `mint_and_forward` on Circle's CctpForwarder with the message and attestation; Circle relays nothing into Stellar, so the platform submits it. A recipient with no USDC trustline is refused as `trustlineMissing` in simulation, before the ledger, and the same message is delivered once the trustline exists. A message already minted is refused as `alreadyDelivered`.
+
+`sentReceipt` reads the USDC that moved into the TokenMessengerMinter; `receivedReceipt` reads what the forwarder paid the recipient and, as the fee, what Circle minted to anyone else. Both are in seven decimals, ready for `reconcile`.
+
+| Contract | Testnet | Mainnet |
+|---|---|---|
+| TokenMessengerMinter | `CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP` | `CAE2G5Z77UP7GYPYGFOWFGW7C7J6I4YP2AFGSADRKQY62SYUFLPNFTXL` |
+| CctpForwarder | `CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ` | `CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T` |
+
+### Base, through Circle's CCTP
+
+`baseBridge({ chainId, client })` takes a Base chain id and a viem public client for that chain. It bridges only to the Stellar chain of the same environment, and carries USDC through Circle's CCTP V2.
+
+```ts
+import { baseBridge, CHAIN_ID } from '@bwb-labs/sdk'
+
+const bridge = baseBridge({ chainId: CHAIN_ID.BASE_TESTNET, client })
+const quote = await bridge.quote({ destinationChainId: CHAIN_ID.STELLAR_TESTNET, amount })
+if (!quote.success) return quote
+const sent = await bridge.send({ holder, recipient, destinationChainId: CHAIN_ID.STELLAR_TESTNET, amount, maxFee: quote.data.maxFee })
+```
+
+- `quote` asks Circle for its Fast allowance and fee. When the allowance covers the amount it quotes Fast, capped at Circle's fee rounded up to the next unit, in about 10 seconds; otherwise Standard, with no fee, in about 26 minutes.
+- `send` returns one batch for one user operation: the USDC allowance to Circle's token messenger, then `depositForBurnWithHook`. The batch is an ERC-7579 batch execution, `abi.encode((address target, uint256 value, bytes callData)[])`, and its `hash` is the batch's keccak-256, which identifies it and is not what the holder signs. The burn names `CctpForwarder` as both its recipient and its destination caller, and its hook data names the holder's Stellar account. A burn whose fee cap is not below its amount is refused as `contractRefused`, since the token messenger would revert it. It burns Fast unless the allowance is short or `maxFee` is below the Fast fee. The send expires 30 minutes after it is prepared, as a Stellar send does.
+- `authorizeSend` takes the one signature over the holder's user operation and returns one submission, `abi.encode(bytes batch, bytes signature)`. It refuses a burn that does not go to `CctpForwarder` as `send` built it. The wallet provider builds the user operation and its hash, so the SDK checks the signature's count, the batch and the expiry, never the signer.
+- `checkSendIntoStellar({ chainId, payload, recipient })` refuses a batch as `invalidRecipient` unless its one burn goes to Stellar with `CctpForwarder` as recipient and destination caller and hook data that forwards to `recipient` and nothing else, and as `unexpectedAuthorization` when the batch is anything but the USDC allowance followed by a burn of that same amount. Any other value loses the funds, so the batch is checked again before it is relayed.
+- `attestation` reads Circle's message and attestation by the burn's transaction hash; a burn Circle has not seen or not confirmed is `pending`.
+- `receive` prepares `receiveMessage` on Circle's message transmitter as a batch of one call, which anyone may send since a burn into Base leaves the destination caller open. A message whose nonce Base has already used is refused as `alreadyDelivered`.
+- `sentReceipt` reads the burn's amount, and `receivedReceipt` the amount minted and the fee Circle kept, at six decimals, for `reconcile`.
+
+| Contract | Base Sepolia | Base |
+|---|---|---|
+| USDC | `0x036CbD53842c5426634e7929541eC2318f3dCF7e` | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` |
+| TokenMessengerV2 | `0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA` | `0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d` |
+| MessageTransmitterV2 | `0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275` | `0x81D40F21F12A8F0E3252Bccb954D722d4c464B64` |
+| CctpForwarder, on Stellar | `CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ` | `CBZL2IH7F6BIDAA3WBNXYKIXSATJGMSW7K5P5MJ6STX5RXN47TZJDF5T` |
 
 ## Usage
 

@@ -19,6 +19,7 @@ members = [
     "contracts/offer-holdings-distributor-factory",
     "contracts/offer-holdings-distributor-factory/upgrade-fixture",
     "contracts/integration-tests",
+    "defindex",
 ]
 
 [workspace.package]

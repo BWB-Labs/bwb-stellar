@@ -30,5 +30,8 @@ for package in offer-token-upgrade-fixture offer-allowlist-upgrade-fixture offer
   stellar contract build --package "$package" --out-dir target/fixtures >/dev/null
 done
 
+echo ">> script checks"
+scripts/defindex-vault.test.sh
+
 echo ">> cargo test"
 cargo test --workspace "$@"

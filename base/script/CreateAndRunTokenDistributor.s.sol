@@ -9,7 +9,7 @@ import {TokenDistributor} from "../src/TokenDistributor.sol";
 
 /**
  * @title CreateAndRunTokenDistributor
- * @notice Creates a TokenDistributor clone, funds it with BRLA, and splits the payout between advisor and deployer.
+ * @notice Creates a TokenDistributor clone, funds it with the payment token, and splits the payout between advisor and deployer.
  */
 contract CreateAndRunTokenDistributor is Script {
     /**
@@ -17,15 +17,16 @@ contract CreateAndRunTokenDistributor is Script {
      */
     function run() external {
         address factoryAddress = vm.envAddress("TOKEN_DISTRIBUTOR_FACTORY_ADDRESS");
-        address brlaTokenAddress = vm.envAddress("BRLA_TOKEN_ADDRESS");
+        address paymentTokenAddress = vm.envAddress("PAYMENT_TOKEN_ADDRESS");
         address ownerAddress = vm.envAddress("DEPLOYER_ADDRESS");
         address advisorAddress = vm.envAddress("ADVISOR_ADDRESS");
-        uint256 totalBrla = vm.envUint("BRLA_DISTRIBUTION_TOTAL");
-        require(totalBrla > 0, "Distribution amount must be > 0");
+        uint256 totalPayment = vm.envUint("BRLA_DISTRIBUTION_TOTAL");
+        require(totalPayment > 0, "Distribution amount must be > 0");
 
         string memory distributorName = _envStringOrDefault("TOKEN_DISTRIBUTOR_NAME", "Advisor/Deployer Distribution");
-        string memory distributorDescription =
-            _envStringOrDefault("TOKEN_DISTRIBUTOR_DESCRIPTION", "One-off BRLA split between advisor and deployer");
+        string memory distributorDescription = _envStringOrDefault(
+            "TOKEN_DISTRIBUTOR_DESCRIPTION", "One-off payment token split between advisor and deployer"
+        );
 
         TokenDistributorFactory factory = TokenDistributorFactory(factoryAddress);
 
@@ -33,21 +34,21 @@ contract CreateAndRunTokenDistributor is Script {
         address distributor = factory.createTokenDistributor(ownerAddress, distributorName, distributorDescription);
         console2.log("TokenDistributor deployed at", distributor);
 
-        IERC20 brla = IERC20(brlaTokenAddress);
-        brla.transfer(distributor, totalBrla);
-        console2.log("Funded distributor with", totalBrla);
+        IERC20 token = IERC20(paymentTokenAddress);
+        token.transfer(distributor, totalPayment);
+        console2.log("Funded distributor with", totalPayment);
 
         address[] memory recipients = new address[](2);
         recipients[0] = advisorAddress;
         recipients[1] = ownerAddress;
 
         uint256[] memory amounts = new uint256[](2);
-        uint256 half = totalBrla / 2;
+        uint256 half = totalPayment / 2;
         amounts[0] = half;
-        amounts[1] = totalBrla - half;
+        amounts[1] = totalPayment - half;
 
-        TokenDistributor(distributor).distributeTokens(brlaTokenAddress, recipients, amounts);
-        console2.log("Distributed BRLA to advisor and deployer");
+        TokenDistributor(distributor).distributeTokens(paymentTokenAddress, recipients, amounts);
+        console2.log("Distributed payment token to advisor and deployer");
         vm.stopBroadcast();
 
         console2.log("Token distribution complete");
