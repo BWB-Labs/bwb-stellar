@@ -1,7 +1,7 @@
 import { Asset, Keypair, StrKey, xdr } from '@stellar/stellar-sdk/base'
 import type { Server } from '@stellar/stellar-sdk/rpc'
 
-import { UNPAYABLE_REASON, type FailedSaleRefund, type UnpayableReason } from '../sale.js'
+import { UNPAYABLE_REASON, type UnpayableReason } from '../sale.js'
 import { isRecord } from './contract-calls.js'
 
 /** The most investors, and the most event units, the contract refunds in one call. */
@@ -80,17 +80,15 @@ function blockOf(trustline: xdr.TrustLineEntry | undefined, paid: bigint): Unpay
   return balance + paid > limit - buying ? UNPAYABLE_REASON.TRUSTLINE_LIMIT_EXCEEDED : undefined
 }
 
-/** The buyers whose refund in `asset` would fail, each with the reason. */
-export async function unpayableAmong(
-  server: Server,
-  asset: Asset,
-  holdings: Array<Holding>,
-): Promise<FailedSaleRefund['unpayable']> {
-  const trustlines = await trustlinesOf(server, asset, holdings.map(({ buyer }) => buyer))
-  return holdings.flatMap(({ buyer, paid }) => {
-    const reason = buyer === asset.getIssuer() ? undefined : blockOf(trustlines.get(buyer), paid)
-    return reason === undefined ? [] : [{ buyer, reason }]
-  })
+/** The accounts a payment in `asset` of the amount each is owed would fail to reach, each with the reason. */
+export async function unpayableAmong(server: Server, asset: Asset, owed: Map<string, bigint>): Promise<Map<string, UnpayableReason>> {
+  const trustlines = await trustlinesOf(server, asset, [...owed.keys()])
+  const unpayable = new Map<string, UnpayableReason>()
+  for (const [account, amount] of owed) {
+    const reason = account === asset.getIssuer() ? undefined : blockOf(trustlines.get(account), amount)
+    if (reason !== undefined) unpayable.set(account, reason)
+  }
+  return unpayable
 }
 
 export function groupsOf<T>(items: Array<T>, size: number): Array<Array<T>> {

@@ -6,6 +6,7 @@ import {
   type Asset,
   buildAuthorizationEntryPreimage,
   hash,
+  inspectAuthEntry,
   Keypair,
   nativeToScVal,
   Networks,
@@ -326,7 +327,7 @@ const LEDGER_MS = 5_000
 const MAX_ENTRY_TTL = 3_110_400
 const VALID_UNTIL = (LATEST_CLOSE_TIME + 1_800) * 1_000
 
-function stubCloseChain(simulation: Record<string, unknown>, { reportsSettings = true } = {}) {
+function ledgerSettings() {
   const scpTiming = xdr.LedgerEntryData.configSetting(
     xdr.ConfigSettingEntry.configSettingScpTiming(
       new xdr.ConfigSettingScpTiming({
@@ -354,24 +355,23 @@ function stubCloseChain(simulation: Record<string, unknown>, { reportsSettings =
       }),
     ),
   )
+  return [
+    { configSettingId: xdr.ConfigSettingId.configSettingScpTiming, entry: scpTiming },
+    { configSettingId: xdr.ConfigSettingId.configSettingStateArchival, entry: stateArchival },
+  ].map(({ configSettingId, entry }) => ({
+    key: xdr.LedgerKey.configSetting(new xdr.LedgerKeyConfigSetting({ configSettingId })).toXDR('base64'),
+    xdr: entry.toXDR('base64'),
+    lastModifiedLedgerSeq: 1,
+  }))
+}
+
+const LATEST_LEDGER_ANSWER = { id: 'ab'.repeat(32), sequence: LATEST_LEDGER, protocolVersion: 23, closeTime: String(LATEST_CLOSE_TIME) }
+
+function stubCloseChain(simulation: Record<string, unknown>, { reportsSettings = true } = {}) {
   return stubJsonRpc(({ method }) => {
     if (method === 'getNetwork') return { passphrase: Networks.TESTNET, protocolVersion: 23 }
-    if (method === 'getLatestLedger') {
-      return { id: 'ab'.repeat(32), sequence: LATEST_LEDGER, protocolVersion: 23, closeTime: String(LATEST_CLOSE_TIME) }
-    }
-    if (method === 'getLedgerEntries') {
-      return {
-        entries: (reportsSettings ? [
-          { configSettingId: xdr.ConfigSettingId.configSettingScpTiming, entry: scpTiming },
-          { configSettingId: xdr.ConfigSettingId.configSettingStateArchival, entry: stateArchival },
-        ] : []).map(({ configSettingId, entry }) => ({
-          key: xdr.LedgerKey.configSetting(new xdr.LedgerKeyConfigSetting({ configSettingId })).toXDR('base64'),
-          xdr: entry.toXDR('base64'),
-          lastModifiedLedgerSeq: 1,
-        })),
-        latestLedger: LATEST_LEDGER,
-      }
-    }
+    if (method === 'getLatestLedger') return LATEST_LEDGER_ANSWER
+    if (method === 'getLedgerEntries') return { entries: reportsSettings ? ledgerSettings() : [], latestLedger: LATEST_LEDGER }
     return simulation
   })
 }
@@ -640,7 +640,13 @@ describe('read', () => {
     if (method === 'finalizable_at') return scv.u64(finalizableAt)
     if (method === 'config') return scv.struct({ price: scv.i128(100_000_000n) })
     if (method === 'accounting') {
-      return scv.struct({ supply: scv.i128(1_000n), sold_tokens: scv.i128(3n), raised: scv.i128(300_000_000n) })
+      return scv.struct({
+        supply: scv.i128(1_000n),
+        sold_tokens: scv.i128(3n),
+        raised: scv.i128(300_000_000n),
+        released_tokens: scv.i128(2n),
+        withdrawn: scv.i128(100_000_000n),
+      })
     }
     return scv.struct({ payment_asset: nativeToScVal(USDC, { type: 'address' }) })
   }
@@ -687,6 +693,18 @@ describe('read', () => {
       success: true,
       data: { state: saleState, finalizableAt: 1_793_086_401_000 },
     })
+  })
+
+  it('reports the quotas delivered and what the sale can still pay out', async () => {
+    stubSale('Successful')
+
+    expect(await theSale().read()).toMatchObject({ success: true, data: { releasedQuotas: 2n, withdrawable: 200_000_000n } })
+  })
+
+  it('reports nothing to pay out before the sale is finished', async () => {
+    stubSale('Closing')
+
+    expect(await theSale().read()).toMatchObject({ success: true, data: { withdrawable: 0n } })
   })
 
   it('reports no finalization time before the first purchase', async () => {
@@ -1995,8 +2013,8 @@ function stubHoldings(
   {
     paymentAsset = PAYMENT.contract,
     name = scv.string(`USDC:${PAYMENT_ISSUER}`),
-    refund = () => simulated([]),
-  }: { paymentAsset?: string; name?: xdr.ScVal; refund?: (buyers: Array<string>) => Record<string, unknown> } = {},
+    batch = () => simulated([]),
+  }: { paymentAsset?: string; name?: xdr.ScVal; batch?: (buyers: Array<string>) => Record<string, unknown> } = {},
 ) {
   const answers: Record<string, (args: Array<xdr.ScVal>) => xdr.ScVal> = {
     contracts: () => scv.struct({ payment_asset: scv.address(paymentAsset) }),
@@ -2019,7 +2037,7 @@ function stubHoldings(
       return { entries: entries.reverse(), latestLedger: LATEST_LEDGER }
     }
     const { method: called, args } = simulatedMethod(params)
-    if (called === 'refund') return refund(scValToNative(args[0]))
+    if (called === 'refund' || called === 'release') return batch(scValToNative(args[0]))
     return simulatedWith(answers[called]?.(args) ?? xdr.ScVal.scvVoid())
   })
 }
@@ -2063,7 +2081,7 @@ describe('failedSaleRefund', () => {
   })
 
   it('refuses a sale that has not failed, even when nobody is left to refund', async () => {
-    stubHoldings({}, { refund: () => refusedWith(6203) })
+    stubHoldings({}, { batch: () => refusedWith(6203) })
 
     expect(await theSale().failedSaleRefund({ buyers: holders(1) })).toMatchObject({
       success: false,
@@ -2073,7 +2091,7 @@ describe('failedSaleRefund', () => {
 
   it('refuses when a batch would fail, with the contract’s reason', async () => {
     const [buyer] = holders(1)
-    stubHoldings({ [buyer]: { purchases: 1 } }, { refund: (buyers) => (buyers.length === 0 ? simulated([]) : refusedWith(11)) })
+    stubHoldings({ [buyer]: { purchases: 1 } }, { batch: (buyers) => (buyers.length === 0 ? simulated([]) : refusedWith(11)) })
 
     expect(await theSale().failedSaleRefund({ buyers: [buyer] })).toMatchObject({
       success: false,
@@ -2246,6 +2264,598 @@ describe('refundReceipt for the buyers of a failed sale', () => {
         buyers: [BUYER.publicKey()],
         transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: 'bm90IHhkcg==' },
       }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNREADABLE_TRANSACTION } })
+  })
+})
+
+function stubCalls(answers: Record<string, Record<string, unknown>>) {
+  return stubJsonRpc(({ method, params }) =>
+    method === 'getNetwork'
+      ? { passphrase: Networks.TESTNET, protocolVersion: 23 }
+      : (answers[simulatedMethod(params).method] ?? simulated([])),
+  )
+}
+
+describe('finalize', () => {
+  it('returns the call that finishes the sale, simulated, for anyone to relay', async () => {
+    const requests = stubSimulation(simulated([]))
+
+    const finishing = await theSale().finalize()
+
+    if (!finishing.success) throw new Error(finishing.message)
+    expect(finishing.data.chainId).toBe(CHAIN_ID.STELLAR_TESTNET)
+    expect(relayedCall(finishing.data.invocation)).toEqual({ method: 'finalize', args: [] })
+    expect(requests.map(({ method }) => method)).toContain('simulateTransaction')
+  })
+
+  it('refuses while a cooling-off window is open, naming when the sale can be finished', async () => {
+    stubCalls({ finalize: refusedWith(6214), finalizable_at: simulatedWith(scv.u64(1_795_000_601n)) })
+
+    const finishing = await theSale().finalize()
+
+    expect(finishing).toMatchObject({ success: false, error: { code: SALE_REFUSAL.COOLING_OFF_OPEN } })
+    expect(finishing.message).toContain(new Date(1_795_000_601_000).toISOString())
+  })
+
+  it.each([
+    [6221, SALE_REFUSAL.SALE_NOT_CLOSING],
+    [6217, SALE_REFUSAL.QUOTAS_MISSING],
+    [1000, SALE_REFUSAL.PAUSED],
+    [6228, SALE_REFUSAL.BELOW_MINIMUM],
+  ])('names contract error %i as %s', async (contractError, code) => {
+    stubSimulation(refusedWith(contractError))
+
+    expect(await theSale().finalize()).toMatchObject({ success: false, error: { code } })
+  })
+})
+
+function finalizedBy(contract: string, burned: bigint) {
+  return new xdr.ContractEvent({
+    ext: xdr.ExtensionPoint.v0(),
+    contractId: xdr.ContractId.fromXdrObject(StrKey.decodeContract(contract)),
+    type: xdr.ContractEventType.contract,
+    body: xdr.ContractEventBody.v0(
+      new xdr.ContractEventV0({
+        topics: [scv.symbol('finalized')],
+        data: scv.struct({ raised: scv.i128(300_000_000n), sold_tokens: scv.i128(3n), burned: scv.i128(burned) }),
+      }),
+    ),
+  })
+}
+
+describe('finalizeReceipt', () => {
+  it('reads the quotas the finish burned', () => {
+    expect(theSale().finalizeReceipt({ transaction: settledWith([finalizedBy(SALE, 997n)]) })).toMatchObject({
+      success: true,
+      data: { burned: 997n },
+    })
+  })
+
+  it.each([
+    ['a transaction that did not finish the sale', [refunded()]],
+    ['a finish another contract emitted', [finalizedBy(USDC, 997n)]],
+  ])('finds no finish in %s', (_, events) => {
+    expect(theSale().finalizeReceipt({ transaction: settledWith(events) })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.FINALIZE_NOT_FOUND },
+    })
+  })
+
+  it('says so when the transaction cannot be read, rather than reporting no finish', () => {
+    expect(
+      theSale().finalizeReceipt({ transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: 'bm90IHhkcg==' } }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNREADABLE_TRANSACTION } })
+  })
+})
+
+async function releasing(buyers: Array<string>) {
+  const release = await theSale().release({ buyers })
+  if (!release.success) throw new Error(release.message)
+  return release.data.map((batch) => batch.buyers)
+}
+
+describe('release', () => {
+  it('returns the delivery of the buyers who still hold quotas, each once, for anyone to relay', async () => {
+    const [first, second, deliveredAlready] = holders(3)
+    stubHoldings({ [first]: { purchases: 1 }, [second]: { purchases: 3 } })
+
+    const release = await theSale().release({ buyers: [second, deliveredAlready, first, second] })
+
+    if (!release.success) throw new Error(release.message)
+    expect(release.data).toEqual([{ chainId: CHAIN_ID.STELLAR_TESTNET, buyers: [second, first], invocation: expect.any(String) }])
+    expect(release.data.map(({ invocation }) => relayedCall(invocation))).toEqual([{ method: 'release', args: [[second, first]] }])
+  })
+
+  it.each([
+    [30, [30]],
+    [31, [30, 1]],
+    [61, [30, 30, 1]],
+  ])('delivers %i buyers in batches of %j', async (count, sizes) => {
+    const buyers = holders(count)
+    stubHoldings(Object.fromEntries(buyers.map((buyer) => [buyer, { purchases: 20 }])))
+
+    const delivered = await releasing(buyers)
+
+    expect(delivered.map((batch) => batch.length)).toEqual(sizes)
+    expect(delivered.flat()).toEqual(buyers)
+  })
+
+  it('refuses a sale that has not been finished, even when nobody is left to deliver to', async () => {
+    stubHoldings({}, { batch: () => refusedWith(6202) })
+
+    expect(await theSale().release({ buyers: holders(1) })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.SALE_NOT_SUCCESSFUL },
+    })
+  })
+
+  it.each([
+    [1000, SALE_REFUSAL.PAUSED],
+    [6000, SALE_REFUSAL.SALE_NOT_WHITELISTED],
+    [100, SALE_REFUSAL.QUOTAS_MISSING],
+  ])('refuses the whole release when a batch would fail with contract error %i, as %s', async (contractError, code) => {
+    const [buyer] = holders(1)
+    stubHoldings({ [buyer]: { purchases: 1 } }, { batch: (buyers) => (buyers.length === 0 ? simulated([]) : refusedWith(contractError)) })
+
+    expect(await theSale().release({ buyers: [buyer] })).toMatchObject({ success: false, error: { code } })
+  })
+
+  it('leaves out who received their quotas when asked again', async () => {
+    const [deliveredFirst, deliveredNext] = holders(2)
+    stubHoldings({ [deliveredNext]: { purchases: 1 } })
+
+    expect(await releasing([deliveredFirst, deliveredNext])).toEqual([[deliveredNext]])
+  })
+
+  it('has nothing to relay when nobody holds quotas any more', async () => {
+    stubHoldings({})
+
+    expect(await releasing(holders(2))).toEqual([])
+  })
+
+  it('refuses a buyer that is not an account address, without asking the chain', async () => {
+    const requests = stubHoldings({})
+
+    expect(await theSale().release({ buyers: [BUYER.publicKey(), SALE] })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.INVALID_BUYER },
+    })
+    expect(requests).toEqual([])
+  })
+
+  it('says the response was unexpected when a buyer’s reservation does not read like a sale’s', async () => {
+    stubViews({ release: xdr.ScVal.scvVoid(), reservation: scv.struct({ schema: scv.u32(1) }) })
+
+    expect(await theSale().release({ buyers: holders(1) })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.UNEXPECTED_RESPONSE },
+    })
+  })
+})
+
+function released(contract: string, investor: string, tokens: bigint) {
+  return saleEvent(contract, 'released', investor, scv.struct({ paid: scv.i128(tokens * 100_000_000n), tokens: scv.i128(tokens) }))
+}
+
+describe('releaseReceipt', () => {
+  it('reads each buyer the release delivered to, with their quotas and what they paid for them', () => {
+    const [first, second] = holders(2)
+
+    expect(theSale().releaseReceipt({ transaction: settledWith([released(SALE, first, 2n), released(SALE, second, 5n)]) })).toEqual({
+      success: true,
+      data: [
+        { buyer: first, quotas: 2n, paid: 200_000_000n },
+        { buyer: second, quotas: 5n, paid: 500_000_000n },
+      ],
+      message: expect.any(String),
+    })
+  })
+
+  it('reads no rows from a refund, nor from a release another contract emitted', () => {
+    const transaction = settledWith([refunded({ reason: 'failed' }), released(USDC, BUYER.publicKey(), 2n)])
+
+    expect(theSale().releaseReceipt({ transaction })).toMatchObject({ success: true, data: [] })
+  })
+
+  it('says so when the transaction cannot be read, rather than reporting no release', () => {
+    expect(
+      theSale().releaseReceipt({ transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: 'bm90IHhkcg==' } }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNREADABLE_TRANSACTION } })
+  })
+})
+
+type SaleOnChain = {
+  state?: string
+  finalizableAt?: bigint
+  raised?: bigint
+  withdrawn?: bigint
+  owner?: string
+  payees?: Record<string, HeldTrustline | null>
+  simulation?: Record<string, unknown>
+}
+
+function stubPayoutChain({
+  state = 'Successful',
+  finalizableAt = BigInt(LATEST_CLOSE_TIME),
+  raised = 300_000_000n,
+  withdrawn = 100_000_000n,
+  owner = TREASURY,
+  payees = {},
+  simulation,
+}: SaleOnChain = {}) {
+  const views: Record<string, xdr.ScVal> = {
+    state: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(state)]),
+    finalizable_at: scv.u64(finalizableAt),
+    config: scv.struct({ price: scv.i128(100_000_000n) }),
+    accounting: scv.struct({
+      supply: scv.i128(1_000n),
+      sold_tokens: scv.i128(3n),
+      released_tokens: scv.i128(0n),
+      raised: scv.i128(raised),
+      withdrawn: scv.i128(withdrawn),
+    }),
+    powers: scv.struct({ owner: scv.address(owner) }),
+    contracts: scv.struct({ payment_asset: scv.address(PAYMENT.contract) }),
+    name: scv.string(`USDC:${PAYMENT_ISSUER}`),
+  }
+  const trustlines = Object.entries(payees).flatMap(([payee, trustline]) => (trustline === null ? [] : [trustlineEntry(payee, trustline)]))
+  return stubJsonRpc(({ method, params }) => {
+    if (method === 'getNetwork') return { passphrase: Networks.TESTNET, protocolVersion: 23 }
+    if (method === 'getLatestLedger') return LATEST_LEDGER_ANSWER
+    if (method === 'getLedgerEntries') {
+      const keys = typeof params === 'object' && params !== null && 'keys' in params && Array.isArray(params.keys) ? params.keys : []
+      return { entries: [...ledgerSettings(), ...trustlines].filter(({ key }) => keys.includes(key)), latestLedger: LATEST_LEDGER }
+    }
+    const called = simulatedMethod(params).method
+    const view = views[called]
+    if (view !== undefined) return simulatedWith(view)
+    return simulation ?? refusedWith(6202)
+  })
+}
+
+function payoutCall(legs: Array<{ payee: string; amount: bigint }>, treasury = TREASURY) {
+  return contractCall(SALE, 'withdraw_payment', [
+    scv.vec(legs.map(({ payee, amount }) => scv.struct({ recipient: scv.address(payee), amount: scv.i128(amount) }))),
+    scv.address(treasury),
+  ])
+}
+
+const PAYEES = holders(3)
+const LEGS = [
+  { payee: PAYEES[0], amount: 120_000_000n },
+  { payee: PAYEES[1], amount: 50_000_000n },
+  { payee: PAYEES[2], amount: 30_000_000n },
+]
+const RECEIVING = Object.fromEntries(PAYEES.map((payee) => [payee, {}]))
+
+async function preparedPayout(legs = LEGS) {
+  stubPayoutChain({ payees: RECEIVING })
+  const payout = await theSale().payout({ treasury: TREASURY, legs, validUntil: VALID_UNTIL })
+  if (!payout.success) throw new Error(payout.message)
+  return payout.data
+}
+
+describe('payout', () => {
+  it('returns the one entry the treasury’s officers sign, paying each payee in the order given, valid until the moment the caller names', async () => {
+    const payout = await preparedPayout()
+
+    const entry = xdr.SorobanAuthorizationEntry.fromXDR(payout.entry, 'base64')
+    expect(payout).toEqual({
+      chainId: CHAIN_ID.STELLAR_TESTNET,
+      treasury: TREASURY,
+      legs: LEGS,
+      entry: payout.entry,
+      entryHash: toHex(hash(buildAuthorizationEntryPreimage(entry, EXPIRATION_LEDGER, Networks.TESTNET).toXDR())),
+      expirationLedger: EXPIRATION_LEDGER,
+    })
+  })
+
+  it.each([
+    ['one leg', LEGS.slice(0, 1)],
+    ['several legs', LEGS],
+  ])('builds, for %s, the entry a simulation of the payout asks the treasury for, without simulating it', async (_, legs) => {
+    const simulatedEntry = entryFor(payoutCall(legs), [], TREASURY)
+    const requests = stubPayoutChain({ payees: RECEIVING, simulation: simulated([simulatedEntry]) })
+
+    const payout = await theSale().payout({ treasury: TREASURY, legs, validUntil: VALID_UNTIL })
+
+    if (!payout.success) throw new Error(payout.message)
+    const built = xdr.SorobanAuthorizationEntry.fromXDR(payout.data.entry, 'base64')
+    expect(built.credentials.type).toBe(simulatedEntry.credentials.type)
+    expect(inspectAuthEntry(built).address).toBe(TREASURY)
+    expect(built.rootInvocation.toXDR('base64')).toBe(simulatedEntry.rootInvocation.toXDR('base64'))
+    expect(requests.map(({ params }) => (params !== null && typeof params === 'object' && 'transaction' in params ? simulatedMethod(params).method : undefined))).not.toContain('withdraw_payment')
+  })
+
+  it('builds the very call testnet accepted for a payout in two legs', async () => {
+    const envelope = xdr.TransactionEnvelope.fromXDR(readFileSync(join(import.meta.dirname, 'fixtures/payout-envelope.xdr'), 'utf8').trim(), 'base64')
+    if (envelope.type !== 'envelopeTypeTx') throw new Error('The fixture is not a transaction envelope')
+    const [operation] = envelope.v1.tx.operations
+    if (operation?.body.type !== 'invokeHostFunction') throw new Error('The fixture invokes no contract')
+    const [accepted] = operation.body.invokeHostFunctionOp.auth
+    const owner = 'GCHHQESGCGARAAX3BIHUEHEKHSAFAHBZ3TI5O3L72ONJVTX2UAWJQ62G'
+    const legs = [
+      { payee: owner, amount: 70_000_000_000n },
+      { payee: 'GDNZNRTBQFYIJWIM55KNY6WEGSFLOIZ6CCQ7DP4OJBDWCVMWDTTXAETC', amount: 10_000_000_000n },
+    ]
+    stubPayoutChain({ owner, raised: 80_000_000_000n, withdrawn: 0n, payees: Object.fromEntries(legs.map(({ payee }) => [payee, { limit: 100_000_000_000n }])) })
+
+    const payout = await theSale('CAYQ6SOR3AL4XOTFMBEUATJ56X2KLSTUUJVXKXXYYHJWCKJIEJNDQJUT').payout({ treasury: owner, legs, validUntil: VALID_UNTIL })
+
+    if (!payout.success) throw new Error(payout.message)
+    const built = xdr.SorobanAuthorizationEntry.fromXDR(payout.data.entry, 'base64')
+    expect(built.rootInvocation.toXDR('base64')).toBe(accepted?.rootInvocation.toXDR('base64'))
+  })
+
+  it('prepares the payout of a closed sale once its last cooling-off window is over', async () => {
+    stubPayoutChain({ state: 'Closing', payees: RECEIVING })
+
+    expect(await theSale().payout({ treasury: TREASURY, legs: LEGS, validUntil: VALID_UNTIL })).toMatchObject({ success: true })
+  })
+
+  it('refuses a closed sale while a cooling-off window is open, naming when it closes', async () => {
+    stubPayoutChain({ state: 'Closing', finalizableAt: BigInt(LATEST_CLOSE_TIME + 1), payees: RECEIVING })
+
+    const payout = await theSale().payout({ treasury: TREASURY, legs: LEGS, validUntil: VALID_UNTIL })
+
+    expect(payout).toMatchObject({ success: false, error: { code: SALE_REFUSAL.COOLING_OFF_OPEN } })
+    expect(payout.message).toContain(new Date((LATEST_CLOSE_TIME + 1) * 1_000).toISOString())
+  })
+
+  it.each(['Preparing', 'Active', 'Failed'])('refuses a sale that is %s', async (state) => {
+    stubPayoutChain({ state, payees: RECEIVING })
+
+    expect(await theSale().payout({ treasury: TREASURY, legs: LEGS, validUntil: VALID_UNTIL })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.SALE_NOT_SUCCESSFUL },
+    })
+  })
+
+  it.each([
+    ['no leg', [], SALE_REFUSAL.INVALID_PAYOUTS],
+    ['more than 30 legs', holders(31).map((payee) => ({ payee, amount: 1n })), SALE_REFUSAL.TOO_MANY_PAYEES],
+    ['a payee that is the sale', [{ payee: SALE, amount: 1n }], SALE_REFUSAL.INVALID_PAYOUTS],
+    ['a payee that is not an address', [{ payee: 'nobody', amount: 1n }], SALE_REFUSAL.INVALID_PAYOUTS],
+    ['an amount of zero', [{ payee: PAYEES[0], amount: 0n }], SALE_REFUSAL.INVALID_PAYOUTS],
+    ['a negative amount', [{ payee: PAYEES[0], amount: -1n }], SALE_REFUSAL.INVALID_PAYOUTS],
+  ])('refuses %s, without asking the chain', async (_, legs, code) => {
+    const requests = stubPayoutChain({ payees: RECEIVING })
+
+    expect(await theSale().payout({ treasury: TREASURY, legs, validUntil: VALID_UNTIL })).toMatchObject({ success: false, error: { code } })
+    expect(requests).toEqual([])
+  })
+
+  it('pays 30 payees in one payout', async () => {
+    const payees = holders(30)
+    stubPayoutChain({ payees: Object.fromEntries(payees.map((payee) => [payee, {}])) })
+
+    const legs = payees.map((payee) => ({ payee, amount: 1n }))
+    expect(await theSale().payout({ treasury: TREASURY, legs, validUntil: VALID_UNTIL })).toMatchObject({ success: true })
+  })
+
+  it('refuses a treasury that is not an account address, without asking the chain', async () => {
+    const requests = stubPayoutChain({ payees: RECEIVING })
+
+    expect(await theSale().payout({ treasury: SALE, legs: LEGS, validUntil: VALID_UNTIL })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.INVALID_TREASURY },
+    })
+    expect(requests).toEqual([])
+  })
+
+  it('refuses a treasury that does not own the sale', async () => {
+    stubPayoutChain({ owner: Keypair.random().publicKey(), payees: RECEIVING })
+
+    expect(await theSale().payout({ treasury: TREASURY, legs: LEGS, validUntil: VALID_UNTIL })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.INVALID_TREASURY },
+    })
+  })
+
+  it.each([
+    ['pays out what was raised and not yet paid out', 'Successful', 100_000_000n, 200_000_000n, true],
+    ['pays out more than was raised and not yet paid out', 'Successful', 100_000_000n, 200_000_001n, false],
+    ['pays out, while closed, all that was raised', 'Closing', 0n, 300_000_000n, true],
+    ['pays out, while closed, more than was raised', 'Closing', 0n, 300_000_001n, false],
+  ])('%s', async (_, state, withdrawn, total, success) => {
+    const [payee] = PAYEES
+    stubPayoutChain({ state, withdrawn, payees: { [payee]: { limit: 1_000_000_000n } } })
+
+    const payout = await theSale().payout({ treasury: TREASURY, legs: [{ payee, amount: total }], validUntil: VALID_UNTIL })
+
+    expect(payout).toMatchObject(success ? { success } : { success, error: { code: SALE_REFUSAL.EXCEEDS_WITHDRAWABLE } })
+  })
+
+  it('names every payee that cannot receive the payment asset, with the reason, before anything is signed', async () => {
+    const [receiving, missing, frozen] = PAYEES
+    stubPayoutChain({ payees: { [receiving]: {}, [missing]: null, [frozen]: { flags: FROZEN } } })
+
+    expect(await theSale().payout({ treasury: TREASURY, legs: LEGS, validUntil: VALID_UNTIL })).toMatchObject({
+      success: false,
+      error: {
+        code: SALE_REFUSAL.UNPAYABLE_PAYEES,
+        unpayable: [
+          { payee: missing, reason: UNPAYABLE_REASON.TRUSTLINE_MISSING },
+          { payee: frozen, reason: UNPAYABLE_REASON.BALANCE_FROZEN },
+        ],
+      },
+    })
+  })
+
+  it('adds up the legs of a payee paid twice before checking the room under their trustline', async () => {
+    const [payee] = PAYEES
+    stubPayoutChain({ payees: { [payee]: { balance: TRUSTLINE_LIMIT - 150n } } })
+
+    const legs = [
+      { payee, amount: 100n },
+      { payee, amount: 100n },
+    ]
+    expect(await theSale().payout({ treasury: TREASURY, legs, validUntil: VALID_UNTIL })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.UNPAYABLE_PAYEES, unpayable: [{ payee, reason: UNPAYABLE_REASON.TRUSTLINE_LIMIT_EXCEEDED }] },
+    })
+  })
+
+  it('pays the asset’s own issuer, who needs no trustline', async () => {
+    stubPayoutChain()
+
+    expect(
+      await theSale().payout({ treasury: TREASURY, legs: [{ payee: PAYMENT_ISSUER, amount: 1n }], validUntil: VALID_UNTIL }),
+    ).toMatchObject({ success: true })
+  })
+
+  it('refuses a moment the chain has already passed', async () => {
+    stubPayoutChain({ payees: RECEIVING })
+
+    expect(await theSale().payout({ treasury: TREASURY, legs: LEGS, validUntil: LATEST_CLOSE_TIME * 1_000 })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.VALID_UNTIL_PASSED },
+    })
+  })
+})
+
+describe('authorizePayout', () => {
+  it('signs the payout with the officers’ signatures in raw public key order and relays the call as prepared', async () => {
+    const payout = await preparedPayout()
+    const requests = stubTreasury()
+
+    const authorized = await theSale().authorizePayout({ prepared: payout, signatures: signedBy(payout.entryHash, OFFICERS) })
+
+    if (!authorized.success) throw new Error(authorized.message)
+    const [entry] = simulatedEntries(requests.find(({ method }) => method === 'simulateTransaction')?.params)
+    if (entry?.credentials.type !== 'sorobanCredentialsAddressV2') throw new Error('No address entry simulated')
+    const signers: Array<{ public_key: Uint8Array }> = scValToNative(entry.credentials.addressV2.signature)
+    expect(signers.map(({ public_key }) => toHex(public_key))).toEqual([THIRD, FIRST, SECOND].map((key) => toHex(key.rawPublicKey())))
+    expect(relayedCall(authorized.data.invocation)).toEqual({
+      method: 'withdraw_payment',
+      args: [LEGS.map(({ payee, amount }) => ({ recipient: payee, amount })), TREASURY],
+    })
+  })
+
+  it('refuses as not finished while the sale is closed, and authorizes the same signatures once it is finished', async () => {
+    const payout = await preparedPayout()
+    const signatures = signedBy(payout.entryHash, [FIRST, SECOND])
+    stubTreasury(refusedWith(6202))
+
+    expect(await theSale().authorizePayout({ prepared: payout, signatures })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.SALE_NOT_SUCCESSFUL },
+    })
+    stubTreasury()
+    expect(await theSale().authorizePayout({ prepared: payout, signatures })).toMatchObject({ success: true })
+  })
+
+  it('refuses fewer officers than the treasury’s threshold, without simulating', async () => {
+    const payout = await preparedPayout()
+    const requests = stubTreasury()
+
+    expect(await theSale().authorizePayout({ prepared: payout, signatures: signedBy(payout.entryHash, [FIRST]) })).toMatchObject({
+      success: false,
+      error: { code: SALE_REFUSAL.BELOW_THRESHOLD },
+    })
+    expect(requests.map(({ method }) => method)).not.toContain('simulateTransaction')
+  })
+
+  it('refuses a signature by someone who is not an officer', async () => {
+    const payout = await preparedPayout()
+    stubTreasury()
+
+    expect(
+      await theSale().authorizePayout({ prepared: payout, signatures: signedBy(payout.entryHash, [FIRST, Keypair.random()]) }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.SIGNATURE_MISMATCH } })
+  })
+
+  it.each([
+    ['an amount changed', (legs: typeof LEGS) => [{ ...legs[0], amount: legs[0].amount + 1n }, ...legs.slice(1)]],
+    ['two payees swapped', (legs: typeof LEGS) => [legs[1], legs[0], legs[2]]],
+    ['a leg dropped', (legs: typeof LEGS) => legs.slice(1)],
+    ['a leg added', (legs: typeof LEGS) => [...legs, legs[0]]],
+  ])('refuses a prepared payout with %s after it was prepared, without asking the chain', async (_, change) => {
+    const payout = await preparedPayout()
+    const requests = stubTreasury()
+
+    expect(
+      await theSale().authorizePayout({
+        prepared: { ...payout, legs: change(payout.legs) },
+        signatures: signedBy(payout.entryHash, [FIRST, SECOND]),
+      }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION } })
+    expect(requests).toEqual([])
+  })
+
+  it('refuses a prepared payout whose amounts came back as text, without asking the chain', async () => {
+    const payout = await preparedPayout()
+    const requests = stubTreasury()
+    const stored = JSON.parse(JSON.stringify(payout, (_, value) => (typeof value === 'bigint' ? String(value) : value)))
+
+    expect(
+      await theSale().authorizePayout({ prepared: stored, signatures: signedBy(payout.entryHash, [FIRST, SECOND]) }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION } })
+    expect(requests).toEqual([])
+  })
+
+  it('takes no close for a payout, nor a payout for a close', async () => {
+    const payout = await preparedPayout()
+    const requests = stubTreasury()
+    const signatures = signedBy(payout.entryHash, [FIRST, SECOND])
+    const refusal = { success: false, error: { code: SALE_REFUSAL.UNEXPECTED_AUTHORIZATION } }
+
+    expect(await theSale().authorizePayout({ prepared: { ...payout, entry: closeEntry().toXDR('base64') }, signatures })).toMatchObject(refusal)
+    expect(await theSale().authorizeClose({ prepared: payout, signatures })).toMatchObject(refusal)
+    expect(requests).toEqual([])
+  })
+
+  it.each([
+    [6218, SALE_REFUSAL.EXCEEDS_WITHDRAWABLE],
+    [13, SALE_REFUSAL.TRUSTLINE_MISSING],
+    [1000, SALE_REFUSAL.PAUSED],
+  ])('names contract error %i as %s when the signed payout is simulated', async (contractError, code) => {
+    const payout = await preparedPayout()
+    stubTreasury(refusedWith(contractError))
+
+    expect(
+      await theSale().authorizePayout({ prepared: payout, signatures: signedBy(payout.entryHash, [FIRST, SECOND]) }),
+    ).toMatchObject({ success: false, error: { code } })
+  })
+
+  it('refuses an entry whose expiration ledger has been reached', async () => {
+    const payout = await preparedPayout()
+    stubTreasury(simulated([], EXPIRATION_LEDGER))
+
+    expect(
+      await theSale().authorizePayout({ prepared: payout, signatures: signedBy(payout.entryHash, [FIRST, SECOND]) }),
+    ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.ENTRY_EXPIRED } })
+  })
+})
+
+function paidOut(contract: string, payee: string, amount: bigint) {
+  return saleEvent(contract, 'payment_withdrawn', payee, scv.struct({ amount: scv.i128(amount) }))
+}
+
+describe('payoutReceipt', () => {
+  it('reads each leg the payout paid, in order, a payee paid twice included', () => {
+    const [first, second] = PAYEES
+    const transaction = settledWith([paidOut(SALE, first, 5n), paidOut(SALE, second, 7n), paidOut(SALE, first, 9n)])
+
+    expect(theSale().payoutReceipt({ transaction })).toMatchObject({
+      success: true,
+      data: [
+        { payee: first, amount: 5n },
+        { payee: second, amount: 7n },
+        { payee: first, amount: 9n },
+      ],
+    })
+  })
+
+  it('finds no payout in a release, nor in a payout another contract emitted', () => {
+    const transaction = settledWith([released(SALE, BUYER.publicKey(), 2n), paidOut(USDC, PAYEES[0], 5n)])
+
+    expect(theSale().payoutReceipt({ transaction })).toMatchObject({ success: false, error: { code: SALE_REFUSAL.PAYOUT_NOT_FOUND } })
+  })
+
+  it('says so when the transaction cannot be read, rather than reporting no payout', () => {
+    expect(
+      theSale().payoutReceipt({ transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta: 'bm90IHhkcg==' } }),
     ).toMatchObject({ success: false, error: { code: SALE_REFUSAL.UNREADABLE_TRANSACTION } })
   })
 })

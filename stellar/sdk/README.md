@@ -83,7 +83,7 @@ The entry covers what an investor's does, the purchase and its USDC transfer, wi
 | `chainMismatch` | The configured client reports another network id than its chain id |
 | `chainUnavailable` | No endpoint answered |
 | `invalidBuyer` | The buyer is not an account address |
-| `invalidTreasury` | The treasury is not an account address, or holds no account on chain |
+| `invalidTreasury` | The treasury is not an account address, holds no account on chain, or does not own the sale whose raise it pays out |
 | `unexpectedResponse` | The address did not answer like a sale |
 | `unreadableTransaction` | The settled transaction is malformed or in a format this version cannot read |
 | `investorNotEnabled` | The investor is not on the allowlist |
@@ -111,6 +111,18 @@ The entry covers what an investor's does, the purchase and its USDC transfer, wi
 | `refundNotFound` | The settled transaction holds no refund of the kind asked for, cooling-off or tokenizer, to this buyer in this sale |
 | `invalidReceipts` | A tokenizer refund must name 1 to 20 receipt numbers, each once |
 | `unknownReceipt` | The buyer holds no investment under one of the receipts named, so nothing was refunded |
+| `saleNotClosing` | The sale is not waiting to be finished: it is still active, or already finished or failed |
+| `coolingOffOpen` | A cooling-off window is still open, so the sale cannot be finished yet; the message names when it can |
+| `quotasMissing` | Quotas the sale sold have been moved out of its balance |
+| `paused` | The sale or its offering token is paused |
+| `finalizeNotFound` | The settled transaction holds no finish of this sale |
+| `saleNotSuccessful` | The sale is not finished, so its quotas cannot be delivered nor its raise paid out |
+| `saleNotWhitelisted` | The offering token no longer lets the sale send quotas: its admin removed the sale from the token's whitelist |
+| `tooManyPayees` | A payout names more than 30 legs |
+| `invalidPayouts` | A payout names no leg, a payee that is not an account address, or an amount that is not positive |
+| `exceedsWithdrawable` | A payout totals more than the sale raised less what it already paid out |
+| `unpayablePayees` | Some payee cannot receive the payment asset; the refusal lists each in `unpayable`, with the reason |
+| `payoutNotFound` | The settled transaction pays no leg of this sale's payout |
 | `contractRefused` | The contract refused for another reason; the message carries its error |
 
 ## Closing a sale
@@ -128,7 +140,7 @@ if (!authorized.success) return authorized
 
 `close` simulates the close and returns the one entry the treasury signs. `validUntil` is the moment, in Unix milliseconds, until which the signed entry must stay valid: the platform passes its proposal deadline plus five minutes, so officers who sign at the end of the window still have time for the close to land. The SDK turns it into an expiration ledger from the latest ledger's close time and the network's target ledger time, rounding up to the next ledger. Ledgers that close faster than the target spend the entry early, which the five minutes absorb. The entry of an investor's purchase keeps its fixed 360 ledgers, about thirty minutes. A moment the chain has already reached, or reaches while the close is prepared, is refused as `validUntilPassed`, and one past the longest lifetime the network allows an entry (`max_entry_ttl`, about 180 days on testnet) as `validUntilTooLate`. `authorizeClose` takes one `{ address, signature }` per officer, each a `0x`-prefixed hex ed25519 signature over the entry hash. Without asking the chain, it refuses an entry that is not this treasury's close of this sale, and a signature that is not over the entry as prepared, expiration ledger included. It then reads the treasury's signers and refuses a signature by anyone else, or fewer distinct officers than the treasury's threshold, before anything is simulated. Last, it puts every signature on the entry in raw public key order and simulates the signed close again.
 
-`read()` reports `finalizableAt` from the sale's first purchase on: the time, in Unix milliseconds, from which the sale can be finalized and its distribution begin. The contract counts it from the latest purchase and keeps it after `finalize`, so a Successful sale still reports its distribution date. While the sale is Active the time moves with each purchase, and a Failed sale distributes nothing. Before any purchase the field is absent.
+`read()` reports `finalizableAt` from the sale's first purchase on: the time, in Unix milliseconds, from which the sale can be finalized and its distribution begin. The contract counts it from the latest purchase and keeps it after `finalize`, so a Successful sale still reports its distribution date. While the sale is Active the time moves with each purchase, and a Failed sale distributes nothing. Before any purchase the field is absent. It also reports `releasedQuotas`, the quotas already delivered to their buyers, and `withdrawable`, what the sale can still pay out: what it raised less what it paid out, once the sale is Successful, and zero before.
 
 ## Cooling-off refunds
 
@@ -231,6 +243,65 @@ One buyer who cannot receive the payment asset fails their whole batch, so such 
 A freeze of the sale's own balance is no buyer's fault: it refuses the whole refund as `balanceFrozen`. A sale paid in a token that is not an issued Stellar asset is refused as `unexpectedResponse`.
 
 `refundReceipt` with the `buyers` of a batch in place of one `buyer` answers one row for each buyer that transaction refunded: what it answers for a [cooling-off refund](#cooling-off-refunds), and the `buyer`. A failed sale's refund is read with `buyers` even for one buyer: with `buyer`, only a cooling-off refund is found. A batch whose buyers had all been refunded already pays nobody and reads as an empty list, not as `refundNotFound`.
+
+## Distributing a sale
+
+A closed sale is finished once every cooling-off window has run out: from then on no investment can be undone, its unsold quotas are burned, its quotas can be delivered and its raise paid out.
+
+```ts
+const finishing = await sale.finalize()
+if (!finishing.success) return finishing
+// Relay finishing.data.invocation, then read what it burned from the settled transaction.
+const finished = sale.finalizeReceipt({ transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta } })
+```
+
+Nobody signs `finalize`: anyone may relay it, and the SDK simulates it before returning it. Before `read().finalizableAt` it is refused as `coolingOffOpen`, with that time in the message; a sale that is not closing, still active or already finished or failed, as `saleNotClosing`. It is also refused as `quotasMissing` when quotas the sale sold have been moved out of its balance, and as `paused` while the offering token is paused, since the burn cannot run; both are the tokenizer's to undo, or it fails the sale with `cancel`. `finalizeReceipt` reports the quotas `burned`, and refuses a transaction with no finish of this sale as `finalizeNotFound`.
+
+Once the sale is finished, `release` prepares the delivery of every buyer's quotas. Nobody signs it either.
+
+```ts
+const release = await sale.release({ buyers })
+if (!release.success) return release
+for (const { buyers, invocation } of release.data) {
+  // Relay invocation, then read who received what from the settled transaction.
+  const delivered = sale.releaseReceipt({ transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta } })
+}
+```
+
+One call to the contract delivers to at most 30 buyers, so the buyers come back in batches, each simulated. It reads from the chain who still holds quotas, so a buyer named twice is served once, and those already delivered to drop out: call it again with the same buyers after a batch did not land. A batch relayed twice delivers nothing twice. Before the sale is finished, the release is refused as `saleNotSuccessful`.
+
+No single buyer can fail a batch: the offering token keeps no trustlines and takes any account the sale sends to. A release fails whole, and is refused as such: `paused` while the sale or the offering token is paused, `saleNotWhitelisted` when the token's admin removed the sale from the token's whitelist, and `quotasMissing` when quotas were moved out of the sale's balance after it was finished.
+
+`releaseReceipt` answers one row for each buyer the transaction delivered to: the `buyer`, the `quotas` delivered and what they `paid` for them.
+
+The treasury that owns the sale pays out its raise in one payout, whose officers co-sign one authorization entry with the payees and amounts fixed. They may sign it before the sale is finished, once its last cooling-off window is over, so that one approval covers the finish, the releases and the payout.
+
+```ts
+const paying = await sale.payout({ treasury, legs: [{ payee, amount }], validUntil: approvalDeadline })
+if (!paying.success) return paying
+// Each officer signs paying.data.entryHash, within paying.data.expirationLedger.
+// Relay the finish first: before it lands, authorizePayout is refused as saleNotSuccessful.
+const authorized = await sale.authorizePayout({ prepared: paying.data, signatures })
+if (!authorized.success) return authorized
+// Relay authorized.data.invocation, then read each leg paid from the settled transaction.
+const paid = sale.payoutReceipt({ transaction: { chainId: CHAIN_ID.STELLAR_TESTNET, resultMeta } })
+```
+
+The entry covers `withdraw_payment(legs, treasury)` alone, with the legs in the order given: the sale pays each leg from its own balance. Since the contract refuses that call until the sale is finished, the SDK builds the entry itself rather than from a simulation, and checks before anything is signed:
+
+| Refusal | When |
+|---|---|
+| `tooManyPayees` | More than 30 legs, the most one call pays |
+| `invalidPayouts` | No leg, a payee that is not an account address (which also keeps the sale from paying itself), or an amount that is not positive |
+| `invalidTreasury` | The treasury does not own the sale |
+| `coolingOffOpen` | The sale is closed and a cooling-off window is still open; the message names when it closes |
+| `saleNotSuccessful` | The sale is neither closed nor finished |
+| `exceedsWithdrawable` | The legs total more than the sale raised less what it already paid out |
+| `unpayablePayees` | Some payee cannot receive the payment asset; the refusal's `unpayable` lists each one, with the reason the [failed sale's refund](#failed-sales) gives for a buyer |
+
+While the sale is closed, `read().withdrawable` is still zero, so the legs are sized from `raised`. A payee named in two legs is paid twice, and the room under their trustline is checked for both together. The entry lives until `validUntil`, converted and checked as for a close. `authorizePayout` refuses, without asking the chain, a prepared payout whose treasury, legs or entry no longer agree with each other, so its amounts must come back as `bigint`. It then checks the signatures and the threshold as for a close, and last simulates the signed payout, which passes only once the sale is finished: before that it is refused as `saleNotSuccessful`, and the same prepared payout and signatures authorize it after the finish lands. A payee that dropped their trustline in the meantime fails the simulation as `trustlineMissing`.
+
+`payoutReceipt` answers one row for each leg the transaction paid, in order: the `payee` and the `amount`. A transaction that paid no leg of this sale is refused as `payoutNotFound`, since every payout pays at least one.
 
 ## Earning yield
 
