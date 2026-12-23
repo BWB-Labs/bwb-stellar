@@ -120,8 +120,8 @@ type ContractCallCodes<Code> = {
 
 /**
  * Refusals and chain calls a contract module shares: `contractRefusals` maps a contract's error
- * number to the module's refusal code, and `contract` names the contract in the refusal message
- * ("The sale refused the call: ...").
+ * number, or an error of the network's own such as `Budget, ExceededLimit`, to the module's refusal
+ * code, and `contract` names the contract in the refusal message ("The sale refused the call: ...").
  */
 export function contractCalls<Code extends string>({
   chainId,
@@ -144,8 +144,9 @@ export function contractCalls<Code extends string>({
   }
 
   function contractRefusal(simulationError: string): ResultError<Refusal> {
-    const [, contractCode] = simulationError.match(/Error\(Contract, #(\d+)\)/) ?? []
-    const code = contractCode === undefined ? undefined : contractRefusals[contractCode]
+    const [, hostError = ''] = simulationError.match(/^HostError: Error\((\w+, \w+)\)/) ?? []
+    const [, contractCode = ''] = simulationError.match(/Error\(Contract, #(\d+)\)/) ?? []
+    const code = contractRefusals[hostError] ?? contractRefusals[contractCode]
     return refused(code ?? codes.CONTRACT_REFUSED, `The ${contract} refused the call: ${simulationError}`)
   }
 

@@ -40,6 +40,19 @@ describe('select', () => {
   })
 })
 
+describe('holdingsDistributor', () => {
+  it('is reached from a chain client with the distributor’s address', () => {
+    const client = bwb.select(CHAIN_ID.STELLAR_TESTNET)
+
+    if (!client.success) throw new Error(client.message)
+    expect(client.data.holdingsDistributor({ address: SALE })).toMatchObject({
+      deposit: expect.any(Function),
+      authorizeDeposit: expect.any(Function),
+      claim: expect.any(Function),
+    })
+  })
+})
+
 describe('yield', () => {
   it('is reached from a chain client with the vault address', () => {
     const client = bwb.select(CHAIN_ID.STELLAR_TESTNET)

@@ -1,10 +1,12 @@
 import type { Bridge } from './bridge.js'
 import type { ChainId } from './chains.js'
 import { CHAIN_REFUSAL, type ChainRefusal } from './chain-call.js'
+import type { HoldingsDistributor } from './holdings-distributor.js'
 import { refuse, succeed, type Result } from './result.js'
 import type { Sale, SaleRefusal } from './sale.js'
 import { isStellarChainId, type StellarChainId, type StellarRpc } from './stellar/network.js'
 import { stellarBridge } from './stellar/bridge.js'
+import { stellarHoldingsDistributor } from './stellar/holdings-distributor.js'
 import { stellarSale } from './stellar/sale.js'
 import { stellarYield } from './stellar/yield.js'
 import type { Yield } from './yield.js'
@@ -17,6 +19,7 @@ export type BwbSdkConfig = {
 
 export type ChainClient = {
   sale(offering: { address: string }): Sale
+  holdingsDistributor(distributor: { address: string }): HoldingsDistributor
   yield(vault: { vault: string }): Yield
   bridge(): Bridge
 }
@@ -38,6 +41,7 @@ export function createBwbSdk({ chains }: BwbSdkConfig): BwbSdk {
     return succeed(
       {
         sale: ({ address }) => stellarSale(chainId, chain.rpc, address),
+        holdingsDistributor: ({ address }) => stellarHoldingsDistributor(chainId, chain.rpc, address),
         yield: ({ vault }) => stellarYield(chainId, chain.rpc, vault),
         bridge: () => stellarBridge(chainId, chain.rpc),
       },
