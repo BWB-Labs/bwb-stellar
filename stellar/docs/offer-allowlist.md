@@ -33,7 +33,7 @@ OpenZeppelin `AccessControl` (ADR 0008). Base's owner becomes the admin. Base's 
 | Role | Held by | Can | Granted and revoked by |
 |---|---|---|---|
 | admin | platform multisig | grant and revoke any role, set a role's admin role, start and complete the two-step admin transfer, **upgrade** | the two-step transfer |
-| `allocator` | platform hot key | write allocations (`set_allocations`); grant and revoke `sale` | the admin only: `allocator` has no role-admin |
+| `allocator` | platform hot key; since L8 also the Offer factory, which uses it only to grant `sale` to each sale contract it creates ([offer-factory.md](offer-factory.md#roles)) | write allocations (`set_allocations`); grant and revoke `sale` | the admin only: `allocator` has no role-admin |
 | `sale` | each offering's sale contract | consume room (`consume`); nothing else. Restoring needs no role (see below) | an allocator, or the admin |
 
 `allocator` is the role-admin of `sale`, set at construction, so the backend wires the next offering's sale contract in without a multisig signature, as it does on Base with `setControllerFromController`. Unlike Base, a sale contract holds no power over allocations or over other sales: the "Controller Privilege Escalation" finding of the Base audit (NF-01, accepted there because the backend must wire sales itself) is closed by the split. An allocator cannot add another allocator. The admin can always grant and revoke any role regardless of the role-admin.
@@ -60,7 +60,7 @@ OpenZeppelin `AccessControl` (ADR 0008). Base's owner becomes the admin. Base's 
 | Argument | Meaning |
 |---|---|
 | `admin` | Platform multisig: the access-control admin, and the only upgrader. |
-| `allocators` | Initial allocators, normally the platform hot key. Each offering's deploy batch grants `sale` to its sale contract later, signed by an allocator. |
+| `allocators` | Initial allocators, normally the platform hot key. Since L8 the Offer factory, an allocator itself, grants `sale` to each sale contract in the call that creates it; before L8 the hot key granted it after the deploy. |
 
 It sets the admin, makes `allocator` the role-admin of `sale`, grants `allocator` to each address, and writes `schema_version = 1`. It emits, in this order: `role_admin_changed` for `sale` (with an empty previous role symbol and `allocator` as the new one), one `role_granted` per allocator (with the admin as caller), then `initialized`.
 
@@ -223,3 +223,4 @@ A missing signature fails as `Error(Auth, InvalidAction)`, not as a contract cod
 | `upgrade` | Swap to `offer-allowlist-upgrade-fixture`, a test-only second binary, with the exact `upgraded` event; allocations, usage, an investor's receipt book (its next number and a receipt), both roles, the role-admin, admin and `schema_version` survive; the upgraded code can upgrade again under the same gate and still blocks `renounce_admin`; a hash never uploaded fails; a non-admin cannot swap |
 | `ttl` | The instance, an allocation, a usage entry, the receipt book and the caller's role entry (`allocator` on a write, `sale` on consume and on restore while it is held) are extended on write; a revoked sale's restore extends no role entry and doesn't fail; a grant tops the granted entry up; the sale's role outlives OpenZeppelin's 90 days; the allowlist's reads extend nothing; an untouched old month is left to expire; a late refund of an archived receipt and month restores the entries (the test environment's recording mode) and tops them up |
 | `period` | The date arithmetic against known timestamps, including the `u32` bound (inside the module), and the contract's getter at pinned ledger times (through the client), including 6106 |
+| `fuzz` | Property tests at proptest's default 256 cases: the period of any timestamp against a calendar walked year by year and month by month, near every month start and at month boundaries up to the `u32` bound, and never going backwards; `current_period` at any ledger time; `consume` passes exactly when the amount fits the room, tried often at one below, at and one above it, and otherwise fails with the code that says why and changes nothing; a passing consume then its restore leaves usage, room and the other receipts as they were, also when the refund comes up to 400 days later; each of several purchases passes or is refused exactly as the room says, and usage after a partial refund is the sum of the live receipts |
