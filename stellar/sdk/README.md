@@ -13,7 +13,7 @@ Balance and payment reads are not part of this release.
 | [`wallet`](src/stellar/wallet.ts) | `ensureStellarWallet`, `walletOpeningOperations` | Reuses the user's Privy embedded Stellar wallet or pregenerates one, and builds the sponsored account creation and USDC trustline. |
 | [`relay`](src/stellar/relay.ts) | `createRelay`, `RELAY_FAILURE` | `submitAsPlatform` for envelopes only platform keys sign; `prepareForSigners` and `submitSigned` for envelopes users or officers sign. Every envelope is sourced from a channel and fee-bumped by the sponsor. |
 | [`treasury`](src/stellar/treasury.ts) | `treasuryCreationOperations`, `signerChangeOperations`, `readSignerSet` | An organization's treasury is a native multisig: its officers are its signers, at one threshold, with the master key disabled. |
-| [`offering`](src/stellar/offering.ts) | `offeringTerms`, `deploymentDigest`, `deploymentOperation`, `isStepApplied`, `DEPLOYMENT_STEPS` | Derives an offering's contract addresses, the digest its officers sign, and the four deployment steps: token, sale, allowlist grant and activation. |
+| [`offering`](src/stellar/offering.ts) | `offeringTerms`, `deploymentDigest`, `deploymentOperation`, `isStepApplied`, `DEPLOYMENT_STEPS`, `holdingsDistributorDeployment` | Derives an offering's contract addresses, the digest its officers sign, and the four deployment steps: token, sale, allowlist grant and activation. Creates an offering's holdings distributor. |
 | [`holdings-distributor`](src/holdings-distributor.ts) | `client.holdingsDistributor({ address })`, `DISTRIBUTOR_REFUSAL`, `UNCLAIMABLE_REASON` | Takes the money the issuer pays back and plans the claims that pay each holder. See [Paying the holders back](#paying-the-holders-back). |
 | [`yield`](src/yield.ts) | `client.yield({ vault })`, `accruedYield`, `annualYield`, `YIELD_REFUSAL` | Deposits into and withdraws all from a yield vault with one signature each, and reads position, share price and rate. See [Earning yield](#earning-yield). |
 | [`soroban`](src/stellar/soroban.ts) | `createContractOperation`, `invokeContractOperation`, `prepareSorobanTransaction`, `simulateRead`, `contractExists`, `scv` | Contract calls: simulation, resource assembly and read-only views. |
@@ -307,6 +307,19 @@ While the sale is closed, `read().withdrawable` is still zero, so the legs are s
 ## Paying the holders back
 
 An offering's [holdings distributor](../docs/offer-holdings-distributor.md) pays its returns to whoever holds its quotas. Its owner, the issuer's treasury, deposits the money with one entry its officers co-sign. Each holder's part, which follows their quotas and is rounded down, then leaves in claims nobody signs.
+
+`holdingsDistributorDeployment` gives the operation that creates the distributor and the address it gets. Each offering has its own.
+
+```ts
+const { address, operation } = holdingsDistributorDeployment({
+  network, deployer, salt, wasmHash, // salt and wasmHash are 32 bytes in hex
+  owner: issuerTreasury, pauser, upgrader,
+  token: offeringToken, paymentAsset,
+})
+// Relay operation, signed by the deployer. contractExists(server, address) says whether it landed.
+```
+
+The deployer and the salt alone fix the address, so a creation sent twice cannot make a second distributor. It is the address of a distributor the deployer creates itself; one its [factory](../docs/offer-holdings-distributor-factory.md) creates gets another.
 
 ```ts
 const distributor = client.data.holdingsDistributor({ address })

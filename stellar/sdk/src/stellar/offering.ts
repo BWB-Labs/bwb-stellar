@@ -186,3 +186,44 @@ export function isStepApplied(rpc: StellarRpc, step: DeploymentStep, terms: Offe
     return !String(state).includes(SALE_PREPARING)
   })
 }
+
+export type HoldingsDistributorTerms = {
+  network: Network
+  deployer: string
+  salt: string
+  wasmHash: string
+  owner: string
+  pauser: string
+  upgrader: string
+  token: string
+  paymentAsset: string
+}
+
+/**
+ * The operation that creates an offering's holdings distributor, and the address it gets. `salt`
+ * and `wasmHash` are 32 bytes in hex; the deployer signs the transaction.
+ */
+export function holdingsDistributorDeployment({
+  network,
+  deployer,
+  salt,
+  wasmHash,
+  owner,
+  pauser,
+  upgrader,
+  token,
+  paymentAsset,
+}: HoldingsDistributorTerms): { address: string; operation: xdr.Operation } {
+  const contract = { deployer, salt: fromHex(salt) }
+  return {
+    address: contractAddressOf({ ...contract, networkId: networkIdOf(network) }),
+    operation: createContractOperation({
+      ...contract,
+      wasmHash: fromHex(wasmHash),
+      constructorArgs: [
+        scv.struct({ owner: scv.address(owner), pauser: scv.address(pauser), upgrader: scv.address(upgrader) }),
+        scv.struct({ token: scv.address(token), payment_asset: scv.address(paymentAsset) }),
+      ],
+    }),
+  }
+}

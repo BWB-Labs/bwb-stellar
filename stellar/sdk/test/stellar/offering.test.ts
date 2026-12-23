@@ -1,4 +1,4 @@
-import { Keypair, Operation } from '@stellar/stellar-sdk/base'
+import { Keypair, Operation, scValToNative, StrKey } from '@stellar/stellar-sdk/base'
 import { describe, expect, it } from 'vitest'
 
 import { NETWORK } from '../../src/stellar/network.js'
@@ -7,9 +7,12 @@ import {
   DEPLOYMENT_STEPS,
   deploymentDigest,
   deploymentOperation,
+  holdingsDistributorDeployment,
   offeringTerms,
+  type HoldingsDistributorTerms,
   type OfferingRequest,
 } from '../../src/stellar/offering.js'
+import { toHex } from '../../src/stellar/signing.js'
 
 const PLATFORM = {
   network: NETWORK.TESTNET,
@@ -68,5 +71,42 @@ describe('deploymentOperation', () => {
     expect(operations.map(({ type, source }) => [type, source])).toEqual(DEPLOYMENT_STEPS.map(() => ['invokeHostFunction', PLATFORM.platform]))
     expect(Buffer.from(deploymentOperation(DEPLOYMENT_STEP.GRANT, terms).toXDR()).includes('grant_role')).toBe(true)
     expect(Buffer.from(deploymentOperation(DEPLOYMENT_STEP.ACTIVATION, terms).toXDR()).includes('activate')).toBe(true)
+  })
+})
+
+describe('holdingsDistributorDeployment', () => {
+  const DEPLOYED: HoldingsDistributorTerms = {
+    network: NETWORK.TESTNET,
+    deployer: 'GABDEXIHWESSJFO64VR2GUVZ25JDTTNWEMF3EFPC7Z5I5QMVOFQDYENI',
+    salt: '0b76561bdb64a55e87937656ea5dd4af850e47353fada0f1b5d3c1cdc868c9f5',
+    wasmHash: '897653d7d35a343a118f1804ef05402d16866b49ebe944497bc95b27c05f20b0',
+    owner: 'GCNVKLDVCW2UIVIOZVDB26E4SH4VP4KPKTQV4QY3WHIBBY4ROCLSJDIZ',
+    pauser: 'GAOX52N3TDQ3SUAXJ6O4GL55JUOR5HNT5V4KQOVEBJB7FWLKCFS67EC2',
+    upgrader: Keypair.random().publicKey(),
+    token: 'CACNDXN74YKAIIGATVUZCSZHAKKWA5MARPX7FV4IEIDPGYIN6XLSZZWT',
+    paymentAsset: 'CCW4PRV5CXNVX3NBPXL5GJ4AEGRNCGQAE3TYBXXK3E6E3HPR3DTXNJGY',
+  }
+
+  it('gives the address testnet gave a distributor created by the same deployer and salt', () => {
+    expect(holdingsDistributorDeployment(DEPLOYED).address).toBe('CCJ5MOSXNJUXANFVQS7JKYC7UCMNUDLZ7EOAPXKOU2CXQGDZV365EYGG')
+  })
+
+  it('creates the contract from the deployer, with its powers and its two contracts', () => {
+    const { body, sourceAccount } = holdingsDistributorDeployment(DEPLOYED).operation
+
+    if (body.type !== 'invokeHostFunction' || body.invokeHostFunctionOp.hostFunction.type !== 'hostFunctionTypeCreateContractV2') {
+      throw new Error('No contract created')
+    }
+    const { contractIdPreimage, executable, constructorArgs } = body.invokeHostFunctionOp.hostFunction.createContractV2
+    if (contractIdPreimage.type !== 'contractIdPreimageFromAddress' || executable.type !== 'contractExecutableWasm') {
+      throw new Error('Not created from an address and a WASM')
+    }
+    expect(sourceAccount?.type === 'keyTypeEd25519' && StrKey.encodeEd25519PublicKey(sourceAccount.ed25519.value)).toBe(DEPLOYED.deployer)
+    expect(toHex(contractIdPreimage.fromAddress.salt.value)).toBe(DEPLOYED.salt)
+    expect(toHex(executable.wasmHash.value)).toBe(DEPLOYED.wasmHash)
+    expect(constructorArgs.map((arg) => scValToNative(arg))).toEqual([
+      { owner: DEPLOYED.owner, pauser: DEPLOYED.pauser, upgrader: DEPLOYED.upgrader },
+      { token: DEPLOYED.token, payment_asset: DEPLOYED.paymentAsset },
+    ])
   })
 })
