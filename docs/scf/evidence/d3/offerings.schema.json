@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Offerings on Stellar testnet: investments, refunds and distributions",
+  "description": "Every offering whose sale contract is on Stellar testnet, from the records of two testnet deployments, in the order they were created. An event is written operation:position, its place in the transaction.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["offerings"],
+  "properties": {
+    "offerings": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/offering" } }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[0-9a-z]{32}$" },
+    "time": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$" },
+    "contract": { "type": "string", "pattern": "^C[A-Z2-7]{55}$" },
+    "transaction": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "event": { "description": "The token transfer the ledger entry is read from.", "type": "string", "pattern": "^\\d+:\\d+$" },
+    "investor": { "description": "A pseudonym, the same in the exports of D3, D4 and D5. The numbers follow the order in which accounts first invested or converted on the platform, on either chain.", "type": "string", "pattern": "^(person|holding) \\d+$" },
+    "units": { "type": "string", "pattern": "^\\d+$" },
+    "money": {
+      "description": "An amount in base units, with its decimals. An investment refused before payment may still be in reais, the currency it was typed in.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["amount", "decimals", "currency"],
+      "properties": {
+        "amount": { "type": "string", "pattern": "^\\d+$" },
+        "decimals": { "enum": [2, 7] },
+        "currency": { "enum": ["USDC", "BRL"] }
+      }
+    },
+    "sent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["transaction", "at"],
+      "properties": {
+        "transaction": { "$ref": "#/$defs/transaction" },
+        "feeBump": { "$ref": "#/$defs/transaction" },
+        "at": { "$ref": "#/$defs/time" }
+      }
+    },
+    "offering": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sale", "token", "state", "unitsOffered", "unitsSold", "invested", "investments", "refunds", "distributions"],
+      "properties": {
+        "sale": { "$ref": "#/$defs/contract" },
+        "token": { "$ref": "#/$defs/contract" },
+        "state": {
+          "description": "The offering's stage on the platform. tokenization: deployed and not open yet. fundraising: open, or sold and not moved to a later stage yet. canceled: called off.",
+          "enum": ["tokenization", "launch", "fundraising", "maturating", "liquidation", "closed", "canceled"]
+        },
+        "coolingOffSeconds": { "description": "The sale's cooling-off window. The released contract accepts no less than 86400, one day. A sale with 300 ran on a test build that differs only in that minimum. Absent where the platform did not record it.", "type": "integer", "minimum": 300 },
+        "unitsOffered": { "$ref": "#/$defs/units" },
+        "unitsSold": { "description": "Units of the investments paid or delivered, net of refunds.", "$ref": "#/$defs/units" },
+        "invested": { "description": "What those investments paid.", "$ref": "#/$defs/money" },
+        "investments": { "type": "array", "items": { "$ref": "#/$defs/investment" } },
+        "refunds": { "type": "array", "items": { "$ref": "#/$defs/refund" } },
+        "distributions": { "type": "array", "items": { "$ref": "#/$defs/distribution" } }
+      }
+    },
+    "investment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "investor", "state", "startedAt", "amount"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "investor": { "$ref": "#/$defs/investor" },
+        "state": {
+          "description": "rejected and expired: nothing was paid. failed: the purchase did not go through. paid: the money is in the sale and no distribution has happened. delivered: a distribution delivered the units. refunded: the buyer was paid back.",
+          "enum": ["pending", "processing", "rejected", "expired", "canceled", "failed", "paid", "delivered", "refunded"]
+        },
+        "startedAt": { "$ref": "#/$defs/time" },
+        "amount": { "$ref": "#/$defs/money" },
+        "units": { "$ref": "#/$defs/units" },
+        "payment": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["transaction", "at", "event"],
+          "properties": {
+            "transaction": { "$ref": "#/$defs/transaction" },
+            "feeBump": { "$ref": "#/$defs/transaction" },
+            "at": { "$ref": "#/$defs/time" },
+            "event": { "$ref": "#/$defs/event" }
+          }
+        },
+        "refund": { "description": "The refund that paid the buyer back.", "$ref": "#/$defs/id" },
+        "distribution": { "description": "The distribution that delivered the units.", "$ref": "#/$defs/id" },
+        "office": { "description": "The accredited office the investment credits: the one that had the investor as an active client when the distribution was proposed. Absent when no office did.", "type": "string", "pattern": "^accredited office \\d+$" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "state": { "enum": ["paid", "delivered", "refunded"] } } },
+          "then": { "required": ["units", "payment"], "properties": { "amount": { "properties": { "currency": { "const": "USDC" } } } } },
+          "else": { "properties": { "units": false, "payment": false } }
+        },
+        { "if": { "properties": { "state": { "const": "refunded" } } }, "then": { "required": ["refund"] }, "else": { "properties": { "refund": false } } },
+        { "if": { "properties": { "state": { "const": "delivered" } } }, "then": { "required": ["distribution"] }, "else": { "properties": { "distribution": false, "office": false } } }
+      ]
+    },
+    "refund": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "reason", "state", "endedAt", "transactions", "entries"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "reason": { "description": "coolingOff: an investment undone inside its cooling-off window. The tokenizer's treasury sends it, so the event's own reason is owner. failedSale: the sale declared failed and its buyers paid back.", "enum": ["coolingOff", "failedSale"] },
+        "state": { "enum": ["pending", "processing", "confirmed", "rejected", "expired", "failed", "canceled"] },
+        "endedAt": { "$ref": "#/$defs/time" },
+        "transactions": { "description": "In the order they landed. A failed sale has the one that declares it failed, then the refunds.", "type": "array", "items": { "$ref": "#/$defs/sent" } },
+        "entries": {
+          "description": "The ledger entries, one per buyer and transaction.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["investor", "amount", "reverses", "transaction", "event"],
+            "properties": {
+              "investor": { "$ref": "#/$defs/investor" },
+              "amount": { "$ref": "#/$defs/money" },
+              "reverses": { "description": "The investments it pays back.", "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/id" } },
+              "transaction": { "$ref": "#/$defs/transaction" },
+              "event": { "$ref": "#/$defs/event" }
+            }
+          }
+        }
+      }
+    },
+    "distribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "state", "endedAt", "transactions", "shares", "deliveries"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "state": { "enum": ["pending", "processing", "confirmed", "rejected", "expired", "failed", "canceled"] },
+        "endedAt": { "$ref": "#/$defs/time" },
+        "transactions": { "description": "In the order they landed: the sale finished, the units delivered, the shares paid.", "type": "array", "items": { "$ref": "#/$defs/sent" } },
+        "shares": {
+          "description": "The commission entries, one per payee, in the order of the split. The last payee takes what rounding leaves.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["payee", "percentage", "treasury", "amount", "transaction", "event"],
+            "properties": {
+              "payee": { "type": "string", "pattern": "^(platform|issuer|tokenizer|accredited office \\d+)$" },
+              "percentage": { "type": "number", "exclusiveMinimum": 0, "maximum": 100 },
+              "treasury": { "type": "string", "pattern": "^G[A-Z2-7]{55}$" },
+              "amount": { "$ref": "#/$defs/money" },
+              "transaction": { "$ref": "#/$defs/transaction" },
+              "event": { "$ref": "#/$defs/event" }
+            }
+          }
+        },
+        "deliveries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["investor", "units", "transaction", "event"],
+            "properties": {
+              "investor": { "$ref": "#/$defs/investor" },
+              "units": { "$ref": "#/$defs/units" },
+              "transaction": { "$ref": "#/$defs/transaction" },
+              "event": { "$ref": "#/$defs/event" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Verification states and the access each one gives",
+  "description": "What the platform answers when a person or an organization in each verification state asks for each operation. The states are the platform's own, whatever the identity provider calls them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["answers"],
+  "properties": {
+    "answers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/answer" } }
+  },
+  "$defs": {
+    "state": {
+      "oneOf": [
+        { "const": "none", "description": "Verification never started." },
+        { "const": "incomplete", "description": "Data or documents are still missing, or were sent back to be redone." },
+        { "const": "pending", "description": "In the identity provider's review, whether a machine or a person does it." },
+        { "const": "approved", "description": "Verified." },
+        { "const": "suspended", "description": "A person approved before who has to verify again. Organizations have no such state." },
+        { "const": "rejected", "description": "Refused by the identity provider." },
+        { "const": "expired", "description": "An organization's forms were not sent in time. The verification of a person does not expire." }
+      ]
+    },
+    "reason": {
+      "oneOf": [
+        { "const": "allowlistNotReady", "description": "The investor has no limit on the sale's allowlist. The platform writes it when the verification is approved." },
+        { "const": "providerAccountNotFound", "description": "The holder has no approved enrolment with the payment provider. It opens from an approved verification." },
+        { "const": "reverificationRequired", "description": "The person has to verify again first." },
+        { "const": "identityUnverified", "description": "The person's verification is not approved." },
+        { "const": "KybRequired", "description": "The organization's verification is not approved." }
+      ]
+    },
+    "answer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subject", "state", "operation", "allowed"],
+      "properties": {
+        "subject": { "enum": ["person", "organization"] },
+        "state": { "$ref": "#/$defs/state" },
+        "operation": { "description": "deposit and withdrawal are in reais. conversion moves USDC between Base and Stellar.", "enum": ["investment", "deposit", "withdrawal", "conversion"] },
+        "allowed": { "description": "Whether the verification lets the operation start. The operation still has its own rules, such as limits and minimum amounts.", "type": "boolean" },
+        "reason": { "$ref": "#/$defs/reason" }
+      },
+      "if": { "properties": { "allowed": { "const": true } } },
+      "then": { "properties": { "reason": false } },
+      "else": { "required": ["reason"] }
+    }
+  }
+}

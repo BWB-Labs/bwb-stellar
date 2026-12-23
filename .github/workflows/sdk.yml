@@ -8,6 +8,7 @@ on:
   pull_request:
     paths:
       - "stellar/sdk/**"
+      - "docs/scf/evidence/**"
       - ".github/workflows/sdk.yml"
 
 jobs:

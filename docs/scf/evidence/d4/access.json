@@ -1,0 +1,332 @@
+{
+  "answers": [
+    {
+      "subject": "person",
+      "state": "none",
+      "operation": "investment",
+      "allowed": false,
+      "reason": "allowlistNotReady"
+    },
+    {
+      "subject": "person",
+      "state": "none",
+      "operation": "deposit",
+      "allowed": false,
+      "reason": "providerAccountNotFound"
+    },
+    {
+      "subject": "person",
+      "state": "none",
+      "operation": "withdrawal",
+      "allowed": false,
+      "reason": "providerAccountNotFound"
+    },
+    {
+      "subject": "person",
+      "state": "none",
+      "operation": "conversion",
+      "allowed": false,
+      "reason": "identityUnverified"
+    },
+    {
+      "subject": "person",
+      "state": "incomplete",
+      "operation": "investment",
+      "allowed": false,
+      "reason": "allowlistNotReady"
+    },
+    {
+      "subject": "person",
+      "state": "incomplete",
+      "operation": "deposit",
+      "allowed": false,
+      "reason": "providerAccountNotFound"
+    },
+    {
+      "subject": "person",
+      "state": "incomplete",
+      "operation": "withdrawal",
+      "allowed": false,
+      "reason": "providerAccountNotFound"
+    },
+    {
+      "subject": "person",
+      "state": "incomplete",
+      "operation": "conversion",
+      "allowed": false,
+      "reason": "identityUnverified"
+    },
+    {
+      "subject": "person",
+      "state": "pending",
+      "operation": "investment",
+      "allowed": false,
+      "reason": "allowlistNotReady"
+    },
+    {
+      "subject": "person",
+      "state": "pending",
+      "operation": "deposit",
+      "allowed": false,
+      "reason": "providerAccountNotFound"
+    },
+    {
+      "subject": "person",
+      "state": "pending",
+      "operation": "withdrawal",
+      "allowed": false,
+      "reason": "providerAccountNotFound"
+    },
+    {
+      "subject": "person",
+      "state": "pending",
+      "operation": "conversion",
+      "allowed": false,
+      "reason": "identityUnverified"
+    },
+    {
+      "subject": "person",
+      "state": "approved",
+      "operation": "investment",
+      "allowed": true
+    },
+    {
+      "subject": "person",
+      "state": "approved",
+      "operation": "deposit",
+      "allowed": true
+    },
+    {
+      "subject": "person",
+      "state": "approved",
+      "operation": "withdrawal",
+      "allowed": true
+    },
+    {
+      "subject": "person",
+      "state": "approved",
+      "operation": "conversion",
+      "allowed": true
+    },
+    {
+      "subject": "person",
+      "state": "suspended",
+      "operation": "investment",
+      "allowed": false,
+      "reason": "reverificationRequired"
+    },
+    {
+      "subject": "person",
+      "state": "suspended",
+      "operation": "deposit",
+      "allowed": false,
+      "reason": "reverificationRequired"
+    },
+    {
+      "subject": "person",
+      "state": "suspended",
+      "operation": "withdrawal",
+      "allowed": false,
+      "reason": "reverificationRequired"
+    },
+    {
+      "subject": "person",
+      "state": "suspended",
+      "operation": "conversion",
+      "allowed": false,
+      "reason": "identityUnverified"
+    },
+    {
+      "subject": "person",
+      "state": "rejected",
+      "operation": "investment",
+      "allowed": false,
+      "reason": "allowlistNotReady"
+    },
+    {
+      "subject": "person",
+      "state": "rejected",
+      "operation": "deposit",
+      "allowed": false,
+      "reason": "providerAccountNotFound"
+    },
+    {
+      "subject": "person",
+      "state": "rejected",
+      "operation": "withdrawal",
+      "allowed": false,
+      "reason": "providerAccountNotFound"
+    },
+    {
+      "subject": "person",
+      "state": "rejected",
+      "operation": "conversion",
+      "allowed": false,
+      "reason": "identityUnverified"
+    },
+    {
+      "subject": "organization",
+      "state": "none",
+      "operation": "investment",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "none",
+      "operation": "deposit",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "none",
+      "operation": "withdrawal",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "none",
+      "operation": "conversion",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "incomplete",
+      "operation": "investment",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "incomplete",
+      "operation": "deposit",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "incomplete",
+      "operation": "withdrawal",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "incomplete",
+      "operation": "conversion",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "pending",
+      "operation": "investment",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "pending",
+      "operation": "deposit",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "pending",
+      "operation": "withdrawal",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "pending",
+      "operation": "conversion",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "approved",
+      "operation": "investment",
+      "allowed": true
+    },
+    {
+      "subject": "organization",
+      "state": "approved",
+      "operation": "deposit",
+      "allowed": true
+    },
+    {
+      "subject": "organization",
+      "state": "approved",
+      "operation": "withdrawal",
+      "allowed": true
+    },
+    {
+      "subject": "organization",
+      "state": "approved",
+      "operation": "conversion",
+      "allowed": true
+    },
+    {
+      "subject": "organization",
+      "state": "rejected",
+      "operation": "investment",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "rejected",
+      "operation": "deposit",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "rejected",
+      "operation": "withdrawal",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "rejected",
+      "operation": "conversion",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "expired",
+      "operation": "investment",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "expired",
+      "operation": "deposit",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "expired",
+      "operation": "withdrawal",
+      "allowed": false,
+      "reason": "KybRequired"
+    },
+    {
+      "subject": "organization",
+      "state": "expired",
+      "operation": "conversion",
+      "allowed": false,
+      "reason": "KybRequired"
+    }
+  ]
+}

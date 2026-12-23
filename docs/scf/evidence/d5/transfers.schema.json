@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "USDC transfers between Base and Stellar, testnet",
+  "description": "One record per conversion, in the order they started.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["transfers"],
+  "properties": {
+    "transfers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/transfer" } }
+  },
+  "$defs": {
+    "time": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$" },
+    "chain": { "enum": ["base", "stellar"] },
+    "baseTransaction": { "type": "string", "pattern": "^0x[0-9a-f]{64}$" },
+    "stellarTransaction": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "transaction": { "anyOf": [{ "$ref": "#/$defs/baseTransaction" }, { "$ref": "#/$defs/stellarTransaction" }] },
+    "feeBump": {
+      "description": "Stellar only: the outer transaction that paid the fee, and the hash Circle knows a burn by. Absent on a delivery another account made with a plain transaction.",
+      "$ref": "#/$defs/stellarTransaction"
+    },
+    "usdc": {
+      "description": "An amount in base units, with the decimals it is counted in: six on Base and at Circle, seven on Stellar.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["amount", "decimals", "currency"],
+      "properties": {
+        "amount": { "type": "string", "pattern": "^\\d+$" },
+        "decimals": { "enum": [6, 7] },
+        "currency": { "const": "USDC" }
+      }
+    },
+    "transfer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "holder", "from", "to", "state", "startedAt", "endedAt", "quote", "authorization", "deliveryAttempts"],
+      "properties": {
+        "id": { "description": "The transfer id. It is given when the quote is accepted and never changes.", "type": "string", "pattern": "^[0-9a-z]{32}$" },
+        "holder": { "description": "A pseudonym, the same in the exports of D3, D4 and D5: a person, or a holding that converts from its treasury.", "type": "string", "pattern": "^(person|holding) \\d+$" },
+        "from": { "$ref": "#/$defs/chain" },
+        "to": { "$ref": "#/$defs/chain" },
+        "state": {
+          "description": "confirmed: the USDC arrived. expired: the quote ran out before every signature came in. canceled: called off before that. failed: the burn did not go through. Only a confirmed transfer moved USDC.",
+          "enum": ["confirmed", "expired", "canceled", "failed"]
+        },
+        "startedAt": { "$ref": "#/$defs/time" },
+        "endedAt": { "$ref": "#/$defs/time" },
+        "quote": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["send", "maxFee", "speed", "expiresAt"],
+          "properties": {
+            "send": { "$ref": "#/$defs/usdc" },
+            "maxFee": { "description": "The most Circle may keep.", "$ref": "#/$defs/usdc" },
+            "speed": { "enum": ["fast", "standard"] },
+            "expiresAt": { "$ref": "#/$defs/time" }
+          }
+        },
+        "authorization": {
+          "description": "Signatures the transfer needs and has. A treasury needs as many officers as its threshold.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["required", "given"],
+          "properties": {
+            "required": { "type": "integer", "minimum": 1 },
+            "given": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "deliveryAttempts": { "description": "Deliveries tried on the destination.", "type": "integer", "minimum": 0 },
+        "allowance": {
+          "description": "Stellar only: the approval sent before the burn. It moves nothing.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["transaction"],
+          "properties": {
+            "transaction": { "$ref": "#/$defs/stellarTransaction" },
+            "feeBump": { "$ref": "#/$defs/feeBump" }
+          }
+        },
+        "source": {
+          "description": "The burn, and what left the holder.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["transaction", "at", "sent"],
+          "properties": {
+            "transaction": { "$ref": "#/$defs/transaction" },
+            "feeBump": { "$ref": "#/$defs/feeBump" },
+            "at": { "$ref": "#/$defs/time" },
+            "sent": { "$ref": "#/$defs/usdc" }
+          }
+        },
+        "circle": {
+          "description": "Circle's side, read from its public sandbox API: the hash of its message, the status of its attestation and the fee it kept.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["messageHash", "attestation", "fee"],
+          "properties": {
+            "messageHash": { "$ref": "#/$defs/baseTransaction" },
+            "attestation": { "const": "complete" },
+            "fee": { "$ref": "#/$defs/usdc" }
+          }
+        },
+        "destination": {
+          "description": "The delivery, and what reached the holder.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["transaction", "at", "received"],
+          "properties": {
+            "transaction": { "$ref": "#/$defs/transaction" },
+            "feeBump": { "$ref": "#/$defs/feeBump" },
+            "at": { "$ref": "#/$defs/time" },
+            "received": { "$ref": "#/$defs/usdc" }
+          }
+        }
+      },
+      "if": { "properties": { "state": { "const": "confirmed" } } },
+      "then": { "required": ["source", "circle", "destination"] },
+      "else": { "properties": { "source": false, "circle": false, "destination": false, "deliveryAttempts": { "const": 0 } } }
+    }
+  }
+}

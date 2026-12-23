@@ -1,12 +1,13 @@
 // D6 reconciliation export: the yield vault's deposits, withdrawals and share price as a CSV.
 //
 //   bun run yield-export --start-ledger <n> [--end-ledger <n>] [--vault C...] [--network testnet|mainnet]
-//                        [--rpc <url>, required outside testnet] [--out <file>]
+//                        [--rpc <url>, required outside testnet] [--redact] [--out <file>]
 //
 // The vault defaults to `defindex-vault` in ../deployments/<network>.json. Without --end-ledger
 // the range runs to the latest ledger and ends with a snapshot of the vault's totals. The CSV goes
 // to --out or stdout; the reconciliation summary goes to stderr. Exits 1 when the rows do not
 // reconcile. The RPC keeps events for about seven days: run it within a week of the flow.
+// --redact writes "holder 1", "holder 2" and so on, in order of appearance, in place of addresses.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 
@@ -27,6 +28,7 @@ const { values } = parseArgs({
     vault: { type: 'string' },
     network: { type: 'string', default: NETWORK.TESTNET },
     rpc: { type: 'string' },
+    redact: { type: 'boolean' },
     out: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   },
@@ -64,8 +66,10 @@ const history = await exportVaultHistory({
   endLedger,
 })
 
-if (values.out === undefined) process.stdout.write(history.csv)
-else writeFileSync(values.out, history.csv)
+const holders = values.redact ? [...new Set(history.rows.flatMap(({ address }) => address ?? []))] : []
+const csv = holders.reduce((text, address, index) => text.replaceAll(address, `holder ${index + 1}`), history.csv)
+if (values.out === undefined) process.stdout.write(csv)
+else writeFileSync(values.out, csv)
 
 const flows = history.rows.filter(({ event }) => event !== 'snapshot')
 const sum = (event: string) => flows.filter((row) => row.event === event).reduce((total, row) => total + (row.shares ?? 0n), 0n)
