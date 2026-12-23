@@ -282,3 +282,5 @@ export function contractCalls<Code extends string>({
 
   return { passphrase, refused, contractRefusal, onChain, simulate, view, requestEntry, signable, prepareEntry, settle, authorize }
 }
+
+export type ContractCalls<Code extends string> = ReturnType<typeof contractCalls<Code>>

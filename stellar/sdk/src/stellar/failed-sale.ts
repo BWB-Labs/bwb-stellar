@@ -11,6 +11,8 @@ const MAX_BATCH_UNITS = 48
 const UNITS_PER_BUYER = 2
 /** The most ledger entries an RPC endpoint reads in one request. */
 const MAX_LEDGER_KEYS = 200
+/** The most reads one plan sends an RPC endpoint at once. */
+const CALLS_AT_ONCE = 16
 
 /** What a buyer still holds in a sale: how many investments, and what they paid for them. */
 export type Holding = { buyer: string; investments: number; paid: bigint }
@@ -93,4 +95,11 @@ export async function unpayableAmong(server: Server, asset: Asset, owed: Map<str
 
 export function groupsOf<T>(items: Array<T>, size: number): Array<Array<T>> {
   return Array.from({ length: Math.ceil(items.length / size) }, (_, group) => items.slice(group * size, (group + 1) * size))
+}
+
+/** `call` over every item, at most `CALLS_AT_ONCE` at a time, with the answers in the items' order. */
+export async function inGroups<T, R>(items: Array<T>, call: (item: T) => Promise<R>): Promise<Array<R>> {
+  const answers: Array<R> = []
+  for (const group of groupsOf(items, CALLS_AT_ONCE)) answers.push(...(await Promise.all(group.map(call))))
+  return answers
 }
