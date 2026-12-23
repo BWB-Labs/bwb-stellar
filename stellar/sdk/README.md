@@ -13,7 +13,8 @@ Balance and payment reads are not part of this release.
 | [`wallet`](src/stellar/wallet.ts) | `ensureStellarWallet`, `walletOpeningOperations` | Reuses the user's Privy embedded Stellar wallet or pregenerates one, and builds the sponsored account creation and USDC trustline. |
 | [`relay`](src/stellar/relay.ts) | `createRelay`, `RELAY_FAILURE` | `submitAsPlatform` for envelopes only platform keys sign; `prepareForSigners` and `submitSigned` for envelopes users or officers sign. Every envelope is sourced from a channel and fee-bumped by the sponsor. |
 | [`treasury`](src/stellar/treasury.ts) | `treasuryCreationOperations`, `signerChangeOperations`, `readSignerSet` | An organization's treasury is a native multisig: its officers are its signers, at one threshold, with the master key disabled. |
-| [`offering`](src/stellar/offering.ts) | `offeringTerms`, `deploymentDigest`, `deploymentOperation`, `isStepApplied`, `DEPLOYMENT_STEPS` | Derives an offering's contract addresses, the digest its officers sign, and the four deployment steps: token, sale, allowlist grant and activation. |
+| [`offering`](src/stellar/offering.ts) | `offeringTerms`, `deploymentDigest`, `deploymentOperation`, `isStepApplied`, `DEPLOYMENT_STEPS`, `holdingsDistributorDeployment` | Derives an offering's contract addresses, the digest its officers sign, and the four deployment steps: token, sale, allowlist grant and activation. Creates an offering's holdings distributor. |
+| [`holdings-distributor`](src/holdings-distributor.ts) | `client.holdingsDistributor({ address })`, `DISTRIBUTOR_REFUSAL`, `UNCLAIMABLE_REASON` | Takes the money the issuer pays back and plans the claims that pay each holder. See [Paying the holders back](#paying-the-holders-back). |
 | [`yield`](src/yield.ts) | `client.yield({ vault })`, `accruedYield`, `annualYield`, `YIELD_REFUSAL` | Deposits into and withdraws all from a yield vault with one signature each, and reads position, share price and rate. See [Earning yield](#earning-yield). |
 | [`soroban`](src/stellar/soroban.ts) | `createContractOperation`, `invokeContractOperation`, `prepareSorobanTransaction`, `simulateRead`, `contractExists`, `scv` | Contract calls: simulation, resource assembly and read-only views. |
 
@@ -302,6 +303,75 @@ The entry covers `withdraw_payment(legs, treasury)` alone, with the legs in the 
 While the sale is closed, `read().withdrawable` is still zero, so the legs are sized from `raised`. A payee named in two legs is paid twice, and the room under their trustline is checked for both together. The entry lives until `validUntil`, converted and checked as for a close. `authorizePayout` refuses, without asking the chain, a prepared payout whose treasury, legs or entry no longer agree with each other, so its amounts must come back as `bigint`. It then checks the signatures and the threshold as for a close, and last simulates the signed payout, which passes only once the sale is finished: before that it is refused as `saleNotSuccessful`, and the same prepared payout and signatures authorize it after the finish lands. A payee that dropped their trustline in the meantime fails the simulation as `trustlineMissing`.
 
 `payoutReceipt` answers one row for each leg the transaction paid, in order: the `payee` and the `amount`. A transaction that paid no leg of this sale is refused as `payoutNotFound`, since every payout pays at least one.
+
+## Paying the holders back
+
+An offering's [holdings distributor](../docs/offer-holdings-distributor.md) pays its returns to whoever holds its quotas. Its owner, the issuer's treasury, deposits the money with one entry its officers co-sign. Each holder's part, which follows their quotas and is rounded down, then leaves in claims nobody signs.
+
+`holdingsDistributorDeployment` gives the operation that creates the distributor and the address it gets. Each offering has its own.
+
+```ts
+const { address, operation } = holdingsDistributorDeployment({
+  network, deployer, salt, wasmHash, // salt and wasmHash are 32 bytes in hex
+  owner: issuerTreasury, pauser, upgrader,
+  token: offeringToken, paymentAsset,
+})
+// Relay operation, signed by the deployer. contractExists(server, address) says whether it landed.
+```
+
+The deployer and the salt alone fix the address, so a creation sent twice cannot make a second distributor. It is the address of a distributor the deployer creates itself; one its [factory](../docs/offer-holdings-distributor-factory.md) creates gets another.
+
+```ts
+const distributor = client.data.holdingsDistributor({ address })
+
+const depositing = await distributor.deposit({ treasury: issuerTreasury, amount, validUntil: approvalDeadline })
+if (!depositing.success) return depositing
+// Each officer signs depositing.data.entryHash, within depositing.data.expirationLedger.
+const authorized = await distributor.authorizeDeposit({ prepared: depositing.data, signatures })
+if (!authorized.success) return authorized
+// Relay authorized.data.invocation. Once it lands, plan the claims.
+
+const claim = await distributor.claim({ holders })
+if (!claim.success) return claim
+for (const { holders, invocation } of claim.data.batches) {
+  // Relay invocation. The payment asset's transfers from the distributor say who was paid how much.
+}
+for (const { holder, reason } of claim.data.unclaimable) {
+  // Nothing was prepared for this holder; call again once the reason is gone.
+}
+```
+
+`deposit` simulates the deposit, so whatever would refuse it is known before anybody signs. The entry covers `deposit(amount, treasury)` and, under it, the one transfer of that amount from the treasury to the distributor in the asset the distributor pays in; any other entry is refused as `unexpectedAuthorization`. It lives until `validUntil`, converted and checked as for a [close](#closing-a-sale). `authorizeDeposit` refuses, without asking the chain, a prepared deposit whose treasury, amount, payment asset or entry no longer agree with each other, so its `amount` must come back as a `bigint`. It then checks the signatures and the threshold as for a close, and simulates the signed deposit. When a deposit already landed and its answer was lost, authorizing it again is refused as `entryUsed`: look for its transaction instead of preparing another. Past its expiration ledger the refusal is `entryExpired` whether or not it landed, so look for the transaction then too.
+
+`claim` takes every holder at once and reads from the chain what each can receive. It answers three lists, with each holder in one of them:
+
+- `batches`: claims of at most 50 holders each, simulated, for anyone to relay. A claim the network has no room for is split in half until each part fits.
+- `nothingToClaim`: holders already paid, or with no quotas.
+- `unclaimable`: holders a claim would pass over, each with the `reason`. Their part stays in the distributor.
+
+| Reason | Meaning |
+|---|---|
+| `trustlineMissing`, `balanceFrozen`, `trustlineLimitExceeded` | The holder's trustline cannot take their part, by the checks a [failed sale's refund](#failed-sales) makes |
+| `whitelisted` | The account is on the offering token's whitelist, as the sale is. A claim never pays such an account, so it is listed whether or not its quotas earned anything |
+| `distributorShort` | The owner withdrew money, and what is left does not cover this holder's part |
+
+Call `claim` again with the same holders at any moment, for instance after a batch did not land or a reason is gone: whoever was paid moves to `nothingToClaim`, and a claim relayed twice pays nobody twice. A holder whose account stops taking the asset between the plan and the claim is passed over by the contract without failing the others, and the next plan names the reason.
+
+Refusals are the sale's chain, balance, `validUntil`, signature, `entryExpired`, `unexpectedAuthorization`, `unexpectedResponse` and `contractRefused` codes, plus:
+
+| Refusal | Meaning |
+|---|---|
+| `invalidTreasury` | The treasury is not an account address, or holds no account on chain |
+| `notOwner` | Another account owns the distributor |
+| `invalidAmount` | The amount is not positive |
+| `noSupply` | The offering has no quotas to divide the deposit among |
+| `amountTooLarge` | The deposit is more than the contract can count |
+| `paused` | The distributor is paused, so it takes no deposit and pays no claim |
+| `entryUsed` | The signed deposit already landed |
+| `invalidHolder` | A holder is not an account address |
+| `claimTooLarge` | The network has no room even for one holder's claim |
+
+A distributor that pays in a token that is not an issued Stellar asset is refused as `unexpectedResponse` when its claims are planned.
 
 ## Earning yield
 
