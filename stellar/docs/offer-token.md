@@ -154,7 +154,7 @@ A missing signature fails as `Error(Auth, InvalidAction)`, not as a contract cod
 - Whitelist: one persistent entry per whitelisted account; removing an account deletes its entry.
 - The four powers, the pause flag, the supply, the metadata, the URI and the schema version: instance.
 
-Every state-changing call tops the instance, and every whitelist entry and balance it touches, up to the network maximum (about 180 days on mainnet) once it falls a month below it. An offering sees few calls, and rent is linear in time, so topping up to the maximum costs the same in total as many short extensions while keeping a quiet offering from archiving between calls. Balances that only OpenZeppelin touches keep its 30-day rule; keeping dormant balances alive is L9's.
+Every state-changing call tops the instance, and every whitelist entry and balance it touches, up to the network maximum (about 180 days on mainnet) once it falls a month below it. An offering sees few calls, and rent is linear in time, so topping up to the maximum costs the same in total as many short extensions while keeping a quiet offering from archiving between calls. Balances that only OpenZeppelin touches keep its 30-day rule; keeping dormant balances alive is L10's.
 
 ## Tests
 
@@ -171,3 +171,4 @@ Every state-changing call tops the instance, and every whitelist entry and balan
 | `events` | Each call's exact events; a burn emits only the standard `burn` |
 | `ttl` | The expiry policy on the instance, balances (transfer, transfer_from, forced transfer, burn) and whitelist entries |
 | `transfers` | The whitelist rule (muxed recipients included), whitelist and URI management, forced transfer, the supply that only a burn changes |
+| `fuzz` | Random sequences of transfers, `transfer_from`, approvals, forced transfers, burns, whitelist changes and pauses by random actors, beside a model that predicts each outcome down to the error code; after each step the balances add up to the supply, only a burn lowers it, only a forced transfer moves tokens while paused, a refused call changes nothing, and every balance, allowance and whitelist entry matches the model at the end. At proptest's default 256 cases |

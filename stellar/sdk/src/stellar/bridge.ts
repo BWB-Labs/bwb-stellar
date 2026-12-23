@@ -20,7 +20,7 @@ import {
   type PreparedSend,
   type TokenAmount,
 } from '../bridge.js'
-import { CCTP_DOMAIN, IRIS_HOST, readAttestation } from '../cctp.js'
+import { CCTP_DOMAIN, IRIS_HOST, readAttestation, requestAttestationAgain } from '../cctp.js'
 import { CHAIN_ID, type ChainId } from '../chains.js'
 import { refuse, succeed, type Result, type ResultError } from '../result.js'
 import {
@@ -33,6 +33,7 @@ import {
   type StellarChainId,
   type StellarRpc,
 } from './network.js'
+import { contractFn, unsignedEntry } from './contract-calls.js'
 import { fromHex, isSignatureOf, toHex } from './signing.js'
 import { scv, simulateOperation } from './soroban.js'
 
@@ -62,6 +63,7 @@ const NO_DESTINATION_CALLER = new Uint8Array(32)
 const CONTRACT_REFUSALS: Record<string, BridgeRefusalCode> = {
   13: BRIDGE_REFUSAL.TRUSTLINE_MISSING,
   6908: BRIDGE_REFUSAL.ALREADY_DELIVERED,
+  7117: BRIDGE_REFUSAL.ATTESTATION_EXPIRED,
 }
 
 type Movement = { name: 'transfer'; from: string; to: string; units: bigint } | { name: 'mint'; to: string; units: bigint }
@@ -74,33 +76,6 @@ function contractRefusal(simulationError: string): ResultError<BridgeRefusal> {
   const [, contractCode] = simulationError.match(/Error\(Contract, #(\d+)\)/) ?? []
   const code = contractCode === undefined ? undefined : CONTRACT_REFUSALS[contractCode]
   return refused(code ?? BRIDGE_REFUSAL.CONTRACT_REFUSED, `The contract refused the call: ${simulationError}`)
-}
-
-function contractFn(contract: string, method: string, args: Array<xdr.ScVal>) {
-  return new xdr.SorobanAuthorizedInvocation({
-    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
-      new xdr.InvokeContractArgs({ contractAddress: Address.fromString(contract).toScAddress(), functionName: method, args }),
-    ),
-    subInvocations: [],
-  })
-}
-
-function randomNonce(): bigint {
-  return new DataView(crypto.getRandomValues(new Uint8Array(8)).buffer).getBigInt64(0)
-}
-
-function unsignedEntry(holder: string, rootInvocation: xdr.SorobanAuthorizedInvocation, expirationLedger: number) {
-  return new xdr.SorobanAuthorizationEntry({
-    credentials: xdr.SorobanCredentials.sorobanCredentialsAddressV2(
-      new xdr.SorobanAddressCredentials({
-        address: Address.fromString(holder).toScAddress(),
-        nonce: randomNonce(),
-        signatureExpirationLedger: expirationLedger,
-        signature: xdr.ScVal.scvVoid(),
-      }),
-    ),
-    rootInvocation,
-  })
 }
 
 function callOf({ rootInvocation }: xdr.SorobanAuthorizationEntry) {
@@ -308,6 +283,13 @@ export function stellarBridge(chainId: StellarChainId, rpc: StellarRpc): Bridge 
       return (
         onThisChain(source) ??
         readAttestation({ host: iris, sourceDomain: CCTP_DOMAIN.STELLAR, transactionHash: source.transactionHash })
+      )
+    },
+
+    async requestAttestationAgain(source) {
+      return (
+        onThisChain(source) ??
+        requestAttestationAgain({ host: iris, sourceDomain: CCTP_DOMAIN.STELLAR, transactionHash: source.transactionHash })
       )
     },
 

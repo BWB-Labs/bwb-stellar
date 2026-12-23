@@ -37,6 +37,7 @@ semantics, built on [OpenZeppelin Stellar Contracts](https://github.com/OpenZepp
 | `offer-factory` | `OfferTokenFactory`, `OfferTokenSaleFactory` | Creates an offering's token and sale contract in one call, wired and Active; one global instance ([docs](docs/offer-factory.md)) | 2 |
 | `offer-distributor-factory` | `TokenDistributorFactory` | Creates an offering's `offer-distributor`; one global instance ([docs](docs/offer-distributor-factory.md)) | 2 |
 | `offer-holdings-distributor-factory` | `TokenDistributorByHoldingsFactory` | Creates an offering's `offer-holdings-distributor`; one global instance ([docs](docs/offer-holdings-distributor-factory.md)) | 2 |
+| `integration-tests` | none | Test-only: the offering's whole flow in one test environment, from the factories through the sale to both distributors, on success, on cancellation and below the minimum | 2 |
 
 `offer-token-upgrade-fixture`, `offer-allowlist-upgrade-fixture`, `offer-sale-upgrade-fixture`,
 `offer-distributor-upgrade-fixture`, `offer-holdings-distributor-upgrade-fixture`, `offer-factory-upgrade-fixture`,
@@ -184,7 +185,11 @@ CI runs exactly these four commands on every pull request. Run the tests through
 factories swap to second WASMs, and the factories' tests deploy the real token,
 sale and distributors from their WASMs, all of which only the Stellar CLI
 builds. The script builds them into `target/fixtures/` first. A plain
-`cargo test` before that fails one test per crate with a hint saying so. `scripts/test.sh` also runs
+`cargo test` before that fails one test per crate with a hint saying so.
+The same run includes each contract's `fuzz` module (proptest, 256 cases by
+default; set `PROPTEST_CASES` to run more) and the `integration-tests`
+crate, which deploys the WASMs through the real factories and moves the
+ledger clock in-process. `scripts/test.sh` also runs
 `scripts/defindex-vault.test.sh`, the offline checks of the DeFindex vault
 script (help, refusals, dry run, manifest written).
 

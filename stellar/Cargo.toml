@@ -18,6 +18,7 @@ members = [
     "contracts/offer-distributor-factory/upgrade-fixture",
     "contracts/offer-holdings-distributor-factory",
     "contracts/offer-holdings-distributor-factory/upgrade-fixture",
+    "contracts/integration-tests",
     "defindex",
 ]
 
@@ -36,6 +37,8 @@ stellar-tokens = "=0.7.2"
 stellar-access = "=0.7.2"
 stellar-contract-utils = "=0.7.2"
 stellar-macros = "=0.7.2"
+# Test-only: the fuzz modules (src/test/fuzz.rs) generate their cases with it.
+proptest = "1"
 
 [profile.release]
 opt-level = "z"

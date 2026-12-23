@@ -36,7 +36,7 @@ import {
   type SettledSide,
   type TokenAmount,
 } from '../bridge.js'
-import { CCTP_DOMAIN, IRIS_HOST, readAttestation, type IrisHost } from '../cctp.js'
+import { CCTP_DOMAIN, IRIS_HOST, readAttestation, requestAttestationAgain, type IrisHost } from '../cctp.js'
 import { CHAIN_ID, type ChainId } from '../chains.js'
 import { refuse, succeed, type Result, type ResultError } from '../result.js'
 
@@ -259,12 +259,16 @@ export function checkSendIntoStellar({
   return succeed({ payload }, forwarded.message)
 }
 
-function messageNonce(message: string): { destinationDomain: number; nonce: Hex } | undefined {
+function deliveryOf(message: string): { destinationDomain: number; nonce: Hex; expirationBlock: bigint } | undefined {
   if (!isHex(message) || size(message) < 44) return undefined
-  return { destinationDomain: Number(sliceHex(message, 8, 12)), nonce: sliceHex(message, 12, 44) }
+  return {
+    destinationDomain: Number(sliceHex(message, 8, 12)),
+    nonce: sliceHex(message, 12, 44),
+    expirationBlock: size(message) < 376 ? 0n : BigInt(sliceHex(message, 344, 376)),
+  }
 }
 
-export type BaseClient = Pick<PublicClient, 'readContract' | 'getTransactionReceipt'>
+export type BaseClient = Pick<PublicClient, 'readContract' | 'getTransactionReceipt' | 'getBlockNumber'>
 
 export function baseBridge({ chainId, client }: { chainId: BaseChainId; client: BaseClient }): BaseBridge {
   const { usdc, tokenMessenger, messageTransmitter, circle } = CCTP[chainId]
@@ -353,31 +357,40 @@ export function baseBridge({ chainId, client }: { chainId: BaseChainId; client: 
       if (source.chainId !== chainId) {
         return elsewhere(source)
       }
-      // shortcut: never reports an expired Fast attestation, since its expiration is a Stellar ledger; read it on the Stellar side once a delivery is refused as expired
       return readAttestation({ host: circle, sourceDomain: CCTP_DOMAIN.BASE, transactionHash: source.transactionHash })
     },
 
+    async requestAttestationAgain(source) {
+      if (source.chainId !== chainId) {
+        return elsewhere(source)
+      }
+      return requestAttestationAgain({ host: circle, sourceDomain: CCTP_DOMAIN.BASE, transactionHash: source.transactionHash })
+    },
+
     async receive({ message, attestation }): Promise<Result<PreparedDelivery, BridgeRefusal>> {
-      const header = messageNonce(message)
-      if (header === undefined || !isHex(message) || !isHex(attestation)) {
+      const delivery = deliveryOf(message)
+      if (delivery === undefined || !isHex(message) || !isHex(attestation)) {
         return refused(BRIDGE_REFUSAL.UNEXPECTED_RESPONSE, 'The message or the attestation is not a CCTP message')
       }
-      if (header.destinationDomain !== CCTP_DOMAIN.BASE) {
-        return refused(BRIDGE_REFUSAL.CHAIN_MISMATCH, `The message goes to domain ${header.destinationDomain}, not Base`)
+      const { destinationDomain, nonce, expirationBlock } = delivery
+      if (destinationDomain !== CCTP_DOMAIN.BASE) {
+        return refused(BRIDGE_REFUSAL.CHAIN_MISMATCH, `The message goes to domain ${destinationDomain}, not Base`)
       }
-      let used: bigint
       try {
-        used = await client.readContract({ address: messageTransmitter, abi: CCTP_ABI, functionName: 'usedNonces', args: [header.nonce] })
+        const used = await client.readContract({ address: messageTransmitter, abi: CCTP_ABI, functionName: 'usedNonces', args: [nonce] })
+        if (used !== 0n) {
+          return refused(BRIDGE_REFUSAL.ALREADY_DELIVERED, `Nonce ${nonce} was already used on ${chainId}`)
+        }
+        if (expirationBlock !== 0n && expirationBlock <= (await client.getBlockNumber())) {
+          return refused(BRIDGE_REFUSAL.ATTESTATION_EXPIRED, `Nonce ${nonce} expired at block ${expirationBlock} of ${chainId}; ask for its attestation again`)
+        }
       } catch {
-        return refused(BRIDGE_REFUSAL.CHAIN_UNAVAILABLE, `${chainId} did not answer whether ${header.nonce} was used`)
-      }
-      if (used !== 0n) {
-        return refused(BRIDGE_REFUSAL.ALREADY_DELIVERED, `Nonce ${header.nonce} was already used on ${chainId}`)
+        return refused(BRIDGE_REFUSAL.CHAIN_UNAVAILABLE, `${chainId} did not answer whether ${nonce} was used or has expired`)
       }
       const { payload } = batchOf([
         { target: messageTransmitter, callData: encodeFunctionData({ abi: CCTP_ABI, functionName: 'receiveMessage', args: [message, attestation] }) },
       ])
-      return succeed({ chainId, payload }, `Delivery of nonce ${header.nonce} on ${chainId}`)
+      return succeed({ chainId, payload }, `Delivery of nonce ${nonce} on ${chainId}`)
     },
 
     async sentReceipt(source) {

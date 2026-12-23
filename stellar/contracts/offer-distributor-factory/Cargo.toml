@@ -18,3 +18,4 @@ factory-core = { path = "../factory-core" }
 # exports nothing of its.
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+proptest = { workspace = true }

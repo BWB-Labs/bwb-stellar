@@ -25,11 +25,11 @@ const TIME_BOUND = 1_793_000_060
 const SEQUENCE = 4_100_000_000_007n
 const CHANNEL_ACCOUNT = accountEntry(CHANNEL.publicKey(), SEQUENCE)
 
-function relay() {
+function relay({ pollIntervalMs = 0 } = {}) {
   return createRelay({
     rpc: connect({ network: NETWORK.TESTNET, rpcUrls: [RPC_URL] }),
     sponsor: keypairSigner(SPONSOR),
-    pollIntervalMs: 0,
+    pollIntervalMs,
   })
 }
 
@@ -265,8 +265,12 @@ describe('submitSigned', () => {
     const { envelope, hash } = await preparedSignerChange()
     vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] })
 
-    const submitting = relay().submitSigned({ envelope, signatures: [signedByOfficer(hash)], platformSigners: PLATFORM })
-    await vi.advanceTimersByTimeAsync(61_000)
+    const submitting = relay({ pollIntervalMs: 1_000 }).submitSigned({ envelope, signatures: [signedByOfficer(hash)], platformSigners: PLATFORM })
+    let settled = false
+    void submitting.finally(() => {
+      settled = true
+    })
+    while (!settled) await vi.advanceTimersByTimeAsync(1_000)
 
     expect(await submitting).toMatchObject({ success: false, error: { code: 'submissionFailed' } })
   })
