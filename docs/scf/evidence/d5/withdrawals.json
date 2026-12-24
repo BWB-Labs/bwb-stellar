@@ -1,0 +1,172 @@
+{
+  "withdrawals": [
+    {
+      "id": "k572ersjpgk1e4s6cn3dngz3y58gggqc",
+      "holder": "person 1",
+      "provider": "avenia",
+      "ticket": "e6b5faa5-2e5a-4cca-a145-8b2cdc90b2e8",
+      "state": "paid",
+      "startedAt": "2026-10-18T00:44:46.805Z",
+      "endedAt": "2026-10-18T00:45:37.177Z",
+      "source": {
+        "transaction": "0x69a0a188d0d9c71cc14106482ee0d7e5ee9de527f6bdd7339c9a76ee822af0ea",
+        "at": "2026-10-18T00:45:18.000Z",
+        "sent": {
+          "amount": "5207956000000000000",
+          "decimals": 18,
+          "currency": "BRLA"
+        }
+      },
+      "fee": {
+        "amount": "207954000000000000",
+        "decimals": 18,
+        "currency": "BRLA"
+      },
+      "paid": {
+        "amount": "500",
+        "decimals": 2,
+        "currency": "BRL"
+      }
+    },
+    {
+      "id": "k579j9xc5qxe0j019smpew9jk58ggnpp",
+      "holder": "person 1",
+      "provider": "avenia",
+      "ticket": "40e2d4ec-e84e-49be-af2f-813732305a7d",
+      "state": "paid",
+      "startedAt": "2026-10-18T01:08:36.267Z",
+      "endedAt": "2026-10-18T01:09:07.453Z",
+      "source": {
+        "transaction": "0x038099f5347391a6a1943ac51bbcd0c888a6c01f213b26f57629dd7cdd721c2e",
+        "at": "2026-10-18T01:08:54.000Z",
+        "sent": {
+          "amount": "5207967000000000000",
+          "decimals": 18,
+          "currency": "BRLA"
+        }
+      },
+      "fee": {
+        "amount": "207965000000000000",
+        "decimals": 18,
+        "currency": "BRLA"
+      },
+      "paid": {
+        "amount": "500",
+        "decimals": 2,
+        "currency": "BRL"
+      }
+    },
+    {
+      "id": "k579f775f0nhf2hhe35crn9cf98ghkkz",
+      "holder": "holding 1",
+      "provider": "avenia",
+      "ticket": "8c14cef0-7e3c-4541-8e9d-32a3e7734d28",
+      "state": "paid",
+      "startedAt": "2026-10-18T22:20:40.676Z",
+      "endedAt": "2026-10-18T22:22:07.106Z",
+      "source": {
+        "transaction": "0x86afa1f3a3fa86216e637ef3bf3c506ed0dd0c9a9f8d0c72acbf64a921605ad0",
+        "at": "2026-10-18T22:21:50.000Z",
+        "sent": {
+          "amount": "10210434000000000000",
+          "decimals": 18,
+          "currency": "BRLA"
+        }
+      },
+      "fee": {
+        "amount": "210433000000000000",
+        "decimals": 18,
+        "currency": "BRLA"
+      },
+      "paid": {
+        "amount": "1000",
+        "decimals": 2,
+        "currency": "BRL"
+      }
+    },
+    {
+      "id": "k5735dng9370n8dqaq2ess2r7n8gkkwk",
+      "holder": "holding 1",
+      "provider": "avenia",
+      "ticket": "02cd0450-322c-4d96-a1d9-36818c75da2c",
+      "state": "paid",
+      "startedAt": "2026-10-19T00:12:22.056Z",
+      "endedAt": "2026-10-19T00:13:41.173Z",
+      "source": {
+        "transaction": "0xa66e219350b8ee49bbfac4a986d5a559a334ab6d03b3b0627accaa21b8a94637",
+        "at": "2026-10-19T00:13:12.000Z",
+        "sent": {
+          "amount": "10210477000000000000",
+          "decimals": 18,
+          "currency": "BRLA"
+        }
+      },
+      "fee": {
+        "amount": "210475000000000000",
+        "decimals": 18,
+        "currency": "BRLA"
+      },
+      "paid": {
+        "amount": "1000",
+        "decimals": 2,
+        "currency": "BRL"
+      }
+    },
+    {
+      "id": "k57c79e3gm701cxr2xyt68tpas8gjw7x",
+      "holder": "holding 1",
+      "provider": "avenia",
+      "ticket": "f0ea6bac-734b-476b-bd5b-e96e0b3a2658",
+      "state": "paid",
+      "startedAt": "2026-10-19T00:13:48.456Z",
+      "endedAt": "2026-10-19T00:23:36.726Z",
+      "source": {
+        "transaction": "0x3af25a7dfae35eeef255a362c59a6133708b5b623c86f27ca57845b3fdada595",
+        "at": "2026-10-19T00:23:20.000Z",
+        "sent": {
+          "amount": "10210473000000000000",
+          "decimals": 18,
+          "currency": "BRLA"
+        }
+      },
+      "fee": {
+        "amount": "210472000000000000",
+        "decimals": 18,
+        "currency": "BRLA"
+      },
+      "paid": {
+        "amount": "1000",
+        "decimals": 2,
+        "currency": "BRL"
+      }
+    },
+    {
+      "id": "k57fr1vrnrfs53fe77tq4phx8d8gj43a",
+      "holder": "holding 1",
+      "provider": "avenia",
+      "ticket": "8689832c-78fa-48ed-82bc-3089d25ee62f",
+      "state": "paid",
+      "startedAt": "2026-10-19T00:29:06.848Z",
+      "endedAt": "2026-10-19T00:32:39.280Z",
+      "source": {
+        "transaction": "0xb07d445d312dc3baa4bbea7e61aee679c7ebc2b3b89aba293b353404b1ef21f0",
+        "at": "2026-10-19T00:32:16.000Z",
+        "sent": {
+          "amount": "25217970000000000000",
+          "decimals": 18,
+          "currency": "BRLA"
+        }
+      },
+      "fee": {
+        "amount": "217968000000000000",
+        "decimals": 18,
+        "currency": "BRLA"
+      },
+      "paid": {
+        "amount": "2500",
+        "decimals": 2,
+        "currency": "BRL"
+      }
+    }
+  ]
+}

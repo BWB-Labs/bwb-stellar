@@ -36,6 +36,7 @@
   "devDependencies": {
     "@stellar/stellar-sdk": "17.4.0",
     "@types/node": "^22.10.0",
+    "ajv": "8.20.0",
     "typescript": "^5.9.3",
     "viem": "2.58.14",
     "vitest": "^4.0.16"

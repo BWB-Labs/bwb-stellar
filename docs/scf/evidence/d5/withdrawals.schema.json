@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Paid withdrawals in reais of the holders who converted, testnet",
+  "description": "Operations of their own, apart from the transfers between Base and Stellar. The holder sends a stablecoin in reais on Base, and the provider pays reais to their bank account through PIX. Everything ran in the provider's sandbox.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["withdrawals"],
+  "properties": {
+    "withdrawals": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/withdrawal" } }
+  },
+  "$defs": {
+    "time": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$" },
+    "money": {
+      "description": "An amount in base units, with its decimals.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["amount", "decimals", "currency"],
+      "properties": {
+        "amount": { "type": "string", "pattern": "^\\d+$" },
+        "decimals": { "enum": [2, 18] },
+        "currency": { "enum": ["BRL", "BRLA", "pBRL"] }
+      }
+    },
+    "withdrawal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "holder", "provider", "ticket", "state", "startedAt", "endedAt", "source", "fee", "paid"],
+      "properties": {
+        "id": { "description": "The withdrawal's id on the platform, not the provider's.", "type": "string", "pattern": "^[0-9a-z]{32}$" },
+        "holder": { "description": "A pseudonym, the same as in transfers.json and in the export of D3.", "type": "string", "pattern": "^(person|holding) \\d+$" },
+        "provider": { "enum": ["avenia", "pods"] },
+        "ticket": { "description": "The id of the operation at the provider: Avenia's ticket.", "type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" },
+        "state": { "description": "The settlement the provider reported.", "const": "paid" },
+        "startedAt": { "$ref": "#/$defs/time" },
+        "endedAt": { "$ref": "#/$defs/time" },
+        "source": {
+          "description": "The payment on Base Sepolia, and what left the holder.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["transaction", "at", "sent"],
+          "properties": {
+            "transaction": { "type": "string", "pattern": "^0x[0-9a-f]{64}$" },
+            "at": { "$ref": "#/$defs/time" },
+            "sent": { "$ref": "#/$defs/money" }
+          }
+        },
+        "fee": { "description": "Taken from what was sent.", "$ref": "#/$defs/money" },
+        "paid": { "description": "What the provider paid in reais.", "$ref": "#/$defs/money" }
+      }
+    }
+  }
+}

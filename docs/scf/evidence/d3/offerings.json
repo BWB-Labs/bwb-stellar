@@ -1,0 +1,1573 @@
+{
+  "offerings": [
+    {
+      "sale": "CDU6P3X3U5LLC6SNW464P5LHTOGJMUBZG2Y7IHOVYR4DRFYOZCCQFMJP",
+      "token": "CCCAOQ2XSPB4RC6QLO4XEHNYOHKG27LPEULRPC5QABCMMFNVMSUJCPQH",
+      "state": "tokenization",
+      "unitsOffered": "1000",
+      "unitsSold": "0",
+      "invested": {
+        "amount": "0",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [],
+      "refunds": [],
+      "distributions": []
+    },
+    {
+      "sale": "CAZ3BJA3PDM4TGUVUXTL2SDWN3NZJGCVNTXUY32QGKEHC6K2XFEDHMBD",
+      "token": "CCR4WOI7W3KK4PKCUHV2FKRHALGM5MAFB47T6M227EBCI6FGNUV7URFI",
+      "state": "canceled",
+      "unitsOffered": "300",
+      "unitsSold": "0",
+      "invested": {
+        "amount": "0",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [
+        {
+          "id": "k576zkxfn8r1wy0ync06m92sjs8h5vez",
+          "investor": "person 1",
+          "state": "rejected",
+          "startedAt": "2026-10-28T18:52:34.587Z",
+          "amount": {
+            "amount": "10000",
+            "decimals": 2,
+            "currency": "BRL"
+          }
+        },
+        {
+          "id": "k57fxb1rnb0cca3vvayp4k5eed8h4sc3",
+          "investor": "person 1",
+          "state": "rejected",
+          "startedAt": "2026-10-28T22:13:15.069Z",
+          "amount": {
+            "amount": "1000",
+            "decimals": 2,
+            "currency": "BRL"
+          }
+        },
+        {
+          "id": "k579ayd4stpgaccekqabm6811x8h53vj",
+          "investor": "person 1",
+          "state": "rejected",
+          "startedAt": "2026-10-28T22:13:47.480Z",
+          "amount": {
+            "amount": "10000",
+            "decimals": 2,
+            "currency": "BRL"
+          }
+        }
+      ],
+      "refunds": [],
+      "distributions": []
+    },
+    {
+      "sale": "CCLSZNC6WJJ6W6Q23ATMSS6VWYG7DTTO5NRSKGWJCJ6FMMUAZEKAVHJ3",
+      "token": "CD5CIAFSF724ZYJYVLYWYGM7V7O7JZEKDAF3RBVQYY5SSTYOABQ3UHZM",
+      "state": "fundraising",
+      "unitsOffered": "500",
+      "unitsSold": "0",
+      "invested": {
+        "amount": "0",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [
+        {
+          "id": "k57ahhxwqzjx0pr0q65w2v89v58h76fe",
+          "investor": "person 1",
+          "state": "rejected",
+          "startedAt": "2026-10-29T01:58:42.863Z",
+          "amount": {
+            "amount": "100",
+            "decimals": 2,
+            "currency": "BRL"
+          }
+        },
+        {
+          "id": "k57f5gxz7g8tdhzt73yjw4sk4x8hchmg",
+          "investor": "person 2",
+          "state": "rejected",
+          "startedAt": "2026-11-01T22:07:26.178Z",
+          "amount": {
+            "amount": "2300",
+            "decimals": 2,
+            "currency": "BRL"
+          }
+        }
+      ],
+      "refunds": [],
+      "distributions": []
+    },
+    {
+      "sale": "CB5JFRI5JTHFWSM3EZHH6OUZYZKWQUQGKGM2KVTMCRNP7J3YFYMAOUS7",
+      "token": "CBXOZWGVE2HKCCWQ4MNPOEVOYG4VU32ET75SNHRIXA2L6E6U2SBTZZNC",
+      "state": "fundraising",
+      "unitsOffered": "4",
+      "unitsSold": "0",
+      "invested": {
+        "amount": "0",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [
+        {
+          "id": "k57135r5k7mdvt5swhy2k8yfxh8h7qhj",
+          "investor": "person 1",
+          "state": "rejected",
+          "startedAt": "2026-10-29T04:25:50.251Z",
+          "amount": {
+            "amount": "100",
+            "decimals": 2,
+            "currency": "BRL"
+          }
+        }
+      ],
+      "refunds": [],
+      "distributions": []
+    },
+    {
+      "sale": "CAQ7DNZBANGOC7T3CEGJKFTYCTQ4IJ2HOZ6Z6YFFQNP5S7DKVPVZTGRZ",
+      "token": "CCMMJRNSEPDDEX6P22WK66QA4YOKCNCZMR6KJWY6OO3VYMI65DM2B54C",
+      "state": "fundraising",
+      "unitsOffered": "4",
+      "unitsSold": "0",
+      "invested": {
+        "amount": "0",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [
+        {
+          "id": "k5765zh2e988gm8z7wr0v2zfkx8h670c",
+          "investor": "person 1",
+          "state": "rejected",
+          "startedAt": "2026-10-29T13:11:38.806Z",
+          "amount": {
+            "amount": "100",
+            "decimals": 2,
+            "currency": "BRL"
+          }
+        },
+        {
+          "id": "k579pxgw22xdprjt3g8wpt0ff58hdh41",
+          "investor": "person 2",
+          "state": "rejected",
+          "startedAt": "2026-11-01T22:06:29.886Z",
+          "amount": {
+            "amount": "200",
+            "decimals": 2,
+            "currency": "BRL"
+          }
+        }
+      ],
+      "refunds": [],
+      "distributions": []
+    },
+    {
+      "sale": "CA47S46CJJ7AVIXR22DGWTAPTUX4MAFLOIZ4TDMGWXZ3VZBQ7ZLE4VAK",
+      "token": "CANUUH6X7S6U2BJWP7BDMT265OB2LVNQ7OM6VAXFM634BA5CH7UHCHYB",
+      "state": "fundraising",
+      "unitsOffered": "4",
+      "unitsSold": "0",
+      "invested": {
+        "amount": "0",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [
+        {
+          "id": "k572wgq70epxnvqjsaw9zjh1qx8h7nss",
+          "investor": "person 1",
+          "state": "rejected",
+          "startedAt": "2026-10-29T14:12:54.475Z",
+          "amount": {
+            "amount": "100",
+            "decimals": 2,
+            "currency": "BRL"
+          }
+        },
+        {
+          "id": "k573z8ab8cwy5hwpfhzkx4neqh8mh6xv",
+          "investor": "person 1",
+          "state": "rejected",
+          "startedAt": "2026-12-21T23:54:34.479Z",
+          "amount": {
+            "amount": "30000000",
+            "decimals": 7,
+            "currency": "USDC"
+          }
+        }
+      ],
+      "refunds": [],
+      "distributions": []
+    },
+    {
+      "sale": "CBJREZEJDX43UPWD6RK64A3IZZRVLB73GW54IK4MAK2HD5PUHU6NUPGO",
+      "token": "CDNELOKSXLYT5VYPOGQHTW2CHULR4WHBG4SYIK67OB6OLDYKZAT5VF2J",
+      "state": "fundraising",
+      "unitsOffered": "4",
+      "unitsSold": "0",
+      "invested": {
+        "amount": "0",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [
+        {
+          "id": "k578jg7amr0079tbcq1bwj8mq18h74t8",
+          "investor": "person 1",
+          "state": "rejected",
+          "startedAt": "2026-10-29T15:40:56.089Z",
+          "amount": {
+            "amount": "100",
+            "decimals": 2,
+            "currency": "BRL"
+          }
+        },
+        {
+          "id": "k57a3p3y3df7y4ye8m2zn2642x8h7gmx",
+          "investor": "person 1",
+          "state": "rejected",
+          "startedAt": "2026-10-29T15:48:45.284Z",
+          "amount": {
+            "amount": "100",
+            "decimals": 2,
+            "currency": "BRL"
+          }
+        },
+        {
+          "id": "k57581xbgjngg0pz2511chfwr18ma19r",
+          "investor": "holding 1",
+          "state": "rejected",
+          "startedAt": "2026-12-18T15:33:31.061Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          }
+        },
+        {
+          "id": "k578eavtpntpx9mnjd7q6qvzj98magcr",
+          "investor": "holding 1",
+          "state": "rejected",
+          "startedAt": "2026-12-18T15:48:05.379Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          }
+        },
+        {
+          "id": "k57265fgh1cstj27z60bzcnvns8mg25s",
+          "investor": "person 1",
+          "state": "rejected",
+          "startedAt": "2026-12-21T23:52:02.198Z",
+          "amount": {
+            "amount": "30000000",
+            "decimals": 7,
+            "currency": "USDC"
+          }
+        },
+        {
+          "id": "k578rxn3w58hgbm79v7z5cn4vd8mgs4t",
+          "investor": "person 1",
+          "state": "rejected",
+          "startedAt": "2026-12-21T23:52:13.591Z",
+          "amount": {
+            "amount": "30000000",
+            "decimals": 7,
+            "currency": "USDC"
+          }
+        }
+      ],
+      "refunds": [],
+      "distributions": []
+    },
+    {
+      "sale": "CDXE3QV42MY2RV66QVGAWWYDYHYWUHKYYFFP447VJAEDT3MOR5GUAZIJ",
+      "token": "CAJWXWQHMDHLAWPDEXTSDP3XBYRKU6EKAWT2ZSEEQD4ECQYHZJV4AHR3",
+      "state": "tokenization",
+      "unitsOffered": "4",
+      "unitsSold": "0",
+      "invested": {
+        "amount": "0",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [],
+      "refunds": [],
+      "distributions": []
+    },
+    {
+      "sale": "CBMUNPM7VLG3Y6QSDSEMCAQ734TVA3UZEDUQ5CLJ6ICLN75IHN4TEQLM",
+      "token": "CDRWP4XDL32FMLGI5M4MV3LCLVJ5B5ZAULNDXJ7TZ376EK2AWDIV3MZC",
+      "state": "tokenization",
+      "unitsOffered": "4",
+      "unitsSold": "0",
+      "invested": {
+        "amount": "0",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [],
+      "refunds": [],
+      "distributions": []
+    },
+    {
+      "sale": "CBDLFRJPSYV6GDFJMHOI6MBXLYWDQKCX4DAMWMZK4BO4LQUNKJNIQONI",
+      "token": "CBKN76MK4YMQBVY35JZZ3OXXTS3MB4VSWKNIY4TGHWWDE2L4QLPSSWJP",
+      "state": "tokenization",
+      "unitsOffered": "4",
+      "unitsSold": "0",
+      "invested": {
+        "amount": "0",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [],
+      "refunds": [],
+      "distributions": []
+    },
+    {
+      "sale": "CAWO54S2WVVMLIIRXR4VY2F7JW5SOO4QTA2U5BEAHQVDCDXVNPFRJPN7",
+      "token": "CD2YEHIT7LIYNYQCJJO5B4JSGLGVHCX2WYRNNCQMH4ESKD44EIOWQLAM",
+      "state": "tokenization",
+      "unitsOffered": "4",
+      "unitsSold": "0",
+      "invested": {
+        "amount": "0",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [],
+      "refunds": [],
+      "distributions": []
+    },
+    {
+      "sale": "CCDPXYUTMSTBVCV5YQMG66MGIKWYM5IALAPN3SRUAQTNO62HP7F4UP7C",
+      "token": "CCGAWUV6R7DQ5NWAJKYGAELL2QWIUBQZVVVF3AMG3M3CGMA6WBLISTFQ",
+      "state": "fundraising",
+      "unitsOffered": "4",
+      "unitsSold": "4",
+      "invested": {
+        "amount": "40000000",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [
+        {
+          "id": "k570zyw4sha4ek6he5sq3a2bjh8haexh",
+          "investor": "person 1",
+          "state": "rejected",
+          "startedAt": "2026-10-31T01:11:00.022Z",
+          "amount": {
+            "amount": "100",
+            "decimals": 2,
+            "currency": "BRL"
+          }
+        },
+        {
+          "id": "k571c76qrmrwa13ktgr6k49vvd8hd78x",
+          "investor": "person 2",
+          "state": "rejected",
+          "startedAt": "2026-11-01T22:05:43.968Z",
+          "amount": {
+            "amount": "200",
+            "decimals": 2,
+            "currency": "BRL"
+          }
+        },
+        {
+          "id": "k570x9a9b1fwp4028pm8wb34ph8hd794",
+          "investor": "person 2",
+          "state": "rejected",
+          "startedAt": "2026-11-01T22:06:04.903Z",
+          "amount": {
+            "amount": "200",
+            "decimals": 2,
+            "currency": "BRL"
+          }
+        },
+        {
+          "id": "k5717rc5rry7dydpcht6wea7b98m4eng",
+          "investor": "holding 1",
+          "state": "delivered",
+          "startedAt": "2026-12-15T12:45:25.262Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "1",
+          "payment": {
+            "transaction": "c6c91175d512ec65144252161559ffa51d54ab6c1c4f9671d28da0abdfb577ad",
+            "feeBump": "ed8f7d9a01394535966112da6f9a1fc8686fd84f8bf6545317dbaaa6bb1bc1e3",
+            "at": "2026-12-15T12:47:38.000Z",
+            "event": "0:0"
+          },
+          "distribution": "k5789q2p28s12qwr6fcvky1n0x8mjz2w"
+        },
+        {
+          "id": "k57e643nqz2y65vwxmsz7w87sn8m7d84",
+          "investor": "holding 1",
+          "state": "expired",
+          "startedAt": "2026-12-16T01:44:48.319Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          }
+        },
+        {
+          "id": "k57abcb32t7fh9mmtv3a6wdrkx8m64fa",
+          "investor": "holding 1",
+          "state": "delivered",
+          "startedAt": "2026-12-16T02:17:05.314Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "1",
+          "payment": {
+            "transaction": "f7e9d86082c9bcde6a291f4a831976b23d5965381e0d0b8d7079cdec35bc6898",
+            "feeBump": "b7dce41d4b30d8519f9776f87f136b2727c5ac1e24eb9f4c8d55e1f55a0283cb",
+            "at": "2026-12-16T02:18:38.000Z",
+            "event": "0:0"
+          },
+          "distribution": "k5789q2p28s12qwr6fcvky1n0x8mjz2w"
+        },
+        {
+          "id": "k57beks62c7fz4tfnwzxy8anh18m6x0f",
+          "investor": "person 6",
+          "state": "delivered",
+          "startedAt": "2026-12-16T16:54:23.384Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "1",
+          "payment": {
+            "transaction": "9617bd49b251670ddcd09d0d3b487572bd7aeeacca217220d6cdbe3a2401a5c1",
+            "feeBump": "26f14c05b814e80aaa61b675910a49cb0666ee24ac8748d11a6f068975de1ea8",
+            "at": "2026-12-16T16:54:34.000Z",
+            "event": "0:0"
+          },
+          "distribution": "k5789q2p28s12qwr6fcvky1n0x8mjz2w"
+        },
+        {
+          "id": "k570w16j3g2ftt94fceasxg04d8mass3",
+          "investor": "holding 1",
+          "state": "delivered",
+          "startedAt": "2026-12-18T15:35:26.380Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "1",
+          "payment": {
+            "transaction": "5e1aea4cab7ef6872e67813ab65e5c7822f46b3b5cc8eea874bda7f6469f15b5",
+            "feeBump": "ed570e50ab9630e5b4dbf1383a2be8f9c90987d640410a0a27fcd09a7a866207",
+            "at": "2026-12-18T15:37:20.000Z",
+            "event": "0:0"
+          },
+          "distribution": "k5789q2p28s12qwr6fcvky1n0x8mjz2w"
+        }
+      ],
+      "refunds": [],
+      "distributions": [
+        {
+          "id": "k5789q2p28s12qwr6fcvky1n0x8mjz2w",
+          "state": "confirmed",
+          "endedAt": "2026-12-22T13:05:32.000Z",
+          "transactions": [
+            {
+              "transaction": "ea4741f6c6f2bf6695990a8c952575aed7403317b5af576d457e7975559a3502",
+              "feeBump": "4c5558c6ea1c41fff42048e95bd1e753787ccbc6e66993f756fca1df43cde6d7",
+              "at": "2026-12-22T13:05:12.000Z"
+            },
+            {
+              "transaction": "30223ef4808056a1a3717567841d6ff1704aee9421a196928697967badd56a4c",
+              "feeBump": "3e8a8d57ec54250ff10b63c7258d6da82c582f6c58f5f71052081e087446d20c",
+              "at": "2026-12-22T13:05:22.000Z"
+            },
+            {
+              "transaction": "e86a06fdf90c152c09ebc1063642917f7f66af5ae21f28799c3265b3b3afa5c3",
+              "feeBump": "2f278ced89279fb425baeaaace97f3f4b178cb66eaa8e6473349d2b5e079ab13",
+              "at": "2026-12-22T13:05:32.000Z"
+            }
+          ],
+          "shares": [
+            {
+              "payee": "platform",
+              "percentage": 0.15,
+              "treasury": "GBG7LXD2FRB7NR5XFKJRNUSMON44UQI5O7WOXUDUE34YA5DYP6HXXAMW",
+              "amount": {
+                "amount": "60000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "transaction": "e86a06fdf90c152c09ebc1063642917f7f66af5ae21f28799c3265b3b3afa5c3",
+              "event": "0:0"
+            },
+            {
+              "payee": "issuer",
+              "percentage": 91,
+              "treasury": "GARONXM43XFTB5VJG47EYVD2QFRVKG5Q5HEJKW666QO3RZORCNMTPWTU",
+              "amount": {
+                "amount": "36400000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "transaction": "e86a06fdf90c152c09ebc1063642917f7f66af5ae21f28799c3265b3b3afa5c3",
+              "event": "0:2"
+            },
+            {
+              "payee": "accredited office 2",
+              "percentage": 3,
+              "treasury": "GDZSDNISA2IOYP2HNIPZ5KUN7HXWOIVGL7HC2ZQQYI7GVMY54XQ7W4HW",
+              "amount": {
+                "amount": "1200000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "transaction": "e86a06fdf90c152c09ebc1063642917f7f66af5ae21f28799c3265b3b3afa5c3",
+              "event": "0:4"
+            },
+            {
+              "payee": "tokenizer",
+              "percentage": 3.85,
+              "treasury": "GDZLWLQJIA3GKTGYYSUKMFM7QH2OMWSII6XIVHDLVSNREJCTGVOFTHTH",
+              "amount": {
+                "amount": "1540000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "transaction": "e86a06fdf90c152c09ebc1063642917f7f66af5ae21f28799c3265b3b3afa5c3",
+              "event": "0:6"
+            },
+            {
+              "payee": "accredited office 1",
+              "percentage": 2,
+              "treasury": "GDTCR7PONUPZBLFLTJQCZRTYZBUNV52FN5VHOV6Z7FQE5XLSH545ZKNE",
+              "amount": {
+                "amount": "800000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "transaction": "e86a06fdf90c152c09ebc1063642917f7f66af5ae21f28799c3265b3b3afa5c3",
+              "event": "0:8"
+            }
+          ],
+          "deliveries": [
+            {
+              "investor": "person 6",
+              "units": "1",
+              "transaction": "30223ef4808056a1a3717567841d6ff1704aee9421a196928697967badd56a4c",
+              "event": "0:2"
+            },
+            {
+              "investor": "holding 1",
+              "units": "3",
+              "transaction": "30223ef4808056a1a3717567841d6ff1704aee9421a196928697967badd56a4c",
+              "event": "0:0"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "sale": "CB2B73ZRHG67AGJQJTRD2K6I4L336VWEQLLIXGHXHY6KIFCB3QKJRVQ7",
+      "token": "CBUN4OUQOCA3U5VV7XBLUZNTLJE7SYMNV6BSQP6VMLTRLVBWBRCLLDJD",
+      "state": "canceled",
+      "coolingOffSeconds": 86400,
+      "unitsOffered": "8",
+      "unitsSold": "0",
+      "invested": {
+        "amount": "0",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [
+        {
+          "id": "k577q0pz0drwk6hqazrz2xj6g58mkra2",
+          "investor": "person 1",
+          "state": "refunded",
+          "startedAt": "2026-12-22T03:38:23.452Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "1",
+          "payment": {
+            "transaction": "2847289fcefb20ad76e66a4cbaad03c3881f895272218d610778f75d3720605a",
+            "feeBump": "6799d2dd03f79387b495f2134545fb5374093e23ca6204d5c3290376456e811a",
+            "at": "2026-12-22T03:38:32.000Z",
+            "event": "0:0"
+          },
+          "refund": "k571s0tee7ytkycgmn4cmh6f2x8mkvz3"
+        },
+        {
+          "id": "k5707qb698hd80g1ks59hgff0n8mjfsv",
+          "investor": "person 1",
+          "state": "refunded",
+          "startedAt": "2026-12-22T03:40:03.323Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "1",
+          "payment": {
+            "transaction": "a7e6718bcb260183cf2e15b9ded8e6bde24d5e985f2a68719c7bdb8147a0488a",
+            "feeBump": "b801b4a77eab6dff92bd6d85e5ce4ffa4dcb2f35c664adbd010f2338b5937703",
+            "at": "2026-12-22T03:40:12.000Z",
+            "event": "0:0"
+          },
+          "refund": "k572c4x3cj9aqv0wby6rcpnpyd8mjys5"
+        },
+        {
+          "id": "k5727x02dkavnft53rdexca2rx8mjyer",
+          "investor": "holding 1",
+          "state": "refunded",
+          "startedAt": "2026-12-22T03:40:23.513Z",
+          "amount": {
+            "amount": "20000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "2",
+          "payment": {
+            "transaction": "d818762561ef2125ce5fcf68d5b66cdf30316a63502602a8a808fb05b4b00f62",
+            "feeBump": "d102a7f23a8112c8651b4098e0818d482bc0ac701283f8aeb498d85593ad1ca7",
+            "at": "2026-12-22T03:41:27.000Z",
+            "event": "0:0"
+          },
+          "refund": "k571s0tee7ytkycgmn4cmh6f2x8mkvz3"
+        },
+        {
+          "id": "k577ej28b307r2c12dvg6vjmkh8mk4aq",
+          "investor": "person 1",
+          "state": "refunded",
+          "startedAt": "2026-12-22T03:48:46.491Z",
+          "amount": {
+            "amount": "30000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "3",
+          "payment": {
+            "transaction": "8cb2a2f5a7127b45df407dfb3ca5c97b782be1a886ed8e73229534ccbee3eb9a",
+            "feeBump": "a40a6fd1a5ca55c69834694544e6ba3265995d49c1ceba8f34beef0060c83f8d",
+            "at": "2026-12-22T03:48:52.000Z",
+            "event": "0:0"
+          },
+          "refund": "k571s0tee7ytkycgmn4cmh6f2x8mkvz3"
+        }
+      ],
+      "refunds": [
+        {
+          "id": "k572c4x3cj9aqv0wby6rcpnpyd8mjys5",
+          "reason": "coolingOff",
+          "state": "confirmed",
+          "endedAt": "2026-12-22T03:44:37.000Z",
+          "transactions": [
+            {
+              "transaction": "4a724a83ba8fe34e944bf2ebcd52cf722ea19c9aa2815aacde662470f3844fcd",
+              "feeBump": "a105cba4593ec37e8f2e5ed3b66cbae01c97bc391248226c3d7ec5e904744b48",
+              "at": "2026-12-22T03:44:37.000Z"
+            }
+          ],
+          "entries": [
+            {
+              "investor": "person 1",
+              "amount": {
+                "amount": "10000000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "reverses": [
+                "k5707qb698hd80g1ks59hgff0n8mjfsv"
+              ],
+              "transaction": "4a724a83ba8fe34e944bf2ebcd52cf722ea19c9aa2815aacde662470f3844fcd",
+              "event": "0:1"
+            }
+          ]
+        },
+        {
+          "id": "k571s0tee7ytkycgmn4cmh6f2x8mkvz3",
+          "reason": "failedSale",
+          "state": "confirmed",
+          "endedAt": "2026-12-22T04:04:21.421Z",
+          "transactions": [
+            {
+              "transaction": "aa561ddc262e30a810e9f8df7836baa05e81cd92b6cf37fd4292227de784ed11",
+              "feeBump": "6936f0c7582e9be52ed30a520391c5136ae92087f269a98a630a6576e722b959",
+              "at": "2026-12-22T04:04:02.000Z"
+            },
+            {
+              "transaction": "42bb13d72d34501752d487c259faae51aa80e538d6f0e9dc00065c1317df2283",
+              "feeBump": "636316674bbe5e3bc8a57bb21b737fe8d8e9daf35108210b6c2a4b67354b8aaa",
+              "at": "2026-12-22T04:04:17.000Z"
+            }
+          ],
+          "entries": [
+            {
+              "investor": "holding 1",
+              "amount": {
+                "amount": "20000000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "reverses": [
+                "k5727x02dkavnft53rdexca2rx8mjyer"
+              ],
+              "transaction": "42bb13d72d34501752d487c259faae51aa80e538d6f0e9dc00065c1317df2283",
+              "event": "0:5"
+            },
+            {
+              "investor": "person 1",
+              "amount": {
+                "amount": "40000000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "reverses": [
+                "k577q0pz0drwk6hqazrz2xj6g58mkra2",
+                "k577ej28b307r2c12dvg6vjmkh8mk4aq"
+              ],
+              "transaction": "42bb13d72d34501752d487c259faae51aa80e538d6f0e9dc00065c1317df2283",
+              "event": "0:2"
+            }
+          ]
+        }
+      ],
+      "distributions": []
+    },
+    {
+      "sale": "CAASZ7F2FCKNMW2RFSIIY64TMZ6GYVGWCH5S675JC7XSHAYNYD6WFUFT",
+      "token": "CDJN5TG2KGMEB5JJGO2XASACDBCSZTPQPXNCFHUFV7FFWHOP2LI5R2XG",
+      "state": "canceled",
+      "coolingOffSeconds": 86400,
+      "unitsOffered": "8",
+      "unitsSold": "0",
+      "invested": {
+        "amount": "0",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [
+        {
+          "id": "k5760jehgm2sk6d3wkxx5ba5758mjdpy",
+          "investor": "person 1",
+          "state": "refunded",
+          "startedAt": "2026-12-22T03:49:32.474Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "1",
+          "payment": {
+            "transaction": "7241967b2adbafd8d21f86000e725984ddb9174c299ebb7f5d0be1d9fc835be4",
+            "feeBump": "ac85314280267673acff7839309eb987176f6deba17957a5d55cf356e84b23c8",
+            "at": "2026-12-22T03:49:42.000Z",
+            "event": "0:0"
+          },
+          "refund": "k576ffhw71958tc2vvj84h3ybd8mj322"
+        },
+        {
+          "id": "k572seeqkcmfdaqvjkf4e7g79d8mkh7b",
+          "investor": "holding 1",
+          "state": "refunded",
+          "startedAt": "2026-12-22T03:49:52.726Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "1",
+          "payment": {
+            "transaction": "32fe1f4b253d68d6a983735477905a10a7bb7cdef4039e4936b6046e7d7761e2",
+            "feeBump": "45bd64ce9e4fcd7b356b693bc3f4232824cdfa0690a52f2c95b719ff3bc74c49",
+            "at": "2026-12-22T03:50:42.000Z",
+            "event": "0:0"
+          },
+          "refund": "k576ffhw71958tc2vvj84h3ybd8mj322"
+        }
+      ],
+      "refunds": [
+        {
+          "id": "k576ffhw71958tc2vvj84h3ybd8mj322",
+          "reason": "failedSale",
+          "state": "confirmed",
+          "endedAt": "2026-12-22T03:54:01.057Z",
+          "transactions": [
+            {
+              "transaction": "54fef7a8d88175295bb485430d56030f3fc68cafe492829f66421bc18b849966",
+              "feeBump": "7ca47e0f74e170ffd48f2a633a47b951366da805f1d3a52a84590fbf9331e220",
+              "at": "2026-12-22T03:53:47.000Z"
+            },
+            {
+              "transaction": "55c40bded7a7926db968c04f17fa26705f5b94620147a89da84c27cf1131a9e0",
+              "feeBump": "802e6bead35bd96d3728e3b578d99cbe74407495b106d42746e22a5b2d07adb7",
+              "at": "2026-12-22T03:53:57.000Z"
+            }
+          ],
+          "entries": [
+            {
+              "investor": "person 1",
+              "amount": {
+                "amount": "10000000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "reverses": [
+                "k5760jehgm2sk6d3wkxx5ba5758mjdpy"
+              ],
+              "transaction": "55c40bded7a7926db968c04f17fa26705f5b94620147a89da84c27cf1131a9e0",
+              "event": "0:1"
+            },
+            {
+              "investor": "holding 1",
+              "amount": {
+                "amount": "10000000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "reverses": [
+                "k572seeqkcmfdaqvjkf4e7g79d8mkh7b"
+              ],
+              "transaction": "55c40bded7a7926db968c04f17fa26705f5b94620147a89da84c27cf1131a9e0",
+              "event": "0:4"
+            }
+          ]
+        }
+      ],
+      "distributions": []
+    },
+    {
+      "sale": "CB7XWA6FZ4QPOWKQQKFU4LGX476L5NC4BI2AAFANNTPFXQWWHJIOUFFV",
+      "token": "CDTTOLQZMQBWRW5SIH5MFTOMP5MXXZENVIKYB7Q3U5UOJOEMIKBUOSYT",
+      "state": "canceled",
+      "coolingOffSeconds": 86400,
+      "unitsOffered": "2",
+      "unitsSold": "0",
+      "invested": {
+        "amount": "0",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [
+        {
+          "id": "k574tsebqjyn1ytmhj199j77zs8mjs9e",
+          "investor": "person 1",
+          "state": "refunded",
+          "startedAt": "2026-12-22T03:49:06.742Z",
+          "amount": {
+            "amount": "20000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "2",
+          "payment": {
+            "transaction": "c04fc569742b0af38da210ab84b50885c7f063dad2d7adbd41677652cfa59f95",
+            "feeBump": "4322695e4aee3cbd5eec5cb33eceaaf202f0ea4ff059d9f3bc7451ee00935c51",
+            "at": "2026-12-22T03:49:17.000Z",
+            "event": "0:0"
+          },
+          "refund": "k57617b72gkhx4bq1kacrq3ymx8mjwtr"
+        }
+      ],
+      "refunds": [
+        {
+          "id": "k57617b72gkhx4bq1kacrq3ymx8mjwtr",
+          "reason": "coolingOff",
+          "state": "confirmed",
+          "endedAt": "2026-12-22T04:06:57.000Z",
+          "transactions": [
+            {
+              "transaction": "be0d81a87797b0ca45d6dfe378f05ebdd2c054b035d679ff232cbc083b2084ce",
+              "feeBump": "9ab64b50fbc0b71b2690ffb7e0a49bda619bf99ec8be11ff0f77b17321128b21",
+              "at": "2026-12-22T04:06:57.000Z"
+            }
+          ],
+          "entries": [
+            {
+              "investor": "person 1",
+              "amount": {
+                "amount": "20000000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "reverses": [
+                "k574tsebqjyn1ytmhj199j77zs8mjs9e"
+              ],
+              "transaction": "be0d81a87797b0ca45d6dfe378f05ebdd2c054b035d679ff232cbc083b2084ce",
+              "event": "0:1"
+            }
+          ]
+        }
+      ],
+      "distributions": []
+    },
+    {
+      "sale": "CBEKMXRH7X5LROLA2KSLSBF2VW2MUHEI3VVH5QW554I5LAOKBHNQ4KRF",
+      "token": "CCLRP7LN2OM7L4AL2RNIUASJ3T4YJA7Y4DCVSJ577C5NY7XUBTBII6S2",
+      "state": "fundraising",
+      "coolingOffSeconds": 86400,
+      "unitsOffered": "4",
+      "unitsSold": "3",
+      "invested": {
+        "amount": "30000000",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [
+        {
+          "id": "k57ctg4msdscf1ekd8qc95vm3d8mj04j",
+          "investor": "person 1",
+          "state": "refunded",
+          "startedAt": "2026-12-22T12:51:45.476Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "1",
+          "payment": {
+            "transaction": "85aea2fb0a3f6020458abfe2afb22857c5b826cc8577121f937b0579abeb71fc",
+            "feeBump": "e19269cfbc3f726b1f32f5281b5c4b49327ea5b8ea7b40ba5a0452d27024b839",
+            "at": "2026-12-22T12:51:57.000Z",
+            "event": "0:0"
+          },
+          "refund": "k575h9gvyd8rv9r43ntq4pykv18mj86d"
+        },
+        {
+          "id": "k575k8ejjpgr77gdhy767y2h498mk773",
+          "investor": "person 1",
+          "state": "paid",
+          "startedAt": "2026-12-22T13:13:31.801Z",
+          "amount": {
+            "amount": "30000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "3",
+          "payment": {
+            "transaction": "50b762aee103eeb9ea3bc9bdf1e863ab3e4c5b557679dd7dc5546bd4efbd9e26",
+            "feeBump": "3b10ff34a65c3ece7b44140f67f4b8bfcea532724e4403a77dc070bec0d52b41",
+            "at": "2026-12-22T13:13:37.000Z",
+            "event": "0:0"
+          }
+        }
+      ],
+      "refunds": [
+        {
+          "id": "k575h9gvyd8rv9r43ntq4pykv18mj86d",
+          "reason": "coolingOff",
+          "state": "confirmed",
+          "endedAt": "2026-12-22T12:53:12.000Z",
+          "transactions": [
+            {
+              "transaction": "fbc1a572991fb39a2d108aa7ba6039896caf9cbcfb483eeb2c896d79fa9e8681",
+              "feeBump": "a829c54e38cd6597d67cfb22aa1bda61b96111579a1342b9bfac9002474ae5ff",
+              "at": "2026-12-22T12:53:12.000Z"
+            }
+          ],
+          "entries": [
+            {
+              "investor": "person 1",
+              "amount": {
+                "amount": "10000000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "reverses": [
+                "k57ctg4msdscf1ekd8qc95vm3d8mj04j"
+              ],
+              "transaction": "fbc1a572991fb39a2d108aa7ba6039896caf9cbcfb483eeb2c896d79fa9e8681",
+              "event": "0:1"
+            }
+          ]
+        }
+      ],
+      "distributions": []
+    },
+    {
+      "sale": "CDRMGBL4NJ322H66SGXEF6X32P4JEX3QGNQKITVEVLRWADSSU6I2IMXT",
+      "token": "CBO4GN7EGL343GT5GMJU7WTLGVLIYSREKRJRB6TTCHEMDQCJSSNQOQJF",
+      "state": "canceled",
+      "coolingOffSeconds": 300,
+      "unitsOffered": "4",
+      "unitsSold": "0",
+      "invested": {
+        "amount": "0",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [
+        {
+          "id": "k57075egqhhscv77pr5k59x7458mmn4b",
+          "investor": "person 1",
+          "state": "refunded",
+          "startedAt": "2026-12-23T11:14:27.086Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "1",
+          "payment": {
+            "transaction": "234a1d7ef956aee5a2c3a0ce05c93f6eb8426603c8e664022a22217903df7164",
+            "feeBump": "71c90617d6a4b1ac500ca74cb19e9171444df4213e8035ba016d4f632a6edc93",
+            "at": "2026-12-23T11:14:38.000Z",
+            "event": "0:0"
+          },
+          "refund": "k574xkm7hnpssynmw8vfywdrbh8mm1fe"
+        },
+        {
+          "id": "k5762v5a7vakd26q17tmmas8fx8mnewa",
+          "investor": "person 1",
+          "state": "refunded",
+          "startedAt": "2026-12-23T11:16:05.845Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "1",
+          "payment": {
+            "transaction": "c781fb3d1d1d490a84d8e111431fb8261b3e41356829b818e06183db3ed3a14d",
+            "feeBump": "92a7d94f94ceef4af219571f679e58dabdb922ecc9e7bdbccd68744849f63e31",
+            "at": "2026-12-23T11:16:18.000Z",
+            "event": "0:0"
+          },
+          "refund": "k5709xhq1cd8qgxz5fg4thgz0h8mn9p9"
+        }
+      ],
+      "refunds": [
+        {
+          "id": "k574xkm7hnpssynmw8vfywdrbh8mm1fe",
+          "reason": "coolingOff",
+          "state": "confirmed",
+          "endedAt": "2026-12-23T11:15:43.000Z",
+          "transactions": [
+            {
+              "transaction": "3b8631a4745a178515b9048eec5aacc539f53cce7e56ef19b229e7f633126663",
+              "feeBump": "5493f7d1ea96c9d14598cc5291f96286af07f57ab9dfb5d9b85c8c5e2db3acbf",
+              "at": "2026-12-23T11:15:43.000Z"
+            }
+          ],
+          "entries": [
+            {
+              "investor": "person 1",
+              "amount": {
+                "amount": "10000000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "reverses": [
+                "k57075egqhhscv77pr5k59x7458mmn4b"
+              ],
+              "transaction": "3b8631a4745a178515b9048eec5aacc539f53cce7e56ef19b229e7f633126663",
+              "event": "0:1"
+            }
+          ]
+        },
+        {
+          "id": "k5709xhq1cd8qgxz5fg4thgz0h8mn9p9",
+          "reason": "failedSale",
+          "state": "confirmed",
+          "endedAt": "2026-12-23T11:17:13.078Z",
+          "transactions": [
+            {
+              "transaction": "c24a4e1665c23fb0a8d1fafba4106bac9f2344ef2688c815c3970e52a9cf393b",
+              "feeBump": "c6bf6ff0d304cee7fe38143599bc7d76d60fdeaeb80053c1f2b9cf6339f1fdaf",
+              "at": "2026-12-23T11:16:58.000Z"
+            },
+            {
+              "transaction": "af240296c219e78af40e1d46134a4587fab6cae0e1f4272b688e288b1ae0f2b2",
+              "feeBump": "17f3ef85bde14d60cad6f953772d293c6889da9b00263ed3e37cad579ad5631e",
+              "at": "2026-12-23T11:17:08.000Z"
+            }
+          ],
+          "entries": [
+            {
+              "investor": "person 1",
+              "amount": {
+                "amount": "10000000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "reverses": [
+                "k5762v5a7vakd26q17tmmas8fx8mnewa"
+              ],
+              "transaction": "af240296c219e78af40e1d46134a4587fab6cae0e1f4272b688e288b1ae0f2b2",
+              "event": "0:1"
+            }
+          ]
+        }
+      ],
+      "distributions": []
+    },
+    {
+      "sale": "CBV6X3KARVVGCUJZBZXEI2RU3DG5E6MZQ2HDXRXOE6N6N6CSBQC2BDBK",
+      "token": "CDW6HY2HFCDQQZL4ZYYE5GKZAX2UNGSWZA6VH23AGK3YN3AXF2A4FBSQ",
+      "state": "fundraising",
+      "coolingOffSeconds": 300,
+      "unitsOffered": "4",
+      "unitsSold": "3",
+      "invested": {
+        "amount": "30000000",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [
+        {
+          "id": "k577bh5kjx4ewmpv7hejzs0wsd8mnyv8",
+          "investor": "person 6",
+          "state": "delivered",
+          "startedAt": "2026-12-23T11:14:08.012Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "1",
+          "payment": {
+            "transaction": "06cc0b0fbb1dbf39f9cdc528c797d4b615560e26bbc2c998d294a0946fe2c9dc",
+            "feeBump": "e9d8beb17a919259c05014ae0466ac6baf1baa372b9bf07e1c077ac814a29ae9",
+            "at": "2026-12-23T11:14:18.000Z",
+            "event": "0:0"
+          },
+          "distribution": "k57fbws006xbcrbcp208mvgxp58mnfhz",
+          "office": "accredited office 1"
+        },
+        {
+          "id": "k5713q6n5j85k63zg6nxt3rj3d8mndbk",
+          "investor": "person 1",
+          "state": "failed",
+          "startedAt": "2026-12-23T11:18:32.783Z",
+          "amount": {
+            "amount": "20000000",
+            "decimals": 7,
+            "currency": "USDC"
+          }
+        },
+        {
+          "id": "k576zsckmbd1an5v62cpw91d058mn4h3",
+          "investor": "person 1",
+          "state": "delivered",
+          "startedAt": "2026-12-23T11:21:10.566Z",
+          "amount": {
+            "amount": "20000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "2",
+          "payment": {
+            "transaction": "df44059b9f103443f32aae0856e2035db5051681673f488309f2147c42df8f73",
+            "feeBump": "ed0c419dce40850c2cd10ca3b69c3ca22f31b2f0844d936713ea352ebfb2974d",
+            "at": "2026-12-23T11:21:23.000Z",
+            "event": "0:0"
+          },
+          "distribution": "k57fbws006xbcrbcp208mvgxp58mnfhz",
+          "office": "accredited office 2"
+        }
+      ],
+      "refunds": [],
+      "distributions": [
+        {
+          "id": "k57fbws006xbcrbcp208mvgxp58mnfhz",
+          "state": "confirmed",
+          "endedAt": "2026-12-23T11:27:58.000Z",
+          "transactions": [
+            {
+              "transaction": "58eb81cca622287fe6e7b5915d68d941895575eb41257a80e2c7dc932aea9b03",
+              "feeBump": "1408e0047d6bee1d954423309c987ef4dd33072c72dc1e44666625348198aff7",
+              "at": "2026-12-23T11:27:38.000Z"
+            },
+            {
+              "transaction": "59cac6ef0d48e4943ec26f15ee5a36aa296deb5e3ebb3b5e96e9b0a2e2f3dfd0",
+              "feeBump": "1f5aec565b92d5e8bcea5eef61d23fefc31f357fff7c782015a819c28f618c4c",
+              "at": "2026-12-23T11:27:48.000Z"
+            },
+            {
+              "transaction": "995e1c0edeb1af5e55579010db3d62c07c3937741219c21fcc900bec08dce44e",
+              "feeBump": "78d2e98b2c9972cb1f8dc39310189c4b05e5dd29a694460506954fdef9f9919f",
+              "at": "2026-12-23T11:27:58.000Z"
+            }
+          ],
+          "shares": [
+            {
+              "payee": "platform",
+              "percentage": 0.15,
+              "treasury": "GBG7LXD2FRB7NR5XFKJRNUSMON44UQI5O7WOXUDUE34YA5DYP6HXXAMW",
+              "amount": {
+                "amount": "45000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "transaction": "995e1c0edeb1af5e55579010db3d62c07c3937741219c21fcc900bec08dce44e",
+              "event": "0:0"
+            },
+            {
+              "payee": "issuer",
+              "percentage": 94,
+              "treasury": "GARONXM43XFTB5VJG47EYVD2QFRVKG5Q5HEJKW666QO3RZORCNMTPWTU",
+              "amount": {
+                "amount": "28200000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "transaction": "995e1c0edeb1af5e55579010db3d62c07c3937741219c21fcc900bec08dce44e",
+              "event": "0:2"
+            },
+            {
+              "payee": "accredited office 2",
+              "percentage": 1.5,
+              "treasury": "GDZSDNISA2IOYP2HNIPZ5KUN7HXWOIVGL7HC2ZQQYI7GVMY54XQ7W4HW",
+              "amount": {
+                "amount": "450000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "transaction": "995e1c0edeb1af5e55579010db3d62c07c3937741219c21fcc900bec08dce44e",
+              "event": "0:4"
+            },
+            {
+              "payee": "accredited office 1",
+              "percentage": 1.5,
+              "treasury": "GDTCR7PONUPZBLFLTJQCZRTYZBUNV52FN5VHOV6Z7FQE5XLSH545ZKNE",
+              "amount": {
+                "amount": "450000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "transaction": "995e1c0edeb1af5e55579010db3d62c07c3937741219c21fcc900bec08dce44e",
+              "event": "0:6"
+            },
+            {
+              "payee": "tokenizer",
+              "percentage": 2.85,
+              "treasury": "GDZLWLQJIA3GKTGYYSUKMFM7QH2OMWSII6XIVHDLVSNREJCTGVOFTHTH",
+              "amount": {
+                "amount": "855000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "transaction": "995e1c0edeb1af5e55579010db3d62c07c3937741219c21fcc900bec08dce44e",
+              "event": "0:8"
+            }
+          ],
+          "deliveries": [
+            {
+              "investor": "person 6",
+              "units": "1",
+              "transaction": "59cac6ef0d48e4943ec26f15ee5a36aa296deb5e3ebb3b5e96e9b0a2e2f3dfd0",
+              "event": "0:0"
+            },
+            {
+              "investor": "person 1",
+              "units": "2",
+              "transaction": "59cac6ef0d48e4943ec26f15ee5a36aa296deb5e3ebb3b5e96e9b0a2e2f3dfd0",
+              "event": "0:2"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "sale": "CDJIJ6LFHW6F6LKFUBRUNSBYF5EGOJOZC6VSYNQ4M753ICPHC7VPVCBA",
+      "token": "CCSUID6YBONOMH6HTZDPS4DAWDGDMEU7OM2F3BEK5NX5OYUAJUZOYA4D",
+      "state": "canceled",
+      "coolingOffSeconds": 300,
+      "unitsOffered": "4",
+      "unitsSold": "0",
+      "invested": {
+        "amount": "0",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [
+        {
+          "id": "k57aa6fnm6d9sjmy39z3btg3wd8mm4av",
+          "investor": "person 1",
+          "state": "refunded",
+          "startedAt": "2026-12-23T11:32:05.232Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "1",
+          "payment": {
+            "transaction": "74da576f2989434ad7f263890f31ae077d016e53470a30296b301d6d959872f0",
+            "feeBump": "401604a5691b671d1cc6c3b281fb7f607a15b2c297353c2fd8aea8ed68c30e74",
+            "at": "2026-12-23T11:32:23.000Z",
+            "event": "0:0"
+          },
+          "refund": "k57aht113vz2gt2xape4vh0rqx8mm5b8"
+        },
+        {
+          "id": "k577qbwntatms7smffbmkdkp058mnbsz",
+          "investor": "person 1",
+          "state": "refunded",
+          "startedAt": "2026-12-23T11:33:49.822Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "1",
+          "payment": {
+            "transaction": "526c5986f7f909ac73351f0f2dab11a3dbbddffcc6088f0b764479a55262c683",
+            "feeBump": "b64167c978f04baf9e8f9da83994f673391da54aca0521225392196769553e8b",
+            "at": "2026-12-23T11:33:58.000Z",
+            "event": "0:0"
+          },
+          "refund": "k5759wh9vg27jjdvtzr5dhp6758mmc3h"
+        }
+      ],
+      "refunds": [
+        {
+          "id": "k57aht113vz2gt2xape4vh0rqx8mm5b8",
+          "reason": "coolingOff",
+          "state": "confirmed",
+          "endedAt": "2026-12-23T11:33:28.000Z",
+          "transactions": [
+            {
+              "transaction": "6be06b3a06d1a307cc223a3b396748bf4d8ace3ab82e7d5f39281f7286cfc876",
+              "feeBump": "dd5edd7679eead4d7bcde2ca8fca45fede9562f1020306ecdef76012d6d03b1c",
+              "at": "2026-12-23T11:33:28.000Z"
+            }
+          ],
+          "entries": [
+            {
+              "investor": "person 1",
+              "amount": {
+                "amount": "10000000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "reverses": [
+                "k57aa6fnm6d9sjmy39z3btg3wd8mm4av"
+              ],
+              "transaction": "6be06b3a06d1a307cc223a3b396748bf4d8ace3ab82e7d5f39281f7286cfc876",
+              "event": "0:1"
+            }
+          ]
+        },
+        {
+          "id": "k5759wh9vg27jjdvtzr5dhp6758mmc3h",
+          "reason": "failedSale",
+          "state": "confirmed",
+          "endedAt": "2026-12-23T11:35:17.586Z",
+          "transactions": [
+            {
+              "transaction": "d2bbc9f5701462d19b20b802dec5e5f7e1b356c0124aef5b203aaa1713677aca",
+              "feeBump": "582eba6ec6438e4b8abf4dbdc401a197b3273669db8cabd5d5c120d3afd5def7",
+              "at": "2026-12-23T11:34:48.000Z"
+            },
+            {
+              "transaction": "5d3027cc2b6a43576ee04430ea1047fd6672a1ca62a8091f161679c743e016b3",
+              "feeBump": "0c58c71d439492b88194c391dd32eeaa880ebba70acce01a52307db9c951f92b",
+              "at": "2026-12-23T11:35:13.000Z"
+            }
+          ],
+          "entries": [
+            {
+              "investor": "person 1",
+              "amount": {
+                "amount": "10000000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "reverses": [
+                "k577qbwntatms7smffbmkdkp058mnbsz"
+              ],
+              "transaction": "5d3027cc2b6a43576ee04430ea1047fd6672a1ca62a8091f161679c743e016b3",
+              "event": "0:1"
+            }
+          ]
+        }
+      ],
+      "distributions": []
+    },
+    {
+      "sale": "CAULE2JM6BPVH77AD2G27GPGGFKWT3LV32AXXYVOK6PBHHQPJ6OZDNB4",
+      "token": "CCSZAZIRHYQYSHLGDNB3S36IFOZFBCOFDBWLAYD336PSSNRYBTODPR5U",
+      "state": "fundraising",
+      "coolingOffSeconds": 300,
+      "unitsOffered": "4",
+      "unitsSold": "3",
+      "invested": {
+        "amount": "30000000",
+        "decimals": 7,
+        "currency": "USDC"
+      },
+      "investments": [
+        {
+          "id": "k574y78mweqzyag8ygnx1trj7s8mnvvs",
+          "investor": "person 6",
+          "state": "failed",
+          "startedAt": "2026-12-23T11:31:46.761Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          }
+        },
+        {
+          "id": "k57eyqkjga3p1gpf991jjsaf4x8mnk1r",
+          "investor": "person 6",
+          "state": "delivered",
+          "startedAt": "2026-12-23T11:36:45.703Z",
+          "amount": {
+            "amount": "10000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "1",
+          "payment": {
+            "transaction": "79486b5c11a9604ea6c2e0a751f32397e4c0fd33f6456aece6a60aebdb39d40e",
+            "feeBump": "7813821e0717919e5e2f5c46fc26268bd497d0da70c7620ce6b7c8a40f796c67",
+            "at": "2026-12-23T11:36:53.000Z",
+            "event": "0:0"
+          },
+          "distribution": "k57291470kjzrsmqnc6g6e81zn8mn196",
+          "office": "accredited office 1"
+        },
+        {
+          "id": "k577pvqxj0h0hpm7p9vwmc737d8mnh0h",
+          "investor": "person 1",
+          "state": "delivered",
+          "startedAt": "2026-12-23T11:37:04.156Z",
+          "amount": {
+            "amount": "20000000",
+            "decimals": 7,
+            "currency": "USDC"
+          },
+          "units": "2",
+          "payment": {
+            "transaction": "5829cf8219d2eba5ab48182d150aabf632cf46a3c846a396362479ecc8dba17b",
+            "feeBump": "1ba57c2c7e3b0b89a283c724cd8eed0c9e792676f718dabc6d12d905898d8d2b",
+            "at": "2026-12-23T11:37:13.000Z",
+            "event": "0:0"
+          },
+          "distribution": "k57291470kjzrsmqnc6g6e81zn8mn196",
+          "office": "accredited office 2"
+        }
+      ],
+      "refunds": [],
+      "distributions": [
+        {
+          "id": "k57291470kjzrsmqnc6g6e81zn8mn196",
+          "state": "confirmed",
+          "endedAt": "2026-12-23T11:45:13.000Z",
+          "transactions": [
+            {
+              "transaction": "80cb92e6de3f600d5d66baa0aadad432b4356ebde45eaf162caccf51dd8bb48a",
+              "feeBump": "d68293ec73c4279315ac4b9f916f257a88aa0949db228673e81c201b841eee77",
+              "at": "2026-12-23T11:44:43.000Z"
+            },
+            {
+              "transaction": "223818b06db3b6a99499d80ac8b37ff3c85ec8aabd2652d074cde11b71c162bc",
+              "feeBump": "310c26f7567bace0172a322d572f156fa3d8816a38f44663aa9c5a6c3cdd439f",
+              "at": "2026-12-23T11:44:58.000Z"
+            },
+            {
+              "transaction": "a459654fc3f9acefdab7ed46f666b19f678ed18f617d4105234828148f84eceb",
+              "feeBump": "37b782a46e81bb6cf4befe2cd2749190b3e3eae4b53ade8676eec85ed0646065",
+              "at": "2026-12-23T11:45:13.000Z"
+            }
+          ],
+          "shares": [
+            {
+              "payee": "platform",
+              "percentage": 0.15,
+              "treasury": "GBG7LXD2FRB7NR5XFKJRNUSMON44UQI5O7WOXUDUE34YA5DYP6HXXAMW",
+              "amount": {
+                "amount": "45000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "transaction": "a459654fc3f9acefdab7ed46f666b19f678ed18f617d4105234828148f84eceb",
+              "event": "0:0"
+            },
+            {
+              "payee": "issuer",
+              "percentage": 94,
+              "treasury": "GARONXM43XFTB5VJG47EYVD2QFRVKG5Q5HEJKW666QO3RZORCNMTPWTU",
+              "amount": {
+                "amount": "28200000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "transaction": "a459654fc3f9acefdab7ed46f666b19f678ed18f617d4105234828148f84eceb",
+              "event": "0:2"
+            },
+            {
+              "payee": "accredited office 2",
+              "percentage": 1.5,
+              "treasury": "GDZSDNISA2IOYP2HNIPZ5KUN7HXWOIVGL7HC2ZQQYI7GVMY54XQ7W4HW",
+              "amount": {
+                "amount": "450000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "transaction": "a459654fc3f9acefdab7ed46f666b19f678ed18f617d4105234828148f84eceb",
+              "event": "0:4"
+            },
+            {
+              "payee": "accredited office 1",
+              "percentage": 1.5,
+              "treasury": "GDTCR7PONUPZBLFLTJQCZRTYZBUNV52FN5VHOV6Z7FQE5XLSH545ZKNE",
+              "amount": {
+                "amount": "450000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "transaction": "a459654fc3f9acefdab7ed46f666b19f678ed18f617d4105234828148f84eceb",
+              "event": "0:6"
+            },
+            {
+              "payee": "tokenizer",
+              "percentage": 2.85,
+              "treasury": "GDZLWLQJIA3GKTGYYSUKMFM7QH2OMWSII6XIVHDLVSNREJCTGVOFTHTH",
+              "amount": {
+                "amount": "855000",
+                "decimals": 7,
+                "currency": "USDC"
+              },
+              "transaction": "a459654fc3f9acefdab7ed46f666b19f678ed18f617d4105234828148f84eceb",
+              "event": "0:8"
+            }
+          ],
+          "deliveries": [
+            {
+              "investor": "person 6",
+              "units": "1",
+              "transaction": "223818b06db3b6a99499d80ac8b37ff3c85ec8aabd2652d074cde11b71c162bc",
+              "event": "0:0"
+            },
+            {
+              "investor": "person 1",
+              "units": "2",
+              "transaction": "223818b06db3b6a99499d80ac8b37ff3c85ec8aabd2652d074cde11b71c162bc",
+              "event": "0:2"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
