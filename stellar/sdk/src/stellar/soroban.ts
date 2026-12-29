@@ -73,26 +73,6 @@ export const scv = {
     ),
 }
 
-export function createContractOperation({
-  deployer,
-  salt,
-  wasmHash,
-  constructorArgs,
-}: {
-  deployer: string
-  salt: Uint8Array
-  wasmHash: Uint8Array
-  constructorArgs: xdr.ScVal[]
-}): xdr.Operation {
-  return Operation.createCustomContract({
-    address: Address.fromString(deployer),
-    salt,
-    wasmHash,
-    constructorArgs,
-    source: deployer,
-  })
-}
-
 export function invokeContractOperation({
   contract,
   method,

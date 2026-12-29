@@ -19,7 +19,6 @@ import {
   contractAddressOf,
   contractExists,
   contractSalt,
-  createContractOperation,
   invokeContractOperation,
   invokesHostFunction,
   prepareSorobanTransaction,
@@ -88,13 +87,7 @@ describe('contractAddressOf', () => {
 })
 
 describe('invokesHostFunction', () => {
-  it('recognizes a contract creation and a contract call, sourced by the deployer', () => {
-    const creation = createContractOperation({
-      deployer: TESTNET_DEPLOYER,
-      salt: hex(TOKEN_SALT),
-      wasmHash: hex(TOKEN_SALT),
-      constructorArgs: [scv.u32(1)],
-    })
+  it('recognizes a contract call, sourced by the deployer', () => {
     const call = invokeContractOperation({
       contract: TOKEN,
       method: 'activate',
@@ -102,11 +95,10 @@ describe('invokesHostFunction', () => {
       source: TESTNET_DEPLOYER,
     })
 
-    expect(invokesHostFunction(creation)).toBe(true)
     expect(invokesHostFunction(call)).toBe(true)
     expect(
-      creation.sourceAccount?.type === 'keyTypeEd25519'
-        ? creation.sourceAccount.ed25519.toString()
+      call.sourceAccount?.type === 'keyTypeEd25519'
+        ? call.sourceAccount.ed25519.toString()
         : null,
     ).toBe(
       Buffer.from(

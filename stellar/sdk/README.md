@@ -1,6 +1,6 @@
 # @bwb-labs/sdk
 
-BWB's Stellar transaction layer. It provisions users' embedded wallets through Privy, opens their accounts and trustlines on reserves the platform sponsors, builds every envelope from a platform channel account, collects the signatures it needs, and submits it under a fee-bump the platform pays. On top of that it creates organizations' multisig treasuries, changes their signers, and deploys tokenized offerings.
+BWB's Stellar transaction layer. It provisions users' embedded wallets through Privy, opens their accounts and trustlines on reserves the platform sponsors, builds every envelope from a platform channel account, collects the signatures it needs, and submits it under a fee-bump the platform pays. On top of that it creates organizations' multisig treasuries, changes their signers, and creates tokenized offerings.
 
 Balance and payment reads are not part of this release.
 
@@ -13,10 +13,10 @@ Balance and payment reads are not part of this release.
 | [`wallet`](src/stellar/wallet.ts) | `ensureStellarWallet`, `walletOpeningOperations` | Reuses the user's Privy embedded Stellar wallet or pregenerates one, and builds the sponsored account creation and USDC trustline. |
 | [`relay`](src/stellar/relay.ts) | `createRelay`, `RELAY_FAILURE` | `submitAsPlatform` for envelopes only platform keys sign; `prepareForSigners` and `submitSigned` for envelopes users or officers sign. Every envelope is sourced from a channel and fee-bumped by the sponsor. |
 | [`treasury`](src/stellar/treasury.ts) | `treasuryCreationOperations`, `signerChangeOperations`, `readSignerSet` | An organization's treasury is a native multisig: its officers are its signers, at one threshold, with the master key disabled. |
-| [`offering`](src/stellar/offering.ts) | `offeringTerms`, `deploymentDigest`, `deploymentOperation`, `isStepApplied`, `DEPLOYMENT_STEPS`, `holdingsDistributorDeployment` | Derives an offering's contract addresses, the digest its officers sign, and the four deployment steps: token, sale, allowlist grant and activation. Creates an offering's holdings distributor. |
+| [`offering`](src/stellar/offering.ts) | `offerAddresses`, `offerCreation`, `holdingsDistributorCreation` | The calls that create an offering through the contract factories, and the addresses they give its contracts. See [Creating an offering](#creating-an-offering). |
 | [`holdings-distributor`](src/holdings-distributor.ts) | `client.holdingsDistributor({ address })`, `DISTRIBUTOR_REFUSAL`, `UNCLAIMABLE_REASON` | Takes the money the issuer pays back and plans the claims that pay each holder. See [Paying the holders back](#paying-the-holders-back). |
 | [`yield`](src/yield.ts) | `client.yield({ vault })`, `accruedYield`, `annualYield`, `YIELD_REFUSAL` | Deposits into and withdraws all from a yield vault with one signature each, and reads position, share price and rate. See [Earning yield](#earning-yield). |
-| [`soroban`](src/stellar/soroban.ts) | `createContractOperation`, `invokeContractOperation`, `prepareSorobanTransaction`, `simulateRead`, `contractExists`, `scv` | Contract calls: simulation, resource assembly and read-only views. |
+| [`soroban`](src/stellar/soroban.ts) | `invokeContractOperation`, `prepareSorobanTransaction`, `simulateRead`, `contractExists`, `scv` | Contract calls: simulation, resource assembly and read-only views. |
 
 Every function that can fail for an expected reason returns a `Result`: `{ success: true, data }` or `{ success: false, error: { code } }`. The relay's codes are:
 
@@ -29,6 +29,32 @@ Every function that can fail for an expected reason returns a `Result`: `{ succe
 | `submissionFailed` | The envelope was sent and may still land; `transactionHash` names it |
 | `timeBoundPassed` | The envelope can no longer land |
 | `transactionFailed` | The network applied and refused it; `providerMessage` holds the result code |
+
+## Creating an offering
+
+Two calls to the [contract factories](../docs/offer-factory.md) create an offering's contracts, both signed by a deployer of the factories. `offerCreation` creates the token and the sale, with the sale active; if any part fails nothing is created. `holdingsDistributorCreation` creates the contract that later [pays the holders back](#paying-the-holders-back).
+
+```ts
+const { token, sale } = offerAddresses({ network, offerFactory, offeringId })
+const offer = offerCreation({
+  offerFactory, offeringId, deployer, treasury,
+  tokenName, tokenSymbol, offeringURI, totalTokens,
+  pricePerQuota, // in the payment asset's smallest unit
+  coolingOffSeconds,
+  minSuccessPercent: 75, // of the supply, from 10 to 100
+})
+const distributor = holdingsDistributorCreation({
+  network, holdingsDistributorFactory, offeringId,
+  deployer, owner: issuerTreasury, token,
+})
+// Relay offer, then distributor.operation, each signed by the deployer.
+```
+
+The factory and the offering's id alone fix the addresses, so they are known before the contracts exist and a call sent twice creates nothing new. A contract found at one of them is not proof of who created it with what: read its owner and its contracts before trusting it.
+
+The calls do not carry the payment asset, the allowlist, the code or the platform's address. Each factory stores the ones it needs, and its owner can change them: read `config()` on the factory before a call that depends on them.
+
+Two offerings created at once can collide on the allowlist: the network refuses the second, which creates nothing and can be sent again ([Two creations at once](../docs/offer-factory.md#two-creations-at-once)).
 
 ## Buying quotas
 
@@ -308,18 +334,7 @@ While the sale is closed, `read().withdrawable` is still zero, so the legs are s
 
 An offering's [holdings distributor](../docs/offer-holdings-distributor.md) pays its returns to whoever holds its quotas. Its owner, the issuer's treasury, deposits the money with one entry its officers co-sign. Each holder's part, which follows their quotas and is rounded down, then leaves in claims nobody signs.
 
-`holdingsDistributorDeployment` gives the operation that creates the distributor and the address it gets. Each offering has its own.
-
-```ts
-const { address, operation } = holdingsDistributorDeployment({
-  network, deployer, salt, wasmHash, // salt and wasmHash are 32 bytes in hex
-  owner: issuerTreasury, pauser, upgrader,
-  token: offeringToken, paymentAsset,
-})
-// Relay operation, signed by the deployer. contractExists(server, address) says whether it landed.
-```
-
-The deployer and the salt alone fix the address, so a creation sent twice cannot make a second distributor. It is the address of a distributor the deployer creates itself; one its [factory](../docs/offer-holdings-distributor-factory.md) creates gets another.
+The distributor is created with its offering: see [Creating an offering](#creating-an-offering).
 
 ```ts
 const distributor = client.data.holdingsDistributor({ address })

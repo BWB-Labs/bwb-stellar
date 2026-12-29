@@ -7,13 +7,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import {
   createRelay,
-  deploymentDigest,
   fromHex,
   isSignatureOf,
   keypairSigner,
   NETWORK,
   networkIdOf,
-  offeringTerms,
+  offerAddresses,
   privySigner,
   toHex,
   treasuryCreationOperations,
@@ -29,30 +28,6 @@ const SPONSOR = Keypair.random()
 const HASH = 'cd'.repeat(32)
 const SIGNATURE = `0x${toHex(KEY.sign(fromHex(HASH)))}`
 const CHANNEL_ACCOUNT = xdr.LedgerEntryData.fromXDR(accountEntry(CHANNEL.publicKey(), 7n), 'base64')
-
-function terms() {
-  return offeringTerms(
-    {
-      offeringId: 'offering-1',
-      treasury: KEY.publicKey(),
-      tokenName: 'Aurora',
-      tokenSymbol: 'AURORA',
-      offeringURI: 'https://bwb.example/offerings/offering-1',
-      totalTokens: '1000',
-      pricePerQuota: '10000000',
-      coolingOffSeconds: '432000',
-    },
-    {
-      network: NETWORK.TESTNET,
-      platform: KEY.publicKey(),
-      platformAdmin: KEY.publicKey(),
-      paymentAsset: 'CCW4PRV5CXNVX3NBPXL5GJ4AEGRNCGQAE3TYBXXK3E6E3HPR3DTXNJGY',
-      allowlist: 'CAVI4RROECISQXR4BR3O2BYH6NJFE7WI6NU6UTTHZKX3VCR6J6PWEDRQ',
-      tokenWasmHash: 'a209117501d643638a1b434b38a5d8bb203394bdb98daa8678e82b6e231cadd0',
-      saleWasmHash: '49edfc275630882ce01e9a190a84f0f833ad3e48183ddd17ea2487463b0af6bd',
-    },
-  )
-}
 
 function sourceFiles(directory: string): Array<string> {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) =>
@@ -97,11 +72,14 @@ describe('a runtime with no global Buffer', () => {
     ).toBe(SIGNATURE.slice(2))
   })
 
-  it('derives an offering and its deployment digest', () => {
-    const offering = terms()
+  it("derives an offering's addresses", () => {
+    const { sale } = offerAddresses({
+      network: NETWORK.TESTNET,
+      offerFactory: 'CATUZ53TYYB7GWEDL2ZYDVGUJKXFW6UUATPFLQJTGV5G7F2DOVZRBFEE',
+      offeringId: 'l8-demo-4',
+    })
 
-    expect(offering.sale).toMatch(/^C[A-Z2-7]{55}$/)
-    expect(deploymentDigest(NETWORK.TESTNET, offering)).toMatch(/^[0-9a-f]{64}$/)
+    expect(sale).toBe('CDSIE55FAXE44KEBK2HL7JVIMDA6344VQAZ3IOU4FCCTEFJWW7FAPDC6')
   })
 
   it('builds wallet and treasury operations', () => {
